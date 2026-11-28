@@ -27,7 +27,7 @@ export function createAccountAwareAttemptLimiter(now: () => number = Date.now) {
   return function allow(address: string, email: unknown): boolean {
     const input = typeof email === 'string' ? email.trim().toLowerCase() : '';
     const normalized = input.length <= 254 &&
-      /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(input)
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input)
       ? input : '<invalid>';
     return perConnection(address) && perAccount(address + ':' + normalized);
   };
