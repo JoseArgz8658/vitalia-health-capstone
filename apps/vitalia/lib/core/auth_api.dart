@@ -18,23 +18,37 @@ class ProfessionalPasswordSetupRequired extends AuthFailure {
   final String token;
 }
 
+/// En el SIL principal servido por HTTPS la API siempre pertenece al mismo
+/// origen. Esto evita que una web compilada sin SAME_ORIGIN intente registrar
+/// usuarios contra 127.0.0.1 del teléfono del visitante (contenido mixto).
+/// Para desarrollo Flutter por HTTP se conserva VITALIA_API_URL como respaldo.
+Uri vitaliaApiBaseForOrigin({
+  required Uri page,
+  required bool silMain,
+  required bool sameOrigin,
+  required String configured,
+}) {
+  if ((page.scheme == 'http' || page.scheme == 'https') &&
+      (sameOrigin || (silMain && page.scheme == 'https'))) {
+    return Uri.parse(page.origin);
+  }
+  return Uri.parse(configured);
+}
+
 class AuthApi {
   AuthApi({http.Client? client, String? baseUrl})
     : _client = client ?? http.Client(),
-      // Con VITALIA_API_SAME_ORIGIN=true el navegador envía /api al mismo
-      // dominio HTTPS servido por Tailscale, sin llamar al localhost del
-      // computador remoto. La DEMO local anterior conserva su configuración.
-      _base = Uri.parse(
-        baseUrl ??
-            (const bool.fromEnvironment('VITALIA_API_SAME_ORIGIN',
-                        defaultValue: false) &&
-                    (Uri.base.scheme == 'https' || Uri.base.scheme == 'http')
-                ? Uri.base.origin
-                : const String.fromEnvironment(
-                    'VITALIA_API_URL',
-                    defaultValue: 'http://127.0.0.1:3000',
-                  )),
-      );
+      _base = baseUrl != null
+          ? Uri.parse(baseUrl)
+          : vitaliaApiBaseForOrigin(
+              page: Uri.base,
+              silMain: const bool.fromEnvironment(
+                'VITALIA_SIL_MAIN_MODE', defaultValue: false),
+              sameOrigin: const bool.fromEnvironment(
+                'VITALIA_API_SAME_ORIGIN', defaultValue: false),
+              configured: const String.fromEnvironment(
+                'VITALIA_API_URL', defaultValue: 'http://127.0.0.1:3000'),
+            );
   final http.Client _client;
   final Uri _base;
   static const bool _silMainMode =
@@ -1749,6 +1763,16 @@ class AuthApi {
         throw const AuthFailure('Espera antes de volver a intentar.', 429);
       }
       if (response.statusCode >= 400) {
+        // El registro público no revela si un correo ya existe. Aun así,
+        // distinguimos errores de entrada, servidor o acceso remoto.
+        if (path == 'register') {
+          throw AuthFailure(switch (response.statusCode) {
+            400 => 'Revisa el correo y la contraseña (mínimo 12 caracteres).',
+            403 => 'No se pudo autorizar esta solicitud. Comprueba el acceso HTTPS de Vitalia.',
+            503 => 'El registro está ocupado. Inténtalo nuevamente en unos momentos.',
+            _ => 'No se pudo procesar el registro. Inténtalo nuevamente.',
+          }, response.statusCode);
+        }
         throw AuthFailure(
           'No se pudo completar la solicitud. Intenta nuevamente.',
           response.statusCode,
