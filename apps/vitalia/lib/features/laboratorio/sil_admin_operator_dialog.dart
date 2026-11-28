@@ -55,15 +55,18 @@ class SilAdminOperatorDialog {
                     }),
                   ),
                   const SizedBox(height: 12),
-                  TextFormField(
-                    autofocus: true,
-                    initialValue: email,
-                    keyboardType: TextInputType.emailAddress,
-                    decoration: const InputDecoration(
-                      labelText: 'Correo del operador',
-                      helperText: 'Debe corresponder al destinatario autorizado.',
+                  Semantics(
+                    identifier: 'sil-admin-invite-email',
+                    child: TextFormField(
+                      autofocus: true,
+                      initialValue: email,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(
+                        labelText: 'Correo del operador',
+                        helperText: 'Debe corresponder al destinatario autorizado.',
+                      ),
+                      onChanged: (value) => email = value.trim().toLowerCase(),
                     ),
-                    onChanged: (value) => email = value.trim().toLowerCase(),
                   ),
                   const SizedBox(height: 14),
                 ] else ...[

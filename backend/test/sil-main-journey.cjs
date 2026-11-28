@@ -583,23 +583,25 @@ async function browserOperatorInvitation(browser, base, site) {
     await signIn(administration,'admin','#/administracion');
     await button(administration,'Operadores y permisos').click();
     await clickVisible(administration,button(administration,'Agregar operador'),'Agregar operador');
-    stage='emitir invitación desde Flutter';
-    const dialog=administration.getByRole('dialog');
-    const email=dialog.getByRole('textbox').first();
+    stage='completar correo del diálogo administrativo';
+    const email=administration.locator('[flt-semantics-identifier="sil-admin-invite-email"]');
     await clickVisible(administration,email,'Correo del operador');
     await administration.locator('input:focus').pressSequentially(address);
-    const checkbox=dialog.getByRole('checkbox',{name:new RegExp(site.name)});
+    stage='seleccionar sede en el diálogo administrativo';
+    const checkbox=administration.getByRole('checkbox',{name:new RegExp(site.name)});
     const check=await checkbox.boundingBox({timeout:5000});
     assert.ok(check,'Sede visible');
     await administration.mouse.click(check.x+24,check.y+check.height/2);
+    stage='emitir invitación desde Flutter';
     const [emitted]=await Promise.all([
       request(administration,'/api/sil/main'+base+'/operator-invitations'),
-      button(administration,'Continuar').click(),
+      clickVisible(administration,button(administration,'Continuar'),'Continuar'),
     ]);
     assert.equal(emitted.status(),201);
     assert.deepEqual(emitted.request().postDataJSON(),{
       email:address,siteAccess:{mode:'selected',siteIds:[site.id]},
     });
+    stage='comprobar cuadro de código y enlace';
     const invite=(await emitted.json()).invitation;
     await button(administration,'He guardado el código').waitFor();
     const activationUrl=webOrigin+'/#/activar-operador';
@@ -645,7 +647,9 @@ async function browserOperatorInvitation(browser, base, site) {
     const alerts=await recipient.getByText(
       /Las contraseñas no coinciden|Utiliza una contraseña|Revisa correo|No fue posible|Escribe tu contraseña/
     ).allTextContents();
-    throw new Error('Edge invitación: '+stage+' ('+error.name+'). '+alerts.join(' '));
+    const detail=error.message.startsWith('Control de operador fuera de alcance:')
+      ? error.message : error.name;
+    throw new Error('Edge invitación: '+stage+' ('+detail+'). '+alerts.join(' '));
   } finally {
     await administration.close();
     await recipient.close();

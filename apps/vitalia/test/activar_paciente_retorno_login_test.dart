@@ -174,8 +174,11 @@ void main() {
       await enter(3, 'Contraseña distinta');
       await _tapMobile(t, 'Activar acceso');
       expect(find.text('Las contraseñas no coinciden.'), findsOneWidget);
-      expect(find.byWidgetPredicate((widget) =>
-        widget is Semantics && widget.properties.liveRegion == true), findsWidgets);
+      expect(find.ancestor(
+        of: find.text('Las contraseñas no coinciden.'),
+        matching: find.byWidgetPredicate((widget) =>
+          widget is Semantics && widget.properties.liveRegion == true),
+      ), findsWidgets);
       expect(api.activated, 0);
       await enter(3, _password);
       await _tapMobile(t, 'Activar acceso');
