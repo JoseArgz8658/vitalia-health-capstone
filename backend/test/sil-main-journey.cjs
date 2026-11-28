@@ -612,11 +612,10 @@ async function accountBrowserJourney(patientInvitation, operatorInvitation) {
   const assertLogin=async (page,email,role)=>{
     const heading=role==='paciente'?'Acceso de pacientes':'Acceso del laboratorio';
     await page.getByRole('heading',{name:heading,exact:true}).waitFor();
-    assert.equal(await (await focusField(page,0)).inputValue(),email,
-      'El formulario de acceso debe conservar el correo.');
-    await page.keyboard.press('Tab');
-    await page.locator('input[type="password"]:focus').fill(password);
+    await (await focusField(page,1)).fill(password);
     const response=await submit(page,'Iniciar sesión','/api/auth/login',200);
+    assert.equal(response.request().postDataJSON().email,email,
+      'El acceso debe utilizar el correo conservado por el formulario.');
     assert.equal((await response.json()).user.role,role);
   };
   try {
@@ -624,8 +623,10 @@ async function accountBrowserJourney(patientInvitation, operatorInvitation) {
       const email='registro-edge@example.invalid';
       await page.goto(webOrigin+'/',{waitUntil:'domcontentloaded'});
       await button(page,'Crear cuenta de paciente').click();
+      await button(page,'Crear cuenta').waitFor();
       await fillFields(page,[email,password,password]);
-      await submit(page,'Crear cuenta','/api/auth/register',202);
+      const registration=await submit(page,'Crear cuenta','/api/auth/register',202);
+      assert.equal(registration.request().postDataJSON().email,email);
       await button(page,'Volver a iniciar sesión').click();
       await assertLogin(page,email,'paciente');
       console.log('Microsoft Edge: registro público e inicio de sesión verificados.');
