@@ -6,6 +6,8 @@ const {spawnSync} = require('node:child_process');
 const {readFileSync, readdirSync, writeFileSync} = require('node:fs');
 const {dirname,resolve} = require('node:path');
 const {createInterface} = require('node:readline/promises');
+const http = require('node:http');
+const https = require('node:https');
 const express = require('express');
 const {Pool} = require('pg');
 const {createApp} = require('../dist/app');
@@ -15,7 +17,10 @@ const {createPatientRegistrar} = require('../dist/auth/registration');
 const {findSessionAccount, issueSession, revokeSession} = require('../dist/auth/sessions');
 const {createSilMainService} = require('../dist/sil/main-service');
 
-const origin = 'http://127.0.0.1:3119';
+const backendOrigin = 'http://127.0.0.1:3119';
+const tlsDirectory = process.env.VITALIA_JOURNEY_TLS;
+const webOrigin = tlsDirectory ? 'https://127.0.0.1:5173' : 'http://localhost:5173';
+const origin = tlsDirectory ? webOrigin : backendOrigin;
 const password = 'SoloPrueba-2026!';
 const pdf = syntheticPdf();
 const browserRequestPdf = syntheticPdf([
@@ -91,6 +96,34 @@ async function prepare(db, container) {
   assert.equal(migrated.status,0,'Falló el migrador del ensayo.');
 }
 
+async function startWeb(web) {
+  const site = express();
+  if (tlsDirectory) {
+    site.use((request, response, next) => {
+      if (!request.path.startsWith('/api/')) return next();
+      const headers = {...request.headers};
+      // Igual que Nginx, el salto interno recibe una solicitud del mismo origen.
+      delete headers.origin;
+      const upstream = http.request(backendOrigin + request.originalUrl,
+        {method:request.method,headers}, incoming => {
+          response.writeHead(incoming.statusCode,incoming.headers);
+          incoming.pipe(response);
+        });
+      upstream.on('error', () => response.destroy());
+      request.pipe(upstream);
+    });
+  }
+  if (web) site.use(express.static(resolve(web)));
+  const listener = tlsDirectory ? https.createServer({
+    cert:readFileSync(resolve(tlsDirectory,'cert.pem')),
+    key:readFileSync(resolve(tlsDirectory,'key.pem')),
+  },site) : http.createServer(site);
+  return new Promise((accept,reject) => {
+    listener.once('error',reject);
+    listener.listen(5173,'127.0.0.1',() => accept(listener));
+  });
+}
+
 async function api(method, path, status, {token, json, bytes, headers={}} = {}) {
   const response = await fetch(origin+path,{
     method, signal:AbortSignal.timeout(8000),
@@ -106,10 +139,8 @@ async function api(method, path, status, {token, json, bytes, headers={}} = {}) 
 }
 
 async function signIn(page, account, route='') {
-  await page.goto('http://localhost:5173/'+route,{waitUntil:'domcontentloaded'});
-  // En escritorio el control de accesibilidad está fuera del área visible.
-  await page.locator('flt-semantics-placeholder').evaluate(button=>button.click(),
-    undefined,{timeout:30000});
+  await page.goto(webOrigin+'/'+route,{waitUntil:'domcontentloaded'});
+  // Los campos de entrada deben estar disponibles en el árbol accesible desde el inicio.
   if(route==='' || route==='#/laboratorio' || route==='#/administracion'){
     const oldLink=page.getByRole('button',{name:'Cambiar a modo profesional',exact:true});
     assert.equal(await oldLink.count(),0);
@@ -133,6 +164,7 @@ async function signIn(page, account, route='') {
   const [login]=await Promise.all([
     response,page.getByRole('button',{name:'Iniciar sesión'}).click(),
   ]);
+  if (tlsDirectory) assert.equal(new URL(login.url()).origin,webOrigin);
   assert.equal(login.status(),200,'Acceso desde Edge de '+account);
   console.log('Microsoft Edge: inició sesión '+account+'.');
 }
@@ -153,7 +185,7 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
   const name='VH-'+String(order.orderNumber).padStart(6,'0');
   const endpoint='/api/sil/main'+base+'/orders/'+order.id+'/report';
   const stage=async (account, task)=>{
-    const page=await browser.newPage({viewport:{width:1440,height:1150}});
+    const page=await browser.newPage({ignoreHTTPSErrors:Boolean(tlsDirectory),viewport:{width:1440,height:1150}});
     try {
       await signIn(page,account,'#/laboratorio');
       await page.getByRole('button',{name:'Cerrar sesión'}).waitFor();
@@ -202,11 +234,12 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
 
   return stage('uploader',async ({page,id,button,click,select,confirm})=>{
     const captures=process.env.VITALIA_JOURNEY_SCREENSHOTS;
-    const receive=button('Recibir solicitud');
+    const operatorNav=page.getByRole('navigation',{name:'Navegación del operador'});
+    const receive=operatorNav.getByRole('button',{name:'Recibir solicitud',exact:true});
     await receive.waitFor();
     const desktop=await receive.boundingBox();
-    assert.ok(desktop && desktop.x < 100 && desktop.y < 340 && desktop.width > 0,
-      'Navegación lateral visible en escritorio');
+    assert.ok(desktop && desktop.y>=0 && desktop.y+desktop.height<=140 && desktop.width>0,
+      'Recibir solicitud debe estar en la navegación superior de escritorio.');
     if(captures)await page.screenshot({path:resolve(captures,'operador-escritorio.png')});
 
     // Una sesión sirve para ambos tamaños y mantiene disponible el cupo
@@ -311,7 +344,7 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
     console.log('Microsoft Edge: se adjuntó el PDF desde la estación del operador.');
 
     await page.getByRole('button',{name:/^Revisión interna/}).click();
-    await select('sil-review-order');
+    await click(id('sil-review-order-'+order.id), 'Elegir informe pendiente '+name);
     const publication=button('Publicar informe');
     assert.equal(await publication.count(),0,'Se exige revisar antes de publicar');
     const download=page.waitForEvent('download');
@@ -334,7 +367,7 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
 // Solo se leen los datos sintéticos y las acciones ya autorizadas; no
 // se revocan permisos necesarios para el resto del recorrido.
 async function adminJourney(browser, base) {
-  const page=await browser.newPage({viewport:{width:1440,height:1050}});
+  const page=await browser.newPage({ignoreHTTPSErrors:Boolean(tlsDirectory),viewport:{width:1440,height:1050}});
   try {
     const responseLabs=page.waitForResponse(r=>
       new URL(r.url()).pathname==='/api/sil/main/labs' &&
@@ -416,18 +449,20 @@ async function adminJourney(browser, base) {
     const permissionResponse=()=>page.waitForResponse(r=>
       new URL(r.url()).pathname===permissionPath &&
       r.request().method()==='POST');
+    const confirmPermission=()=>Promise.all([
+      permissionResponse(),
+      nav('Confirmar permiso').click(),
+    ]).then(([response])=>response);
     const revoke=nav('Retirar permiso de revisión').first();
-    const revoked=permissionResponse();
     await (await reach(page,revoke,'Revocar revisión')).click();
-    const revokedResult=await revoked;
+    const revokedResult=await confirmPermission();
     assert.equal(revokedResult.status(),200);
     const revokedInput=revokedResult.request().postDataJSON();
     assert.equal(revokedInput.enabled,false);
     const grant=nav('Autorizar revisión');
     await (await reach(page,grant,'Restituir revisión')).waitFor();
-    const granted=permissionResponse();
     await grant.click();
-    const grantedResult=await granted;
+    const grantedResult=await confirmPermission();
     assert.equal(grantedResult.status(),200);
     assert.deepEqual(grantedResult.request().postDataJSON(),{
       accountId:revokedInput.accountId,enabled:true,
@@ -457,10 +492,10 @@ async function browserJourney(order, base, sampleOrder, samplePdf) {
   try {
     await adminJourney(browser,base);
     const publishedId=await operatorJourney(browser,order,base,sampleOrder,samplePdf);
-    const page=await browser.newPage({viewport:{width:390,height:844}});
+    const page=await browser.newPage({ignoreHTTPSErrors:Boolean(tlsDirectory),viewport:{width:390,height:844}});
     try {
       await signIn(page,'patient');
-      const patientNav=page.getByLabel('Navegación del paciente');
+      const patientNav=page.getByRole('navigation',{name:'Navegación del paciente'});
       await patientNav.getByRole('button',
         {name:'Mis informes',exact:true}).waitFor();
       assert.equal(await page.getByRole('button',
@@ -608,6 +643,10 @@ async function main() {
       const listener=host.listen(3119,'127.0.0.1',()=>accept(listener));
       listener.once('error',reject);
     });
+
+    if (tlsDirectory) {
+      webServer=await startWeb(web);
+    }
 
     const tokens={};
     for(const [name,mode] of Object.entries(roles)){
@@ -1124,12 +1163,7 @@ async function main() {
     console.log('API: activación y recuperación del paciente de un solo uso verificadas.');
     console.log('API y PostgreSQL: recorrido con credenciales y sesiones reales aprobado.');
     if(web){
-      const site=express();
-      site.use(express.static(resolve(web)));
-      webServer=await new Promise((accept,reject)=>{
-        const listener=site.listen(5173,'127.0.0.1',()=>accept(listener));
-        listener.once('error',reject);
-      });
+      webServer ??= await startWeb(web);
       const browserOrder=await call('uploader','POST',base+'/orders',201,{json:{
         patientId:ids.patient,examCodes:['glicemia'],
       }});
@@ -1155,6 +1189,11 @@ async function main() {
       assert.deepEqual((await queryOrders('reviewer',otherLab,{search:folio})).orders,[]);
       await queryOrders('uploader',otherLab,{search:folio},403);
       await queryOrders('admin',base,{search:credentials.patient.email},403);
+      const bySite=await queryOrders('uploader',base,{siteId:northSite.id});
+      assert.ok(bySite.orders.length>0,'La sede propia tiene órdenes registradas.');
+      assert.ok(bySite.orders.every(order=>order.siteId===northSite.id));
+      assert.deepEqual((await queryOrders('uploader',base,{siteId:southSite.id})).orders,[]);
+      await queryOrders('uploader',base,{siteId:'invalid'},400);
       await queryOrders('uploader',base,{status:'missing'},400);
       console.log('API: búsqueda, filtros y paginación de órdenes verificados.');
       const samplePath=base+'/orders/'+sampleOrder.id;
@@ -1204,6 +1243,33 @@ async function main() {
       }
     }
     if(!manual) {
+      const operatorEmail='operador-activado@example.invalid';
+      const operatorInvite=(await (await admin(invitationPath,201,{
+        email:operatorEmail,siteAccess:{mode:'selected',siteIds:[northSite.id]},
+      })).json()).invitation;
+      const activateOperator='/api/sil/main/operators/activate';
+      const activationInput={email:operatorEmail,code:operatorInvite.code,password};
+      await api('POST',activateOperator,403,{
+        json:{...activationInput,email:'otra-cuenta@example.invalid'},
+      });
+      await api('POST',activateOperator,201,{json:activationInput});
+      await api('POST',activateOperator,403,{json:activationInput});
+      const staff=(await (await call('admin','GET',base+'/staff',200)).json()).staff;
+      const activatedOperator=staff.find(member=>member.email===operatorEmail);
+      assert.ok(activatedOperator?.active);
+      assert.deepEqual(activatedOperator.siteIds,[northSite.id]);
+      assert.equal(activatedOperator.canReviewReports,false);
+      await admin(otherLab+'/staff',201,{
+        email:operatorEmail,siteAccess:{mode:'selected',siteIds:[southSite.id]},
+      });
+      const linkedOperators=(await (await call('admin','GET',otherLab+'/staff',200)).json()).staff;
+      assert.deepEqual(linkedOperators.find(member=>member.accountId===activatedOperator.accountId)
+        .siteIds,[southSite.id]);
+      const operatorAudit=(await (await call('admin','GET',auditPath,200)).json()).events;
+      assert.ok(operatorAudit.some(event=>event.action==='operator_activated' &&
+        event.actorEmail===operatorEmail));
+      console.log('API: invitación, activación de un solo uso y vinculación por sede verificadas.');
+
       // Ensayo real de suspensión por laboratorio, después del recorrido Edge.
       const membership=base+'/staff/membership';
       await call('uploader','POST',membership,403,{json:{

@@ -592,8 +592,8 @@ formulario manual. Aplica cuotas en Google Cloud para controlar el consumo.
 ### Datos ficticios en Vitalia principal
 
 La carga de demostración usa la aplicación habitual en el puerto 5173. Requiere
-el SIL principal en esquema 047 y un administrador activo. Agrega dos
-laboratorios marcados DEMO y sus cuentas, órdenes e informes sintéticos, en una
+el SIL principal en esquema 047 y un administrador activo. Agrega Laboratorio Clínico Alto Canelo y Laboratorio Clínico Bahía Arrayán
+con sus cuentas, órdenes e informes sintéticos, en una
 transacción y sin actualizar registros preexistentes. Una segunda ejecución
 detecta la carga y no agrega duplicados. Úsala en la instalación de evaluación
 de Vitalia.
@@ -608,5 +608,19 @@ docker compose run --rm --no-deps -T --entrypoint node api dist/database/seed-si
 La carga imprime una vez las credenciales ficticias de operador y paciente.
 Entra con tu administrador habitual para ver ambos laboratorios y sus sedes.
 Las cuentas de operador DEMO reciben permisos exclusivamente en sus laboratorios
-y sedes ficticios. Cuando Flutter no está en el PATH, compila la web habitual
+y sedes ficticios. Las direcciones usan dominios reservados para pruebas. Cuando Flutter no está en el PATH, compila la web habitual
 con `.\deploy\crear-web.ps1 -FlutterCommand 'C:\ruta\flutter\bin\flutter.bat'`.
+
+Para retirar los laboratorios de la operación conserva el mismo correo y ejecuta
+el archivo lógico de la carga:
+
+```powershell
+docker compose run --rm --no-deps -T --entrypoint node api dist/database/seed-sil-demo.js --archivar-demostracion $adminEmail
+```
+
+El comando verifica las marcas de origen y archiva los dos laboratorios en una
+transacción. Los informes dejan de estar disponibles en el portal paciente y
+los operadores pierden acceso operativo a esos laboratorios. Se conservan las
+cuentas, los registros y la auditoría para administración. Si aparecen vínculos
+de pacientes, personal o solicitudes que el generador no creó, la operación se
+detiene para revisión.

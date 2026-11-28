@@ -94,3 +94,14 @@ test('limita intentos aunque el cliente cambie X-Forwarded-For', async () => {
   expect(response.headers['retry-after']).toBe('900');
   expect(auth.authenticate).toHaveBeenCalledTimes(10);
 });
+
+test('login permite cuentas distintas detrás del mismo proxy sin bajar protección individual', async () => {
+  auth.authenticate.mockResolvedValue(null);
+  for (let i = 0; i < 11; i++) {
+    const result = await request(app).post('/api/auth/login').send({
+      ...body, email: 'usuario' + i + '@example.invalid',
+    });
+    expect(result.status).toBe(401);
+  }
+  expect(auth.authenticate).toHaveBeenCalledTimes(11);
+});

@@ -98,7 +98,7 @@ jobs:
             sleep 1
           done
           exit 1
-      - name: Probar administración, operador y paciente en Edge
+      - name: Probar administración, operador y paciente en Edge por HTTPS
         working-directory: backend
         env:
           VITALIA_ISOLATED_REHEARSAL: 'YES'
@@ -111,7 +111,12 @@ jobs:
           export VITALIA_JOURNEY_WEB="$GITHUB_WORKSPACE/apps/vitalia/build/web"
           export VITALIA_JOURNEY_SCREENSHOTS="$RUNNER_TEMP/vitalia-sil-visual"
           mkdir -p "$VITALIA_JOURNEY_SCREENSHOTS"
-          node test/sil-main-journey.cjs
+          export VITALIA_JOURNEY_TLS="$RUNNER_TEMP/vitalia-sil-tls"
+          mkdir -p "$VITALIA_JOURNEY_TLS"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
+            -keyout "$VITALIA_JOURNEY_TLS/key.pem" -out "$VITALIA_JOURNEY_TLS/cert.pem"
+          NODE_EXTRA_CA_CERTS="$VITALIA_JOURNEY_TLS/cert.pem" node test/sil-main-journey.cjs
       - name: Validar configuración Nginx para proxy interno de API
         working-directory: .
         run: |

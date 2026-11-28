@@ -39,7 +39,9 @@ class _RegistroPageState extends State<RegistroPage> {
         setState(() {
           _processed = true;
           _message =
-              'Solicitud procesada. Vuelve al acceso para iniciar sesión con tu correo.';
+              'Solicitud recibida. Si el correo no tenía una cuenta, ya puedes iniciar '
+              'sesión con la contraseña creada. Para consultar informes, el laboratorio '
+              'debe verificar y vincular tu cuenta a tu ficha de paciente.';
         });
     } on AuthFailure catch (e) {
       if (mounted) setState(() => _message = e.message);

@@ -1,3 +1,4 @@
+import 'package:vitalia_health/features/laboratorio/sil_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vitalia_health/core/auth_api.dart';
@@ -15,6 +16,7 @@ class _StationApi extends AuthApi {
   final pendingCompletions=<Map<String,dynamic>>[];
   final pendingClosures=<Map<String,dynamic>>[];
   final requestPaths=<String>[];
+  final orderQueries=<Map<String,String>>[];
   final patientQueries=<Map<String,String>>[];
   bool manyPatients=false;
   bool showPending=false;
@@ -22,6 +24,8 @@ class _StationApi extends AuthApi {
   bool expandedSummary=false;
   bool unavailableSummary=false;
   bool reviewPages=false;
+  bool withSites=false;
+  static const northSite = '44444444-4444-4444-8444-444444444444';
   static const allowedLab = '11111111-1111-4111-8111-111111111111';
   static const restrictedLab = '22222222-2222-4222-8222-222222222222';
   static const ownOrder = '33333333-3333-4333-8333-333333333333';
@@ -36,6 +40,7 @@ class _StationApi extends AuthApi {
     final requestUri=Uri.parse(path);
     final requestPath=requestUri.path;
     requestPaths.add(requestPath);
+    if (requestPath.endsWith('/orders')) orderQueries.add(requestUri.queryParameters);
     if (requestPath=='/labs/$allowedLab/summary') {
       if (unavailableSummary) throw StateError('Sin resumen de prueba');
       return {'summary': expandedSummary
@@ -155,7 +160,7 @@ class _StationApi extends AuthApi {
         'email':body['email'],
       }};
     }
-    if (requestPath.endsWith('/sites')) return {'sites':sitesForOperator
+    if (requestPath.endsWith('/sites')) return {'sites':withSites ? [{'id':northSite,'name':'Sede Norte'}] : sitesForOperator
       ? [
           {'id':'66666666-6666-4666-8666-666666666666','name':'Sede Norte',
             'commune':'Santiago','active':true},
@@ -224,7 +229,7 @@ Finder _field(String label) => find.byWidgetPredicate(
 
 
 Future<void> _selectSavedReferral(WidgetTester tester) async {
-  final stored = _field('Derivación pendiente guardada');
+  final stored = find.text('Buscar derivación pendiente');
   await tester.ensureVisible(stored);
   await tester.tap(stored);
   await tester.pumpAndSettle();
@@ -511,8 +516,7 @@ void main() {
     expect(find.text('14'),findsWidgets);
     expect(find.text('Total de órdenes'), findsOneWidget);
     expect(find.text('Accesos rápidos'), findsNothing);
-    expect(find.text('Totales actuales del laboratorio seleccionado.'),
-      findsOneWidget);
+    expect(find.byKey(const ValueKey('sil-summary-full')), findsOneWidget);
     expect(find.text('Revisión interna (14)'),findsOneWidget);
 
     final lab=_field('Laboratorio');
@@ -538,7 +542,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Cifras parciales de los registros recientes cargados.'),
       findsOneWidget);
-    expect(find.text('Totales actuales del laboratorio seleccionado.'), findsNothing);
+    expect(find.byKey(const ValueKey('sil-summary-full')), findsNothing);
+    expect(find.byKey(const ValueKey('sil-summary-recent')), findsOneWidget);
     expect(tester.takeException(),isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
@@ -723,6 +728,9 @@ void main() {
     await tester.ensureVisible(authorize);
     await tester.tap(authorize);
     await tester.pumpAndSettle();
+    expect(api.reviewActions, isEmpty);
+    await tester.tap(find.widgetWithText(FilledButton, 'Confirmar permiso'));
+    await tester.pumpAndSettle();
     expect(api.reviewActions,[
       {
         'accountId':'55555555-5555-4555-8555-555555555555',
@@ -742,7 +750,6 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Laboratorio Sur').last);
     await tester.pumpAndSettle();
-    expect(tester.widget<Text>(find.byKey(const ValueKey('sil-admin-metric-Operadores asociados'))).data, '0');
     expect(tester.widget<Text>(find.byKey(const ValueKey('sil-admin-metric-Operadores asociados'))).data, '0');
 
     await tester.tap(find.widgetWithText(TextButton, 'Operadores y permisos'));
@@ -777,11 +784,9 @@ void main() {
     await tester.tap(reviewTab);
     await tester.pumpAndSettle();
 
-    final review=_field('Informe pendiente de revisión');
-    DropdownButton<String> reviewDropdown()=>tester.widget<DropdownButton<String>>(
-      find.ancestor(of:review, matching:find.byType(DropdownButton<String>)));
-    expect(reviewDropdown().items?.map((item)=>item.value),
-      [_StationApi.ownOrder,_StationApi.otherOrder]);
+    Finder row(String id) => find.byKey(ValueKey('sil-review-order-$id'));
+    expect(row(_StationApi.ownOrder), findsOneWidget);
+    expect(row(_StationApi.otherOrder), findsOneWidget);
     expect(find.text('Página 1'),findsOneWidget);
     final publish=find.widgetWithText(FilledButton,'Publicar informe');
     expect(publish, findsNothing);
@@ -791,13 +796,10 @@ void main() {
     await tester.tap(next);
     await tester.pumpAndSettle();
     expect(find.text('Página 2'),findsOneWidget);
-    expect(reviewDropdown().items?.map((item)=>item.value),
-      [_StationApi.olderReviewOrder]);
-
-    await tester.ensureVisible(review);
-    await tester.tap(review);
-    await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('VH-000080').last);
+    final older = row(_StationApi.olderReviewOrder);
+    expect(older, findsOneWidget);
+    await tester.ensureVisible(older);
+    await tester.tap(older);
     await tester.pumpAndSettle();
     expect(find.text('Descargar PDF para revisión'), findsOneWidget);
     expect(publish, findsNothing, reason: 'Se requiere descargar el original.');
@@ -808,13 +810,44 @@ void main() {
     await tester.tap(previous);
     await tester.pumpAndSettle();
     expect(find.text('Página 1'),findsOneWidget);
-    expect(reviewDropdown().value,isNull,
-      reason:'El informe seleccionado no debe persistir al cambiar de página.');
+    expect(find.text('Descargar PDF para revisión'), findsNothing,
+      reason: 'El informe seleccionado no debe persistir al cambiar de página.');
     expect(publish, findsNothing);
     expect(tester.takeException(),isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
-  for (final width in [390.0, 1280.0]) {
+  testWidgets('órdenes y revisión filtran por sede sobre los datos del laboratorio', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1366, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _StationApi()..withSites = true;
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: SilPrincipalPage(
+      api: api,
+      role: 'operador_laboratorio',
+      onExpired: () {},
+      onLogout: () {},
+    )));
+    await tester.pumpAndSettle();
+    for (final (tab, limit) in [('Órdenes', '10'), ('Revisión interna (2)', '8')]) {
+      final destination = find.widgetWithText(TextButton, tab);
+      await tester.ensureVisible(destination);
+      await tester.tap(destination);
+      await tester.pumpAndSettle();
+      final site = _field('Sede');
+      await tester.ensureVisible(site);
+      await tester.tap(site);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sede Norte').last);
+      await tester.pumpAndSettle();
+      final query = api.orderQueries.last;
+      expect(query['siteId'], _StationApi.northSite);
+      expect(query['limit'], limit);
+      expect(query['offset'], '0');
+    }
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  for (final width in [320.0, 390.0, 1366.0, 1920.0]) {
     testWidgets('revisión incluye los informes propios del laboratorio a ${width.toInt()} px', (
       tester,
     ) async {
@@ -839,18 +872,10 @@ void main() {
       await tester.ensureVisible(reviewTab);
       await tester.tap(reviewTab);
       await tester.pumpAndSettle();
-      final review = _field('Informe pendiente de revisión');
+      Finder row(String id) => find.byKey(ValueKey('sil-review-order-$id'));
+      final review = row(_StationApi.ownOrder);
       expect(review, findsOneWidget);
-      final dropdown = tester.widget<DropdownButton<String>>(
-        find.ancestor(
-          of: review,
-          matching: find.byType(DropdownButton<String>),
-        ),
-      );
-      expect(dropdown.items?.map((item) => item.value), [
-        _StationApi.ownOrder,
-        _StationApi.otherOrder,
-      ]);
+      expect(row(_StationApi.otherOrder), findsOneWidget);
       final reviewButton = find.widgetWithText(FilledButton, 'Publicar informe');
       expect(reviewButton, findsNothing);
 
@@ -888,7 +913,7 @@ void main() {
       await tester.ensureVisible(clinicalTab);
       await tester.tap(clinicalTab);
       await tester.pumpAndSettle();
-      expect(_field('Orden para muestras y resultados'), findsOneWidget);
+      expect(find.text('Buscar orden para muestras y resultados'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
   }

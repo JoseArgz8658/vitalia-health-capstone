@@ -49,3 +49,13 @@ test('la ruta limita diez peticiones por dirección y conserva el 404 anterior',
   expect(register).toHaveBeenCalledTimes(10);
   expect((await request(app).get('/ruta-inexistente')).status).toBe(404);
 });
+
+test('registro permite once pacientes distintos detrás del mismo proxy', async () => {
+  for (let i = 0; i < 11; i++) {
+    const result = await request(app).post('/api/auth/register').send({
+      ...input, email: 'paciente' + i + '@example.invalid',
+    });
+    expect(result.status).toBe(202);
+  }
+  expect(register).toHaveBeenCalledTimes(11);
+});

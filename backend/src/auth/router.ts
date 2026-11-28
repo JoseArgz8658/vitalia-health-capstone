@@ -3,7 +3,7 @@ import { type AccountRole, type AccountSummary } from '../accounts/repository';
 import {professionalSetupStore} from './professional-setup';
 import { CredentialCheckBusyError, type CredentialResult } from './credentials';
 import { type SessionGrant, isSessionToken, SessionCredentialChangedError } from './sessions';
-import { createLoginAttemptLimiter } from './login-limit';
+import { createAccountAwareAttemptLimiter } from './login-limit';
 
 export interface AuthServices {
   authenticate(input: unknown): Promise<CredentialResult | null>;
@@ -22,10 +22,10 @@ function safeUser(user: AccountSummary): AccountSummary {
 }
 export function createAuthRouter(services: AuthServices) {
   const router = Router();
-  const allow = createLoginAttemptLimiter();
+  const allow = createAccountAwareAttemptLimiter();
   router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
   router.post('/login', async (req, res) => {
-    if (!allow(req.ip ?? req.socket.remoteAddress ?? 'local')) {
+    if (!allow(req.ip ?? req.socket.remoteAddress ?? 'local', req.body?.email)) {
       res.set('Retry-After', '900').status(429).json({
         error: { code: 'TOO_MANY_ATTEMPTS', message: 'Espera antes de volver a intentar.' },
       });

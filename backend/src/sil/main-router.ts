@@ -6,7 +6,7 @@ import express,{Router,type ErrorRequestHandler} from 'express';
 import {z} from 'zod';
 import {type AuthServices} from '../auth/router';
 import {isSessionToken} from '../auth/sessions';
-import {createLoginAttemptLimiter} from '../auth/login-limit';
+import {createLoginAttemptLimiter,createAccountAwareAttemptLimiter} from '../auth/login-limit';
 import {createSilPatientRecoveryRouterDemo} from './patient-recovery-router-demo';
 import {DocumentInputError} from '../documents/file-validation';
 import {SilEducationNotFound,SilEducationBusy,SilEducationUnavailable}
@@ -72,12 +72,12 @@ const labPath=async(req:express.Request,res:express.Response,next:express.NextFu
 export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
   main:SilMainServices) {
   const router=Router();
-  const allowOperatorActivation=createLoginAttemptLimiter();
+  const allowOperatorActivation=createAccountAwareAttemptLimiter();
   // Activación pública solo con invitación de 256 bits ya emitida por admin.
   // No requiere contraseña de otro usuario ni permite elegir un rol.
   router.post('/operators/activate',async(req,res)=>{
     res.set('Cache-Control','private, no-store');
-    if(!allowOperatorActivation(req.ip??req.socket.remoteAddress??'local')){
+    if(!allowOperatorActivation(req.ip??req.socket.remoteAddress??'local',req.body?.email)){
       res.status(429).json({error:{code:'RATE_LIMITED'}});return;
     }
     const data=z.object({
@@ -92,10 +92,10 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
     res.status(201).json(await main.activateOperator(
       data.data.email,data.data.code,data.data.password));
   });
-  const allowPatientActivation=createLoginAttemptLimiter();
+  const allowPatientActivation=createAccountAwareAttemptLimiter();
   router.post('/patients/activate',async(req,res)=>{
     res.set('Cache-Control','no-store');
-    if(!allowPatientActivation(req.ip??req.socket.remoteAddress??'local')){
+    if(!allowPatientActivation(req.ip??req.socket.remoteAddress??'local',req.body?.email)){
       res.status(429).json({error:{code:'RATE_LIMITED'}});return;
     }
     const data=z.object({
@@ -371,6 +371,7 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
       search:z.string().trim().min(1).max(254).optional(),
       status:z.enum(['registered','report_attached','report_published']).optional(),
       patientId:uuid.optional(),
+      siteId:uuid.optional(),
     }).strict().safeParse(req.query);
     if(!data.success){res.status(400).json({error:{code:'INVALID_PAGE'}});return;}
     if(res.locals.account.role!=='operador_laboratorio'&&(data.data.search||data.data.patientId)){
