@@ -567,6 +567,8 @@ async function browserOperatorInvitation(browser, base, site) {
   const newPage=()=>browser.newPage({viewport,ignoreHTTPSErrors:Boolean(tlsDirectory)});
   const administration=await newPage();
   const recipient=await newPage();
+  administration.setDefaultTimeout(12000);
+  recipient.setDefaultTimeout(12000);
   const address='operador-edge-invitado@example.invalid';
   let stage='abrir administración';
   const button=(page,name)=>page.getByRole('button',{name,exact:true});
@@ -601,18 +603,25 @@ async function browserOperatorInvitation(browser, base, site) {
     assert.deepEqual(emitted.request().postDataJSON(),{
       email:address,siteAccess:{mode:'selected',siteIds:[site.id]},
     });
-    stage='comprobar cuadro de código y enlace';
+    stage='abrir el cuadro de invitación emitida';
     const invite=(await emitted.json()).invitation;
     await button(administration,'He guardado el código').waitFor();
-    const activationUrl=webOrigin+'/#/activar-operador';
-    await administration.getByText(activationUrl,{exact:true}).waitFor();
-    await button(administration,'He guardado el código').click();
+    await administration.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:webOrigin});
+    stage='copiar el enlace de invitación';
+    await clickVisible(administration,button(administration,'Copiar enlace'),'Copiar enlace');
+    const activationUrl=await administration.evaluate(()=>navigator.clipboard.readText());
+    assert.ok(activationUrl===webOrigin+'/#/activar-operador','Enlace de activación esperado');
+    stage='copiar el código de invitación';
+    await clickVisible(administration,button(administration,'Copiar código'),'Copiar código');
+    const code=await administration.evaluate(()=>navigator.clipboard.readText());
+    assert.ok(code===invite.code,'Código copiado desde la interfaz');
+    await clickVisible(administration,button(administration,'He guardado el código'),'He guardado el código');
 
     stage='completar formulario de activación';
     await recipient.goto(activationUrl,{waitUntil:'domcontentloaded'});
     await button(recipient,'Activar acceso').waitFor();
     const fields=['email','code','password','confirm'];
-    for(const [index,value] of [address,invite.code,password,password].entries()){
+    for(const [index,value] of [address,code,password,password].entries()){
       const field=recipient.locator('[flt-semantics-identifier="sil-invite-'+fields[index]+'"]');
       await clickVisible(recipient,field,'Campo '+fields[index]);
       const input=recipient.locator('input:focus');
