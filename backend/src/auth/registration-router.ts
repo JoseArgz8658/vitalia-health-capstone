@@ -1,13 +1,13 @@
 import { Router } from 'express';
-import { createLoginAttemptLimiter } from './login-limit';
+import { createAccountAwareAttemptLimiter } from './login-limit';
 import { type PatientRegistrar, RegistrationInputError, RegistrationBusyError } from './registration';
 
 export function createRegistrationRouter(register: PatientRegistrar) {
   const router = Router();
-  const allow = createLoginAttemptLimiter();
+  const allow = createAccountAwareAttemptLimiter();
   router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
   router.post('/register', async (req, res) => {
-    if (!allow(req.ip ?? req.socket.remoteAddress ?? 'local')) {
+    if (!allow(req.ip ?? req.socket.remoteAddress ?? 'local', req.body?.email)) {
       res.set('Retry-After', '900').status(429).json({
         error: { code: 'TOO_MANY_ATTEMPTS', message: 'Espera antes de volver a intentar.' },
       });
