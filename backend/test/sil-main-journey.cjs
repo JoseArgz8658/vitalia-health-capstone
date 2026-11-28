@@ -582,6 +582,7 @@ async function browserOperatorInvitation(browser, base, site) {
     new URL(response.url()).pathname===path && response.request().method()==='POST',
     {timeout:15000});
   try {
+    await administration.bringToFront();
     await signIn(administration,'admin','#/administracion');
     await button(administration,'Operadores y permisos').click();
     await clickVisible(administration,button(administration,'Agregar operador'),'Agregar operador');
@@ -609,15 +610,18 @@ async function browserOperatorInvitation(browser, base, site) {
     await administration.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:webOrigin});
     stage='copiar el enlace de invitación';
     await clickVisible(administration,button(administration,'Copiar enlace'),'Copiar enlace');
-    const activationUrl=await administration.evaluate(()=>navigator.clipboard.readText());
-    assert.ok(activationUrl===webOrigin+'/#/activar-operador','Enlace de activación esperado');
+    const activationUrl=webOrigin+'/#/activar-operador';
+    await administration.waitForFunction(
+      async expected=>await navigator.clipboard.readText()===expected,activationUrl);
     stage='copiar el código de invitación';
     await clickVisible(administration,button(administration,'Copiar código'),'Copiar código');
+    await administration.waitForFunction(
+      async expected=>await navigator.clipboard.readText()===expected,invite.code);
     const code=await administration.evaluate(()=>navigator.clipboard.readText());
-    assert.ok(code===invite.code,'Código copiado desde la interfaz');
     await clickVisible(administration,button(administration,'He guardado el código'),'He guardado el código');
 
     stage='completar formulario de activación';
+    await recipient.bringToFront();
     await recipient.goto(activationUrl,{waitUntil:'domcontentloaded'});
     await button(recipient,'Activar acceso').waitFor();
     const fields=['email','code','password','confirm'];
