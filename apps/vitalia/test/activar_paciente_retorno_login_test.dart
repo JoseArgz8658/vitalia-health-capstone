@@ -159,32 +159,35 @@ void main() {
     final api = _ActivationApi(expectPatient: false);
     addTearDown(api.close);
     final semantics = t.ensureSemantics();
-    addTearDown(semantics.dispose);
-    await t.pumpWidget(VitaliaMvpApp(api: api, initialRoute: '/activar-operador'));
-    await t.pumpAndSettle();
-    final fields = find.byType(TextField);
-    Future<void> enter(int index, String value) async {
-      await t.ensureVisible(fields.at(index));
-      await t.enterText(fields.at(index), value);
-    }
+    try {
+      await t.pumpWidget(VitaliaMvpApp(api: api, initialRoute: '/activar-operador'));
+      await t.pumpAndSettle();
+      final fields = find.byType(TextField);
+      Future<void> enter(int index, String value) async {
+        await t.ensureVisible(fields.at(index));
+        await t.enterText(fields.at(index), value);
+      }
 
-    await enter(0, _email);
-    await enter(1, 'a' * 43);
-    await enter(2, _password);
-    await enter(3, 'Contraseña distinta');
-    await _tapMobile(t, 'Activar acceso');
-    expect(find.text('Las contraseñas no coinciden.'), findsOneWidget);
-    expect(find.byWidgetPredicate((widget) =>
-      widget is Semantics && widget.properties.liveRegion == true), findsWidgets);
-    expect(api.activated, 0);
-    await enter(3, _password);
-    await _tapMobile(t, 'Activar acceso');
-    expect(api.activated, 1);
-    await _tapMobile(t, 'Ir al inicio de sesión');
-    expect(find.text('Acceso del laboratorio'), findsOneWidget);
-    expect(t.widget<TextFormField>(find.byType(TextFormField).first).controller!.text, _email);
-    expect(t.takeException(), isNull);
-    await t.pumpWidget(const SizedBox());
+      await enter(0, _email);
+      await enter(1, 'a' * 43);
+      await enter(2, _password);
+      await enter(3, 'Contraseña distinta');
+      await _tapMobile(t, 'Activar acceso');
+      expect(find.text('Las contraseñas no coinciden.'), findsOneWidget);
+      expect(find.byWidgetPredicate((widget) =>
+        widget is Semantics && widget.properties.liveRegion == true), findsWidgets);
+      expect(api.activated, 0);
+      await enter(3, _password);
+      await _tapMobile(t, 'Activar acceso');
+      expect(api.activated, 1);
+      await _tapMobile(t, 'Ir al inicio de sesión');
+      expect(find.text('Acceso del laboratorio'), findsOneWidget);
+      expect(t.widget<TextFormField>(find.byType(TextFormField).first).controller!.text, _email);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    } finally {
+      semantics.dispose();
+    }
   }, skip: !mainMode);
 
   for (final directLink in [true, false]) {
