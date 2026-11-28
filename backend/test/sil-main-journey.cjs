@@ -604,7 +604,19 @@ async function accountBrowserJourney(patientInvitation, operatorInvitation) {
       page.waitForResponse(r=>new URL(r.url()).pathname===path &&
         r.request().method()==='POST'),
       button(page,label).click(),
-    ]);
+    ]).catch(async cause=>{
+      const messages=[
+        'Las contraseñas no coinciden.',
+        'Utiliza una contraseña de al menos 12 caracteres.',
+        'Revisa correo, código y contraseña de 12 caracteres o más.',
+        'Escribe tu contraseña.',
+      ];
+      const visible=[];
+      for(const message of messages){
+        if(await page.getByText(message,{exact:true}).first().isVisible())visible.push(message);
+      }
+      throw new Error(path+': '+(visible.join(' ') || cause.message));
+    });
     if(tlsDirectory)assert.equal(new URL(response.url()).origin,webOrigin);
     assert.equal(response.status(),status,path);
     return response;
@@ -639,8 +651,16 @@ async function accountBrowserJourney(patientInvitation, operatorInvitation) {
     ]){
       await withPage(async page=>{
         await page.goto(webOrigin+'/#/'+route,{waitUntil:'domcontentloaded'});
-        await fillFields(page,[invitation.email,invitation.code,password,password]);
+        await button(page,'Activar acceso').waitFor();
+        const email=await focusField(page,0);
+        await email.fill(invitation.email);
+        for(const [index,value] of [invitation.code,password,password].entries()){
+          await page.keyboard.press('Tab');
+          const type=index===0?'text':'password';
+          await page.locator('input[type="'+type+'"]:focus').fill(value);
+        }
         await submit(page,'Activar acceso','/api/sil/main/'+endpoint+'/activate',201);
+        console.log('Microsoft Edge: invitación activada para '+role+'.');
         await button(page,'Ir al inicio de sesión').click();
         await assertLogin(page,invitation.email,role);
         console.log('Microsoft Edge: activación y retorno al acceso de '+role+' verificados.');
