@@ -102,6 +102,7 @@ jobs:
         working-directory: backend
         env:
           VITALIA_ISOLATED_REHEARSAL: 'YES'
+          VITALIA_JOURNEY_OPERATOR_UI: 'YES'
           PGHOST: 127.0.0.1
           PGUSER: vitalia_restore
           PGDATABASE: vitalia_restored

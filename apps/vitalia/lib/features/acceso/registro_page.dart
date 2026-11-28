@@ -29,6 +29,7 @@ class _RegistroPageState extends State<RegistroPage> {
   Future<void> _register() async {
     if (_busy || _processed || !(_form.currentState?.validate() ?? false))
       return;
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _busy = true;
       _message = null;

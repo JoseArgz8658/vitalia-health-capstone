@@ -361,3 +361,56 @@ antes de ejecutar `migrate-main-sil --apply`.
 
 Esta función no necesita Google Maps ni ninguna clave externa. La verificación
 opcional de direcciones continúa separada de los permisos por sede.
+
+### Decisión de actualización 046 → 047 para Windows
+
+En una instalación 046, la actualización del volumen principal queda bloqueada
+mientras no se autorice un respaldo verificable. El migrador conserva esa
+precondición y la aprobación explícita. Para evaluar el candidato antes de
+autorizar su instalación, las opciones son las siguientes.
+
+| Opción | Datos y riesgos |
+| --- | --- |
+| CI con PostgreSQL sintético nuevo | Comprueba el esquema y los recorridos sin usar datos ni volúmenes locales. Sus datos no representan el historial de la instalación. |
+| Servidor de evaluación separado desde cero | Permite ensayar en Windows con otro proyecto Compose, nombres y volúmenes independientes y datos ficticios. No reutiliza el volumen 046 ni verifica sus datos. Requiere aprobación para iniciar servicios en ese equipo. |
+| Actualizar la base 046 existente | Requiere el protocolo con respaldo, restauración ensayada y ventana de mantenimiento descrito en la sección 10. Sin respaldo, no se dispone de una recuperación verificada si se detecta un problema después del COMMIT. |
+
+El preflight del migrador (`--status`) verifica el historial y sus huellas en
+solo lectura. 047 agrega un catálogo de asignaciones y campos con valores
+predeterminados, recrea una restricción de auditoría y puede bloquear accesos
+concurrentes a las tablas que altera. El salto desde 046 compara todas las
+membresías e invitaciones antes y después y revierte la transacción si cambia
+una fila histórica. Una transacción abortada preserva 046, mientras que una
+transacción confirmada requiere un mecanismo independiente de recuperación.
+En GitHub Actions se ensaya el salto sobre 046 sintético con una membresía y una
+invitación previas, y se comprueba que `--apply` rechace la falta de respaldo.
+
+### Identificar datos de evaluación antes de planificar su retirada
+
+En una revisión posterior autorizada, el inventario se consulta con el mismo
+administrador que se usó para la carga. Solo imprime conteos y nombres de
+relaciones y trabaja en una transacción de solo lectura.
+
+```powershell
+$correoAdministrador = Read-Host 'Correo del administrador de Vitalia'
+docker compose exec -T api node dist/database/seed-sil-demo.js --inventariar-demostracion $correoAdministrador
+```
+
+- `originVerified` comprueba las dos marcas de origen de auditoría a partir de
+  los identificadores deterministas, sin depender del nombre del laboratorio.
+- `inventory` compara las claves esperadas y presentes en cuentas, roles,
+  fichas, sedes, órdenes, solicitudes, informes, derivaciones y auditoría.
+- `dependencies` detecta referencias por claves foráneas desde filas que no
+  coinciden con el conjunto sembrado, incluso sesiones u órdenes que se hayan
+  creado durante la evaluación. Una referencia ajena o una diferencia de
+  conteos requiere revisión. El resultado describe una instantánea y no
+  autoriza operaciones de escritura.
+
+047 protege la auditoría con un trigger que impide borrarla. Archivar
+laboratorios oculta el conjunto operativo y conserva datos y registros de
+auditoría. La retirada completa se puede planificar desde el principio en una
+base dedicada exclusivamente a evaluación, después de verificar que sea
+independiente y que no contenga información legítima. Para una carga ya
+mezclada con la instalación principal se requiere una política de retención y
+un procedimiento de mantenimiento aprobados por separado. El CLI de
+inventario no ofrece una opción de borrado.

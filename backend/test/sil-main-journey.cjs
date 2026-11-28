@@ -16,6 +16,7 @@ const {hashPassword} = require('../dist/auth/password');
 const {createPatientRegistrar} = require('../dist/auth/registration');
 const {findSessionAccount, issueSession, revokeSession} = require('../dist/auth/sessions');
 const {createSilMainService} = require('../dist/sil/main-service');
+const {seed, inventoryForSeed} = require('../dist/database/seed-sil-demo');
 
 const backendOrigin = 'http://127.0.0.1:3119';
 const tlsDirectory = process.env.VITALIA_JOURNEY_TLS;
@@ -81,6 +82,8 @@ async function prepare(db, container) {
     client.release();
   }
   const script = 'dist/database/migrate-main-sil.js';
+  const verify046=!container && process.env.GITHUB_ACTIONS==='true'
+    ? await exercise046(db,script) : undefined;
   const migrated = container
     ? spawnSync('docker',[
       'run','--rm','--pull=never','--network','container:'+container,
@@ -94,6 +97,79 @@ async function prepare(db, container) {
       {stdio:'inherit',timeout:30000});
   if (migrated.error) throw migrated.error;
   assert.equal(migrated.status,0,'Falló el migrador del ensayo.');
+  if(verify046)await verify046();
+}
+
+async function exercise046(db,script){
+  const ran=spawnSync(process.execPath,[resolve(__dirname,'../'+script),'--rehearse-to-046'],
+    {stdio:'inherit',timeout:30000});
+  assert.equal(ran.status,0,'No se pudo preparar la base 046 sintética.');
+  const actor=randomUUID();
+  const lab=randomUUID();
+  await db.query(`INSERT INTO public.vitalia_accounts(id,email,password_hash,role_code)
+    VALUES ($1,'operador-historico@example.invalid',$2,'operador_laboratorio')`,
+  [actor,await hashPassword(password)]);
+  await db.query(`INSERT INTO public.vitalia_sil_main_laboratories(id,display_name,created_by)
+    VALUES ($1,'Laboratorio histórico de ensayo',$2)`,[lab,actor]);
+  await db.query(`INSERT INTO public.vitalia_sil_main_staff(lab_id,account_id,kind,granted_by)
+    VALUES ($1,$2,'operator',$2)`,[lab,actor]);
+  await db.query(`INSERT INTO public.vitalia_sil_main_operator_invites
+    (id,lab_id,email,token_hash,issued_by,expires_at)
+    VALUES ($1,$2,'invitacion-historica@example.invalid',repeat('b',64),$3,now()+interval '1 day')`,
+  [randomUUID(),lab,actor]);
+  const blocked=spawnSync(process.execPath,[resolve(__dirname,'../'+script),'--apply'],{
+    env:{...process.env,PGDATABASE:'vitalia',VITALIA_MAIN_SIL_APPLY:'',VITALIA_MAIN_BACKUP_SHA256:''},
+    encoding:'utf8',timeout:30000});
+  assert.equal(blocked.status,1);
+  assert.match(blocked.stderr,/exige respaldo verificable/);
+  return async ()=>{
+    const staff=(await db.query(`SELECT site_access_mode FROM public.vitalia_sil_main_staff
+      WHERE lab_id=$1 AND account_id=$2`,[lab,actor])).rows;
+    const invites=(await db.query(`SELECT site_access_mode,site_ids
+      FROM public.vitalia_sil_main_operator_invites WHERE lab_id=$1`,[lab])).rows;
+    assert.deepEqual(staff,[{site_access_mode:'all'}]);
+    assert.deepEqual(invites,[{site_access_mode:'all',site_ids:[]}]);
+    // These fixtures exist only in the empty, disposable CI PostgreSQL.
+    await db.query('DELETE FROM public.vitalia_sil_main_operator_invites WHERE lab_id=$1',[lab]);
+    await db.query('DELETE FROM public.vitalia_sil_main_staff WHERE lab_id=$1',[lab]);
+    await db.query('DELETE FROM public.vitalia_sil_main_laboratories WHERE id=$1',[lab]);
+    await db.query('DELETE FROM public.vitalia_account_roles WHERE account_id=$1',[actor]);
+    await db.query('DELETE FROM public.vitalia_accounts WHERE id=$1',[actor]);
+  };
+}
+
+async function verifySyntheticInventory(db,administrator,legitimateLab){
+  const tx=await db.connect();
+  try{
+    await tx.query('BEGIN');
+    await seed(tx,administrator,{operator:password,patient:password});
+    const plan=await inventoryForSeed(tx);
+    assert.equal(plan.originVerified,true);
+    assert.equal(plan.deletionAllowed,false);
+    assert.ok(plan.inventory.every(item=>item.expected===item.matched));
+    assert.deepEqual(plan.dependencies,[]);
+    const evaluationLab=(await tx.query(`SELECT lab_id FROM public.vitalia_sil_main_audit
+      WHERE details @> '{"origin":"synthetic_seed"}' AND action='laboratory_created'
+      ORDER BY lab_id LIMIT 1`)).rows[0].lab_id;
+    await tx.query(`INSERT INTO public.vitalia_sil_main_sites(id,lab_id,name,address,commune,region)
+      VALUES ($1,$2,'Sede ajena a la carga','Dirección de ensayo','Santiago','Metropolitana de Santiago')`,
+    [randomUUID(),evaluationLab]);
+    const linked=(await tx.query(`SELECT patient_id FROM public.vitalia_sil_main_patients
+      WHERE lab_id=$1 AND identity_evidence_reference LIKE 'IDENTIDAD-FICTICIA-%' LIMIT 1`,
+    [evaluationLab])).rows[0].patient_id;
+    await tx.query(`INSERT INTO public.vitalia_sil_main_patients
+      (lab_id,patient_id,verified_by,identity_evidence_reference,identity_checked_at)
+      VALUES ($1,$2,$3,'VINCULO-FUERA-DE-CARGA',now())`,[legitimateLab,linked,administrator]);
+    const mixed=await inventoryForSeed(tx);
+    assert.ok(mixed.dependencies.some(item=>item.relation==='public.vitalia_sil_main_sites'));
+    assert.ok(mixed.dependencies.some(item=>item.relation==='public.vitalia_sil_main_patients'
+      && item.referenced==='vitalia_accounts'));
+    assert.equal(mixed.deletionAllowed,false);
+    console.log('Inventario sintético: origen y claves verificados, dependencias ajenas detectadas.');
+  } finally {
+    await tx.query('ROLLBACK');
+    tx.release();
+  }
 }
 
 async function startWeb(web) {
@@ -486,7 +562,97 @@ async function adminJourney(browser, base) {
   }
 }
 
-async function browserJourney(order, base, sampleOrder, samplePdf) {
+async function browserOperatorInvitation(browser, base, site) {
+  const viewport={width:1440,height:1050};
+  const newPage=()=>browser.newPage({viewport,ignoreHTTPSErrors:Boolean(tlsDirectory)});
+  const administration=await newPage();
+  const recipient=await newPage();
+  const address='operador-edge-invitado@example.invalid';
+  let stage='abrir administración';
+  const button=(page,name)=>page.getByRole('button',{name,exact:true});
+  const clickVisible=async (page,locator,label)=>{
+    const control=await reach(page,locator,label);
+    const rect=await control.boundingBox();
+    assert.ok(rect,label);
+    await page.mouse.click(rect.x+rect.width/2,rect.y+rect.height/2);
+  };
+  const request=(page,path)=>page.waitForResponse(response=>
+    new URL(response.url()).pathname===path && response.request().method()==='POST',
+    {timeout:15000});
+  try {
+    await signIn(administration,'admin','#/administracion');
+    await button(administration,'Operadores y permisos').click();
+    await clickVisible(administration,button(administration,'Agregar operador'),'Agregar operador');
+    stage='emitir invitación desde Flutter';
+    const dialog=administration.getByRole('dialog');
+    const email=dialog.getByRole('textbox').first();
+    await clickVisible(administration,email,'Correo del operador');
+    await administration.locator('input:focus').pressSequentially(address);
+    const checkbox=dialog.getByRole('checkbox',{name:new RegExp(site.name)});
+    const check=await checkbox.boundingBox({timeout:5000});
+    assert.ok(check,'Sede visible');
+    await administration.mouse.click(check.x+24,check.y+check.height/2);
+    const [emitted]=await Promise.all([
+      request(administration,'/api/sil/main'+base+'/operator-invitations'),
+      button(administration,'Continuar').click(),
+    ]);
+    assert.equal(emitted.status(),201);
+    assert.deepEqual(emitted.request().postDataJSON(),{
+      email:address,siteAccess:{mode:'selected',siteIds:[site.id]},
+    });
+    const invite=(await emitted.json()).invitation;
+    await button(administration,'He guardado el código').waitFor();
+    const activationUrl=webOrigin+'/#/activar-operador';
+    await administration.getByText(activationUrl,{exact:true}).waitFor();
+    await button(administration,'He guardado el código').click();
+
+    stage='completar formulario de activación';
+    await recipient.goto(activationUrl,{waitUntil:'domcontentloaded'});
+    await button(recipient,'Activar acceso').waitFor();
+    const fields=['email','code','password','confirm'];
+    for(const [index,value] of [address,invite.code,password,password].entries()){
+      const field=recipient.locator('[flt-semantics-identifier="sil-invite-'+fields[index]+'"]');
+      await clickVisible(recipient,field,'Campo '+fields[index]);
+      const input=recipient.locator('input:focus');
+      await input.pressSequentially(value);
+      assert.ok(await input.inputValue()===value,'Texto introducido en '+fields[index]);
+    }
+    stage='enviar desde la confirmación de clave';
+    const [activated]=await Promise.all([
+      request(recipient,'/api/sil/main/operators/activate'),
+      recipient.keyboard.press('Enter'),
+    ]);
+    assert.equal(activated.status(),201);
+    assert.equal(new URL(activated.url()).origin,webOrigin);
+    stage='iniciar sesión con la cuenta activada';
+    await clickVisible(recipient,button(recipient,'Ir al inicio de sesión'),'Ir al inicio de sesión');
+    await button(recipient,'Acceso de administración').waitFor();
+    const loginEmail=recipient.getByRole('textbox').first();
+    await clickVisible(recipient,loginEmail,'Correo del acceso de laboratorio');
+    await recipient.keyboard.press('Tab');
+    await recipient.locator('input[type="password"]:focus').pressSequentially(password);
+    const [login]=await Promise.all([
+      request(recipient,'/api/auth/login'),
+      clickVisible(recipient,button(recipient,'Iniciar sesión'),'Iniciar sesión'),
+    ]);
+    assert.equal(login.status(),200);
+    assert.equal(login.request().postDataJSON().email,address);
+    assert.equal((await login.json()).user.role,'operador_laboratorio');
+    await button(recipient,'Cerrar sesión').waitFor();
+    console.log('Microsoft Edge: invitación administrativa, activación e ingreso de operador verificados.');
+  } catch (error) {
+    // No registrar el contenido del formulario, el código ni la contraseña.
+    const alerts=await recipient.getByText(
+      /Las contraseñas no coinciden|Utiliza una contraseña|Revisa correo|No fue posible|Escribe tu contraseña/
+    ).allTextContents();
+    throw new Error('Edge invitación: '+stage+' ('+error.name+'). '+alerts.join(' '));
+  } finally {
+    await administration.close();
+    await recipient.close();
+  }
+}
+
+async function browserJourney(order, base, sampleOrder, samplePdf, site) {
   const {chromium}=require(process.env.VITALIA_JOURNEY_PLAYWRIGHT);
   const browser=await chromium.launch({channel:'msedge'});
   try {
@@ -563,6 +729,9 @@ async function browserJourney(order, base, sampleOrder, samplePdf) {
       console.log('Microsoft Edge: paciente consultó ayuda, perfil y descargó informe publicado.');
     } finally {
       await page.close();
+    }
+    if(process.env.VITALIA_JOURNEY_OPERATOR_UI==='YES'){
+      await browserOperatorInvitation(browser,base,site);
     }
   } finally {
     await browser.close();
@@ -1239,7 +1408,7 @@ async function main() {
           input.close();
         }
       } else {
-        await browserJourney(ready,base,sampleOrder,samplePdf);
+        await browserJourney(ready,base,sampleOrder,samplePdf,northSite);
       }
     }
     if(!manual) {
@@ -1368,6 +1537,7 @@ async function main() {
       console.log('API: sedes segregadas, selección obligatoria y conservación histórica aprobadas.');
       console.log('API: suspensión y reactivación por laboratorio auditadas.');
     }
+    if(!manual)await verifySyntheticInventory(db,ids.admin,base.slice(6));
   } finally {
     if(webServer)await new Promise(done=>webServer.close(done));
     if(server)await new Promise(done=>server.close(done));

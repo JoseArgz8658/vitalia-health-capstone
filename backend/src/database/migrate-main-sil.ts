@@ -23,11 +23,13 @@ const sha=(sql:string)=>createHash('sha256')
 
 async function main(){
   const args=process.argv.slice(2);
-  const rehearse=args.length===1&&args[0]==='--rehearse';
+  const rehearse046=args.length===1&&args[0]==='--rehearse-to-046';
+  const rehearse=rehearse046||(args.length===1&&args[0]==='--rehearse');
+  const targetVersion=rehearse046?sitesName:finalName;
   const apply=args.length===1&&args[0]==='--apply';
   const status=args.length===1&&args[0]==='--status';
   if(!apply&&!status&&!rehearse){
-    console.error('Uso: node dist/database/migrate-main-sil.js --status|--apply|--rehearse');
+    console.error('Uso: node dist/database/migrate-main-sil.js --status|--apply|--rehearse|--rehearse-to-046');
     process.exitCode=1;return;
   }
   const config=readDatabaseConfig(process.env);
@@ -53,7 +55,8 @@ async function main(){
   const directory=resolve(__dirname,'../../database/migrations');
   const files=(await readdir(directory)).filter(file=>/^\d{3}_[a-z_]+\.sql$/.test(file));
   const plan=[...silMainRehearsedPlan(files),foundation+'.sql',reviewName+'.sql',
-    clinicalName+'.sql',referralsName+'.sql',closureName+'.sql',membershipName+'.sql',inviteName+'.sql',linkName+'.sql',sitesName+'.sql',finalName+'.sql'];
+    clinicalName+'.sql',referralsName+'.sql',closureName+'.sql',membershipName+'.sql',inviteName+'.sql',linkName+'.sql',sitesName+'.sql',...(rehearse046?[]:[finalName+'.sql'])];
+  const expectedCount=12+plan.length;
   if(!plan.every(file=>files.includes(file)))throw new Error('Faltan migraciones del SIL principal.');
   const allFiles=[
     ...files.filter(file=>/^0(?:0[1-9]|1[01])_/.test(file)),
@@ -70,6 +73,7 @@ async function main(){
   let broken=false;
   try{
     await client.query(status?'BEGIN READ ONLY':'BEGIN');
+    await client.query("SET LOCAL lock_timeout = '5s'");
     await client.query(
       'SELECT pg_advisory_xact_lock(hashtext($1))',['vitalia-health-migrations']);
     const db=await client.query<{database:string;isolated:boolean}>(
@@ -104,26 +108,15 @@ async function main(){
     if(legacySchema.rows[0]?.ok!==true)
       throw new Error('Esquema legado de asistente 012 incompatible.');
 
-    if(status){
-      console.info('BASE: vitalia. Sólo lectura.');
-      console.info('Historial original 012: verificado.');
-      console.info('Migraciones registradas: '+history.rows.length);
-      console.info('Plan permitido: 012_profiles_locations, 013–032, 038–047.');
-      console.info('Excluidas: 033–037 DEMO.');
-      console.info('No se escribió ninguna tabla.');
-      await client.query('COMMIT');
-      return;
-    }
-
-    const already=ledger.has(finalName);
+    const already=ledger.has(targetVersion);
     if(already){
       for(const version of plan.map(name=>name.slice(0,-4))){
         if(ledger.get(version)!==sha(code.get(version)!)){
           throw new Error('Migración aplicada con huella inesperada: '+version);
         }
       }
-      if(history.rows.length!==43)throw new Error('Historial SIL 047 inesperado.');
-      console.info('SIL principal 047 ya registrado. Sin cambios.');
+      if(history.rows.length!==expectedCount)throw new Error('Historial SIL inesperado.');
+      console.info('SIL principal '+targetVersion+' verificado por historial y huellas. Sin cambios.');
       await client.query('COMMIT');
       return;
     }
@@ -131,11 +124,26 @@ async function main(){
     const baseline=[reviewName,clinicalName,referralsName,closureName,membershipName,inviteName,linkName,sitesName]
       .reverse().find(version=>ledger.has(version));
     if(baseline){
+      if(rehearse046)throw new Error('El ensayo hasta 046 exige una base legada de prueba.');
       const previousLength=plan.indexOf(baseline+'.sql')+1;
       const previous=plan.slice(0,previousLength).map(file=>file.slice(0,-4));
       if(history.rows.length!==12+previousLength ||
         previous.some(version=>ledger.get(version)!==sha(code.get(version)!))){
         throw new Error('Historial previo incompleto o alterado: '+baseline);
+      }
+      if(status){
+        console.info('Historial y huellas verificados hasta '+baseline+'. Solo lectura.');
+        console.info('Pendientes: '+plan.slice(previousLength).join(', '));
+        await client.query('COMMIT');
+        return;
+      }
+      if(baseline===sitesName){
+        await client.query(`LOCK TABLE public.vitalia_sil_main_staff,
+          public.vitalia_sil_main_operator_invites IN ACCESS EXCLUSIVE MODE`);
+        await client.query(`CREATE TEMP TABLE _sil_046_staff ON COMMIT DROP AS
+          SELECT to_jsonb(t) AS row FROM public.vitalia_sil_main_staff t`);
+        await client.query(`CREATE TEMP TABLE _sil_046_invites ON COMMIT DROP AS
+          SELECT to_jsonb(t) AS row FROM public.vitalia_sil_main_operator_invites t`);
       }
       for(const file of plan.slice(previousLength)){
         const version=file.slice(0,-4);
@@ -145,6 +153,21 @@ async function main(){
           'INSERT INTO public.vitalia_schema_migrations(version,checksum) VALUES($1,$2)',
           [version,sha(sql)]);
       }
+      if(baseline===sitesName){
+        const verification=await client.query<{ok:boolean}>(`WITH
+          staff AS (SELECT to_jsonb(t)-'site_access_mode' AS row
+            FROM public.vitalia_sil_main_staff t WHERE site_access_mode='all'),
+          invites AS (SELECT to_jsonb(t)-'site_access_mode'-'site_ids' AS row
+            FROM public.vitalia_sil_main_operator_invites t
+            WHERE site_access_mode='all' AND cardinality(site_ids)=0)
+          SELECT NOT EXISTS((TABLE _sil_046_staff EXCEPT ALL TABLE staff)
+            UNION ALL (TABLE staff EXCEPT ALL TABLE _sil_046_staff)
+            UNION ALL (TABLE _sil_046_invites EXCEPT ALL TABLE invites)
+            UNION ALL (TABLE invites EXCEPT ALL TABLE _sil_046_invites))
+            AND NOT EXISTS(SELECT 1 FROM public.vitalia_sil_main_staff_sites) AS ok`);
+        if(!verification.rows[0].ok)
+          throw new Error('El salto 046 → 047 modificó membresías o invitaciones históricas.');
+      }
       await client.query('COMMIT');
       console.info('SIL principal actualizado desde '+baseline+' hasta '+finalName+'.');
       return;
@@ -153,6 +176,12 @@ async function main(){
       [...plan].some(file=>ledger.has(file.slice(0,-4))) ||
       [...ledger.keys()].some(v=>/^01[3-9]_|^02[0-9]_|^03[0-2]_/.test(v))){
       throw new Error('Historial parcial o inesperado. No se puede aplicar automáticamente.');
+    }
+
+    if(status){
+      console.info('Historial legado verificado. El plan principal todavía está pendiente.');
+      await client.query('COMMIT');
+      return;
     }
 
     // Capturar en tablas TEMPORALES las filas históricas (no se imprimen).
@@ -179,7 +208,6 @@ async function main(){
       FROM public.vitalia_sessions s
       JOIN public.vitalia_accounts a ON a.id=s.account_id`);
 
-    await client.query("SET LOCAL lock_timeout = '5s'");
     // Cada una se ejecuta dentro de la MISMA transacción PostgreSQL;
     // no permitir estados parcialmente actualizados en Vitalia principal.
     for(const file of plan){
@@ -224,7 +252,7 @@ async function main(){
       throw new Error('Sesiones originales alteradas.');
     const verified=await client.query<{ok:boolean}>(
       `SELECT
-        (SELECT count(*)=43 FROM public.vitalia_schema_migrations)
+        (SELECT count(*)=$3 FROM public.vitalia_schema_migrations)
         AND EXISTS(SELECT 1 FROM public.vitalia_schema_migrations
           WHERE version='012_preliminary_assistant')
         AND EXISTS(SELECT 1 FROM public.vitalia_schema_migrations
@@ -240,11 +268,11 @@ async function main(){
            EXCEPT ALL SELECT id,role_code FROM public.vitalia_accounts)
         )
         AND to_regclass('public.vitalia_sil_main_result_sets') IS NOT NULL
-        AS ok`,[foundation,finalName]);
+        AS ok`,[foundation,targetVersion,expectedCount]);
     if(verified.rows[0]?.ok!==true)throw new Error('Estado final inválido.');
     await client.query('COMMIT');
     console.info(rehearse
-      ?'SIL PRINCIPAL 012–032 + 038–047 ENSAYADO EN COPIA AISLADA. Migraciones en copia: 43.'
+      ?'SIL PRINCIPAL ENSAYADO EN COPIA AISLADA hasta '+targetVersion+'. Migraciones: '+expectedCount+'.'
       :'SIL principal migrado 012–032 + 038–047; DEMO 033–037 omitida.');
     console.info('Historial, cuentas y sesiones originales preservados.');
   }catch(error){

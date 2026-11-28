@@ -62,6 +62,35 @@ Future<void> _activateAndReturn(WidgetTester t, _ActivationApi api) async {
   expect(find.text('Escribe tu contraseña.'), findsNothing);
 }
 
+class _RegistrationApi extends AuthApi {
+  int submitted = 0;
+
+  @override
+  Future<void> register(String email, String password) async {
+    expect(email, _email);
+    expect(password, _password);
+    submitted++;
+    if (submitted == 1) throw const AuthFailure('Intenta de nuevo.');
+  }
+}
+
+void _mobile(WidgetTester t) {
+  t.view.devicePixelRatio = 1;
+  t.view.physicalSize = const Size(390, 760);
+  t.platformDispatcher.textScaleFactorTestValue = 1.25;
+  addTearDown(t.view.resetDevicePixelRatio);
+  addTearDown(t.view.resetPhysicalSize);
+  addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+}
+
+Future<void> _tapMobile(WidgetTester t, String label) async {
+  final target = find.text(label).last;
+  await t.ensureVisible(target);
+  await t.pumpAndSettle();
+  await t.tap(target.hitTestable());
+  await t.pumpAndSettle();
+}
+
 void main() {
   // El proyecto prueba también el modo general: ejecutar estas rutas
   // específicas solo en el job que habilita VITALIA_SIL_MAIN_MODE.
@@ -89,6 +118,73 @@ void main() {
     await _activateAndReturn(t, api);
     await t.pumpWidget(const SizedBox());
     api.close();
+  }, skip: !mainMode);
+
+  testWidgets('registro móvil informa error, permite reintentar y conserva el correo al volver', (t) async {
+    _mobile(t);
+    final api = _RegistrationApi();
+    addTearDown(api.close);
+    await t.pumpWidget(VitaliaMvpApp(api: api));
+    await t.pumpAndSettle();
+    await _tapMobile(t, 'Crear cuenta de paciente');
+    final fields = find.byType(TextFormField);
+    Future<void> enter(int index, String value) async {
+      await t.ensureVisible(fields.at(index));
+      await t.enterText(fields.at(index), value);
+    }
+
+    await enter(0, _email);
+    await enter(1, _password);
+    await enter(2, 'Contraseña distinta');
+    await _tapMobile(t, 'Crear cuenta');
+    expect(find.text('Las contraseñas no coinciden.'), findsOneWidget);
+    expect(api.submitted, 0);
+    await enter(2, _password);
+    await _tapMobile(t, 'Crear cuenta');
+    expect(find.text('Intenta de nuevo.'), findsOneWidget);
+    await enter(1, _password);
+    await enter(2, _password);
+    await _tapMobile(t, 'Crear cuenta');
+    expect(api.submitted, 2);
+    await _tapMobile(t, 'Volver a iniciar sesión');
+    expect(t.widget<TextFormField>(fields.first).controller!.text, _email);
+    await enter(1, _password);
+    expect(t.widget<TextFormField>(fields.at(1)).controller!.text, _password);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('activación móvil anuncia confirmación incorrecta y permite corregirla', (t) async {
+    _mobile(t);
+    final api = _ActivationApi(expectPatient: false);
+    addTearDown(api.close);
+    final semantics = t.ensureSemantics();
+    addTearDown(semantics.dispose);
+    await t.pumpWidget(VitaliaMvpApp(api: api, initialRoute: '/activar-operador'));
+    await t.pumpAndSettle();
+    final fields = find.byType(TextField);
+    Future<void> enter(int index, String value) async {
+      await t.ensureVisible(fields.at(index));
+      await t.enterText(fields.at(index), value);
+    }
+
+    await enter(0, _email);
+    await enter(1, 'a' * 43);
+    await enter(2, _password);
+    await enter(3, 'Contraseña distinta');
+    await _tapMobile(t, 'Activar acceso');
+    expect(find.text('Las contraseñas no coinciden.'), findsOneWidget);
+    expect(find.byWidgetPredicate((widget) =>
+      widget is Semantics && widget.properties.liveRegion == true), findsWidgets);
+    expect(api.activated, 0);
+    await enter(3, _password);
+    await _tapMobile(t, 'Activar acceso');
+    expect(api.activated, 1);
+    await _tapMobile(t, 'Ir al inicio de sesión');
+    expect(find.text('Acceso del laboratorio'), findsOneWidget);
+    expect(t.widget<TextFormField>(find.byType(TextFormField).first).controller!.text, _email);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
   }, skip: !mainMode);
 
   for (final directLink in [true, false]) {

@@ -3,6 +3,7 @@ import type {PoolClient} from 'pg';
 import {hashPassword} from '../auth/password';
 import {readDatabaseConfig} from './config';
 import {createDatabasePool} from './pool';
+import {inspectSyntheticSeed} from './inspect-sil-demo';
 
 const digest=(input:string|Buffer)=>createHash('sha256').update(input).digest('hex');
 function id(key:string){
@@ -48,7 +49,7 @@ function pdf(lines:string[]){
     'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+output.length+'\n%%EOF\n','ascii');
 }
 
-async function seed(tx:PoolClient,admin:string,credentials:{operator:string;patient:string}){
+export async function seed(tx:PoolClient,admin:string,credentials:{operator:string;patient:string}){
   const operatorHash=await hashPassword(credentials.operator);
   const patientHash=await hashPassword(credentials.patient);
   async function account(accountId:string,address:string,role:string,hash:string){
@@ -188,19 +189,22 @@ async function retire(tx:PoolClient){
     WHERE id=ANY($1::uuid[]) AND active`,[ids]);
 }
 
+export const inventoryForSeed=(tx:PoolClient)=>inspectSyntheticSeed(tx,id,email);
+
 async function main(){
   const [confirmation,rawEmail]=process.argv.slice(2);
   const adminEmail=rawEmail?.trim().toLowerCase();
   const config=readDatabaseConfig(process.env);
-  if(!['--cargar-demostracion','--archivar-demostracion'].includes(confirmation) || !adminEmail || config.database!=='vitalia' ||
+  if(!['--cargar-demostracion','--archivar-demostracion','--inventariar-demostracion'].includes(confirmation) || !adminEmail || config.database!=='vitalia' ||
     process.env.VITALIA_SIL_MAIN_MODE!=='YES'){
-    throw new Error('Uso en el SIL principal: [--cargar-demostracion | --archivar-demostracion] correo-del-administrador-existente');
+    throw new Error('Uso en el SIL principal: [--cargar-demostracion | --archivar-demostracion | --inventariar-demostracion] correo-del-administrador-existente');
   }
   const pool=createDatabasePool(config);
   try{
     const tx=await pool.connect();
     try{
-      await tx.query('BEGIN');
+      await tx.query(confirmation==='--inventariar-demostracion'
+        ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN');
       const identity=await tx.query('SELECT current_database() AS database');
       if(identity.rows[0].database!=='vitalia')throw new Error('La base de destino debe ser vitalia.');
       await tx.query("SELECT pg_advisory_xact_lock(hashtext('vitalia-sil-demo-seed'))");
@@ -223,6 +227,12 @@ async function main(){
         WHERE a.email=$1 AND r.role_code='administrador' AND r.active`,[adminEmail]);
       const admin=administrator.rows[0]?.id;
       if(!admin)throw new Error('El correo debe pertenecer a un administrador activo de Vitalia.');
+      if(confirmation==='--inventariar-demostracion'){
+        const inventory=await inventoryForSeed(tx);
+        console.info(JSON.stringify(inventory,null,2));
+        await tx.query('COMMIT');
+        return;
+      }
       if(confirmation==='--archivar-demostracion'){
         await retire(tx);
         await tx.query('COMMIT');
@@ -251,7 +261,7 @@ async function main(){
   }
 }
 
-void main().catch(error=>{
+if(require.main===module)void main().catch(error=>{
   const message=error instanceof Error?error.message:'error de inicialización';
   console.error('Carga DEMO:',message);
   process.exitCode=1;
