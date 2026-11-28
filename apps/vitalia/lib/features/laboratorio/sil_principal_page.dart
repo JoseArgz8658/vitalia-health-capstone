@@ -5,6 +5,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import '../../core/auth_api.dart';
 import '../../core/tema_vitalia.dart';
 import 'sil_workspace.dart';
+import 'sil_activation_links.dart';
 import 'sil_admin_sites.dart';
 import 'sil_patient_search_dialog.dart';
 import 'sil_main_clinical_panel.dart';
@@ -498,6 +499,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     );
     final invitation=Map<String,dynamic>.from(response['invitation'] as Map);
     final code=invitation['code'] as String;
+    final activationLink=silActivationLink(page:Uri.base,patient:false);
     if(!mounted)return;
     await showDialog<void>(
       context:context,
@@ -527,10 +529,13 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                 Text('Destinatario: $email'),
                 const SizedBox(height:7),
                 const Text(
-                  'El operador debe acceder a /#/activar-operador '
-                  'y crear su contraseña. La invitación vence en 24 horas.',
+                  'El operador debe abrir el enlace en su propio dispositivo, '
+                  'ingresar su correo, código y una contraseña nueva. '
+                  'La invitación vence en 24 horas.',
                   style:TextStyle(fontSize:12,height:1.45),
                 ),
+                const SizedBox(height:10),
+                SelectableText(activationLink),
               ],
             ),
           ),
@@ -540,6 +545,12 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
             onPressed:()=>Clipboard.setData(ClipboardData(text:code)),
             icon:const Icon(Icons.copy_outlined),
             label:const Text('Copiar código'),
+          ),
+          TextButton.icon(
+            onPressed:()=>Clipboard.setData(
+              ClipboardData(text:activationLink)),
+            icon:const Icon(Icons.link_outlined),
+            label:const Text('Copiar enlace'),
           ),
           FilledButton(
             onPressed:()=>Navigator.of(dialogContext).pop(),
@@ -639,6 +650,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     final invite = await widget.api.silMainRequest('/labs/$lab/patient-invitations', body: {
       'email': email, 'identityReference': reference, 'identityConfirmed': true,
     });
+    final activationLink=silActivationLink(page:Uri.base,patient:true);
     if (!mounted) return;
     setState(() {
       if (fromRequest) {
@@ -663,6 +675,9 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
             Text('Entrega el código a $email por un canal verificado. Vence en 24 horas.'),
             const SizedBox(height: 12),
             SelectableText(invite['code'] as String),
+            const SizedBox(height: 12),
+            const Text('Enlace de activación (no contiene el código):'),
+            SelectableText(activationLink),
             if (fromRequest) ...[
               const SizedBox(height: 12),
               const Text('El paciente debe abrir «Activar cuenta de paciente», ingresar su correo y código, y crear una contraseña personal. Después vuelve aquí y pulsa «Buscar paciente activado». El código no se envía automáticamente por correo.'),
@@ -675,6 +690,12 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
               ClipboardData(text: invite['code'] as String)),
             icon: const Icon(Icons.copy_outlined),
             label: const Text('Copiar código'),
+          ),
+          TextButton.icon(
+            onPressed: () => Clipboard.setData(
+              ClipboardData(text: activationLink)),
+            icon: const Icon(Icons.link_outlined),
+            label: const Text('Copiar enlace'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context),
