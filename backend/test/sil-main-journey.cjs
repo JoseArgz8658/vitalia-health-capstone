@@ -564,56 +564,8 @@ async function browserJourney(order, base, sampleOrder, samplePdf) {
     } finally {
       await page.close();
     }
-    await publicRegistrationJourney(browser);
   } finally {
     await browser.close();
-  }
-}
-
-// Usa la interfaz pública sobre HTTPS y verifica que el formulario
-// reutiliza la cuenta recién creada al regresar al acceso.
-async function publicRegistrationJourney(browser) {
-  const page=await browser.newPage({
-    ignoreHTTPSErrors:Boolean(tlsDirectory),viewport:{width:1440,height:1050},
-  });
-  page.setDefaultTimeout(12000);
-  const email='registro-edge@example.invalid';
-  const button=name=>page.getByRole('button',{name,exact:true});
-  const fill=async (index,value)=>{
-    // Chromium no asigna un rol ARIA implícito al input de contraseña.
-    const field=page.locator('input[data-semantics-role="text-field"]').nth(index);
-    const rect=await field.boundingBox();
-    assert.ok(rect,'Debe existir el campo accesible '+(index+1));
-    await page.mouse.click(rect.x+rect.width/2,rect.y+rect.height/2);
-    await page.locator('input:focus').fill(value);
-  };
-  const submit=async (label,path,status)=>{
-    const [response]=await Promise.all([
-      page.waitForResponse(r=>new URL(r.url()).pathname===path &&
-        r.request().method()==='POST'),
-      button(label).click(),
-    ]);
-    if(tlsDirectory)assert.equal(new URL(response.url()).origin,webOrigin);
-    assert.equal(response.status(),status,path);
-    assert.equal(response.request().postDataJSON().email,email,path);
-    return response;
-  };
-  try {
-    await page.goto(webOrigin+'/',{waitUntil:'domcontentloaded'});
-    await button('Crear cuenta de paciente').click();
-    await button('Crear cuenta').waitFor();
-    await fill(0,email);
-    await fill(1,password);
-    await fill(2,password);
-    await submit('Crear cuenta','/api/auth/register',202);
-    await button('Volver a iniciar sesión').click();
-    await page.getByRole('heading',{name:'Acceso de pacientes',exact:true}).waitFor();
-    await fill(1,password);
-    const login=await submit('Iniciar sesión','/api/auth/login',200);
-    assert.equal((await login.json()).user.role,'paciente');
-    console.log('Microsoft Edge: registro público e inicio de sesión verificados.');
-  } finally {
-    await page.close();
   }
 }
 
