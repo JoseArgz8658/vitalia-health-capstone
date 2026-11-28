@@ -587,7 +587,8 @@ async function accountBrowserJourney(patientInvitation, operatorInvitation) {
   };
   const button=(page,name)=>page.getByRole('button',{name,exact:true});
   const focusField=async (page,index)=>{
-    const field=page.getByRole('textbox').nth(index);
+    // Chromium no asigna un rol ARIA implícito a los inputs de contraseña.
+    const field=page.locator('input[data-semantics-role="text-field"]').nth(index);
     const rect=await field.boundingBox();
     assert.ok(rect,'Debe existir el campo accesible '+(index+1));
     await page.mouse.click(rect.x+rect.width/2,rect.y+rect.height/2);
