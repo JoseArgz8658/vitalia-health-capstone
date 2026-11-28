@@ -7,6 +7,9 @@ const _email = 'ana.perez.demo@example.invalid';
 const _password = 'Clave-Segura-Demo-2026!';
 
 class _ActivationApi extends AuthApi {
+  _ActivationApi({this.expectPatient = true});
+
+  final bool expectPatient;
   int activated = 0;
 
   @override
@@ -16,7 +19,7 @@ class _ActivationApi extends AuthApi {
     required String password,
     bool patient = false,
   }) async {
-    expect(patient, isTrue);
+    expect(patient, expectPatient);
     expect(email, _email);
     expect(code, 'a' * 43);
     expect(password, _password);
@@ -25,7 +28,9 @@ class _ActivationApi extends AuthApi {
 }
 
 Future<void> _activateAndReturn(WidgetTester t, _ActivationApi api) async {
-  expect(find.text('Activar acceso de paciente'), findsOneWidget);
+  expect(find.text(api.expectPatient
+      ? 'Activar acceso de paciente'
+      : 'Activar acceso de operador'), findsOneWidget);
   final fields = find.byType(TextField);
   expect(fields, findsNWidgets(4));
   await t.enterText(fields.at(0), _email);
@@ -40,7 +45,9 @@ Future<void> _activateAndReturn(WidgetTester t, _ActivationApi api) async {
 
   await t.tap(find.text('Ir al inicio de sesión'));
   await t.pumpAndSettle();
-  expect(find.text('Acceso de pacientes'), findsOneWidget);
+  expect(find.text(api.expectPatient
+      ? 'Acceso de pacientes'
+      : 'Acceso del laboratorio'), findsOneWidget);
 
   final loginFields = find.byType(TextFormField);
   expect(loginFields, findsNWidgets(2));
@@ -83,4 +90,24 @@ void main() {
     await t.pumpWidget(const SizedBox());
     api.close();
   }, skip: !mainMode);
+
+  for (final directLink in [true, false]) {
+    testWidgets('operador retorna al acceso del laboratorio (enlace directo: $directLink)', (t) async {
+      final api = _ActivationApi(expectPatient: false);
+      addTearDown(api.close);
+      await t.pumpWidget(VitaliaMvpApp(
+        api: api,
+        initialRoute: directLink ? '/activar-operador' : '/laboratorio',
+      ));
+      await t.pumpAndSettle();
+      if (!directLink) {
+        final activate = find.text('Activar cuenta de operador invitado');
+        await t.ensureVisible(activate);
+        await t.tap(activate.hitTestable());
+        await t.pumpAndSettle();
+      }
+      await _activateAndReturn(t, api);
+      await t.pumpWidget(const SizedBox());
+    }, skip: !mainMode);
+  }
 }

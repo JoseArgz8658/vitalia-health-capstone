@@ -32,7 +32,7 @@ class _ActivarOperadorSilPageState extends State<ActivarOperadorSilPage>{
     // El campo de activación web debe perder foco antes de cambiar de ruta.
     FocusManager.instance.primaryFocus?.unfocus();
     final email = _email.text.trim().toLowerCase();
-    if (_activated && widget.patient && widget.onReturnToLogin != null) {
+    if (_activated && widget.onReturnToLogin != null) {
       widget.onReturnToLogin!(email);
     } else {
       Navigator.of(context).pop();
@@ -118,6 +118,7 @@ class _ActivarOperadorSilPageState extends State<ActivarOperadorSilPage>{
                           controller:_email,
                           enabled:!_busy,
                           keyboardType:TextInputType.emailAddress,
+                          textInputAction: TextInputAction.next,
                           decoration:InputDecoration(
                             labelText: widget.patient ? 'Correo electrónico del paciente' : 'Correo institucional',
                             border:OutlineInputBorder(),
@@ -127,6 +128,7 @@ class _ActivarOperadorSilPageState extends State<ActivarOperadorSilPage>{
                         const SizedBox(height:12),
                         TextField(
                           controller:_code,
+                          textInputAction: TextInputAction.next,
                           enabled:!_busy,
                           decoration:const InputDecoration(
                             labelText:'Código de invitación',
@@ -137,6 +139,7 @@ class _ActivarOperadorSilPageState extends State<ActivarOperadorSilPage>{
                         const SizedBox(height:12),
                         TextField(
                           controller:_password,
+                          textInputAction: TextInputAction.next,
                           enabled:!_busy,
                           obscureText:true,
                           decoration:const InputDecoration(
@@ -148,6 +151,8 @@ class _ActivarOperadorSilPageState extends State<ActivarOperadorSilPage>{
                         const SizedBox(height:12),
                         TextField(
                           controller:_confirm,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _activate(),
                           enabled:!_busy,
                           obscureText:true,
                           decoration:const InputDecoration(

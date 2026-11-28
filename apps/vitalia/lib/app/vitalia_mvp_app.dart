@@ -47,6 +47,13 @@ class _VitaliaMvpAppState extends State<VitaliaMvpApp>
       _accessFormRevision++;
     });
   }
+  void _returnFromOperatorActivation(String email) {
+    final navigator = _navigator.currentState;
+    if (navigator == null) return;
+    navigator.popUntil((route) => route.isFirst);
+    navigator.pushNamed('/laboratorio', arguments: email);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -157,7 +164,10 @@ class _VitaliaMvpAppState extends State<VitaliaMvpApp>
       if (settings.name == '/activar-operador' && _mainSil) {
         return MaterialPageRoute<void>(
           settings:settings,
-          builder:(_) => ActivarOperadorSilPage(api:_api),
+          builder: (_) => ActivarOperadorSilPage(
+            api: _api,
+            onReturnToLogin: _returnFromOperatorActivation,
+          ),
         );
       }
       if (settings.name == '/activar-portal' && _mainSil) {
@@ -198,6 +208,9 @@ class _VitaliaMvpAppState extends State<VitaliaMvpApp>
           builder: (_) => AccesoPage(
             api: _api,
             laboratoryMode: true,
+            initialEmail: settings.arguments is String
+                ? settings.arguments as String
+                : null,
             notice: settings.name == '/validacion'
                 ? 'La revisión se realiza desde el acceso del laboratorio.'
                 : null,

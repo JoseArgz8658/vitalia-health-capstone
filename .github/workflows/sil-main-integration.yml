@@ -59,7 +59,7 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze lib/app/vitalia_mvp_app.dart lib/core/auth_api.dart lib/features/laboratorio/sil_main_clinical_panel.dart
       - run: flutter test
-      - name: Regresión del retorno a login tras activar paciente SIL
+      - name: Regresión del retorno al acceso tras activar paciente u operador
         run: >-
           flutter test
           --dart-define=VITALIA_SIL_MAIN_MODE=true

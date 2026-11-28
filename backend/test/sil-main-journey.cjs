@@ -569,6 +569,86 @@ async function browserJourney(order, base, sampleOrder, samplePdf) {
   }
 }
 
+// Las pruebas de API cubren permisos y reutilización de códigos. Este tramo
+// usa las pantallas web y verifica las solicitudes de red que ellas generan.
+async function accountBrowserJourney(patientInvitation, operatorInvitation) {
+  const {chromium}=require(process.env.VITALIA_JOURNEY_PLAYWRIGHT);
+  const browser=await chromium.launch({channel:'msedge'});
+  const withPage=async task=>{
+    const page=await browser.newPage({
+      ignoreHTTPSErrors:Boolean(tlsDirectory),viewport:{width:1440,height:1050},
+    });
+    page.setDefaultTimeout(12000);
+    try {
+      await task(page);
+    } finally {
+      await page.close();
+    }
+  };
+  const button=(page,name)=>page.getByRole('button',{name,exact:true});
+  const focusField=async (page,index)=>{
+    const field=page.getByRole('textbox').nth(index);
+    const rect=await field.boundingBox();
+    assert.ok(rect,'Debe existir el campo accesible '+(index+1));
+    await page.mouse.click(rect.x+rect.width/2,rect.y+rect.height/2);
+    return page.locator('input:focus');
+  };
+  const fillFields=async (page,values)=>{
+    for(const [index,value] of values.entries()){
+      await (await focusField(page,index)).fill(value);
+    }
+  };
+  const submit=async (page,label,path,status)=>{
+    const [response]=await Promise.all([
+      page.waitForResponse(r=>new URL(r.url()).pathname===path &&
+        r.request().method()==='POST'),
+      button(page,label).click(),
+    ]);
+    if(tlsDirectory)assert.equal(new URL(response.url()).origin,webOrigin);
+    assert.equal(response.status(),status,path);
+    return response;
+  };
+  const assertLogin=async (page,email,role)=>{
+    const heading=role==='paciente'?'Acceso de pacientes':'Acceso del laboratorio';
+    await page.getByRole('heading',{name:heading,exact:true}).waitFor();
+    assert.equal(await (await focusField(page,0)).inputValue(),email,
+      'El formulario de acceso debe conservar el correo.');
+    await page.keyboard.press('Tab');
+    await page.locator('input[type="password"]:focus').fill(password);
+    const response=await submit(page,'Iniciar sesión','/api/auth/login',200);
+    assert.equal((await response.json()).user.role,role);
+  };
+  try {
+    await withPage(async page=>{
+      const email='registro-edge@example.invalid';
+      await page.goto(webOrigin+'/',{waitUntil:'domcontentloaded'});
+      await button(page,'Crear cuenta de paciente').click();
+      await fillFields(page,[email,password,password]);
+      await submit(page,'Crear cuenta','/api/auth/register',202);
+      await button(page,'Volver a iniciar sesión').click();
+      await assertLogin(page,email,'paciente');
+      console.log('Microsoft Edge: registro público e inicio de sesión verificados.');
+    });
+    for(const {invitation,route,endpoint,role} of [
+      {invitation:patientInvitation,route:'activar-portal',
+        endpoint:'patients',role:'paciente'},
+      {invitation:operatorInvitation,route:'activar-operador',
+        endpoint:'operators',role:'operador_laboratorio'},
+    ]){
+      await withPage(async page=>{
+        await page.goto(webOrigin+'/#/'+route,{waitUntil:'domcontentloaded'});
+        await fillFields(page,[invitation.email,invitation.code,password,password]);
+        await submit(page,'Activar acceso','/api/sil/main/'+endpoint+'/activate',201);
+        await button(page,'Ir al inicio de sesión').click();
+        await assertLogin(page,invitation.email,role);
+        console.log('Microsoft Edge: activación y retorno al acceso de '+role+' verificados.');
+      });
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
 function demoAccounts(manual) {
   const raw=process.env.VITALIA_JOURNEY_DEMO_PASSWORDS;
   delete process.env.VITALIA_JOURNEY_DEMO_PASSWORDS;
@@ -1252,7 +1332,18 @@ async function main() {
       await api('POST',activateOperator,403,{
         json:{...activationInput,email:'otra-cuenta@example.invalid'},
       });
-      await api('POST',activateOperator,201,{json:activationInput});
+      if(web){
+        const browserPatientEmail='paciente-invitado-edge@example.invalid';
+        const browserPatientInvite=await (await call('uploader','POST',
+          base+'/patient-invitations',201,{json:{
+            email:browserPatientEmail,identityReference:'identidad-ficticia-edge',
+            identityConfirmed:true,
+          }})).json();
+        await accountBrowserJourney(
+          {email:browserPatientEmail,code:browserPatientInvite.code},operatorInvite);
+      } else {
+        await api('POST',activateOperator,201,{json:activationInput});
+      }
       await api('POST',activateOperator,403,{json:activationInput});
       const staff=(await (await call('admin','GET',base+'/staff',200)).json()).staff;
       const activatedOperator=staff.find(member=>member.email===operatorEmail);
