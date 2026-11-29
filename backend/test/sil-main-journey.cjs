@@ -629,8 +629,21 @@ async function browserOperatorInvitation(browser, base, site) {
       const field=recipient.locator('[flt-semantics-identifier="sil-invite-'+fields[index]+'"]');
       await clickVisible(recipient,field,'Campo '+fields[index]);
       const input=recipient.locator('input:focus');
-      await input.pressSequentially(value);
-      assert.ok(await input.inputValue()===value,'Texto introducido en '+fields[index]);
+      await input.pressSequentially(value,{delay:10});
+      if(await input.inputValue()!==value){
+        // Al activarse un campo Flutter puede reemplazar el input del motor.
+        // Reenfocarlo y pegar el valor evita seguir con una entrada parcial.
+        await clickVisible(recipient,field,'Campo '+fields[index]);
+        await recipient.locator('input:focus').press('Control+a');
+        await recipient.keyboard.insertText(value);
+        await recipient.waitForFunction(expected=>{
+          let active=document.activeElement;
+          while(active?.shadowRoot?.activeElement)active=active.shadowRoot.activeElement;
+          return active?.value===expected;
+        },value,{timeout:4000});
+      }
+      assert.ok(await recipient.locator('input:focus').inputValue()===value,
+        'Texto introducido en '+fields[index]);
     }
     stage='enviar desde la confirmación de clave';
     const [activated]=await Promise.all([

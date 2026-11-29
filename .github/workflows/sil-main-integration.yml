@@ -131,6 +131,7 @@ jobs:
       - run: npm ci && npm run build
         working-directory: backend
       - name: Preparar Microsoft Edge
+        id: edge_runtime
         working-directory: backend
         run: |
           npm install --prefix "$RUNNER_TEMP/vitalia-browser" --no-save playwright@1.58.2
@@ -174,12 +175,15 @@ jobs:
           docker run --rm --add-host api:127.0.0.1 \
             -v "$GITHUB_WORKSPACE/deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
             nginx:1.28-alpine nginx -t
-      - name: Compilar web con API del mismo origen (Tailscale privado)
+      - name: Compilar web con API del mismo origen
+        id: local_web
+        if: ${{ !cancelled() && steps.edge_runtime.outcome == 'success' }}
         run: >-
           flutter build web --no-web-resources-cdn
           --dart-define=VITALIA_SIL_MAIN_MODE=true
           --dart-define=VITALIA_API_SAME_ORIGIN=true
       - name: Iniciar Compose 047 y probar datos sintéticos por HTTP en Edge
+        if: ${{ !cancelled() && steps.local_web.outcome == 'success' }}
         working-directory: .
         shell: pwsh
         run: ./deploy/tests/integration-evaluacion-047.ps1
