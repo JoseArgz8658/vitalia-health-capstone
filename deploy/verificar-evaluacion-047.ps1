@@ -98,7 +98,8 @@ function Assert-VitaliaEvaluationConfiguration {
     $expected = $Config.volumes.postgres_evaluacion_047
     if ($Config.name -cne 'vitalia-evaluacion-047' -or
         $expected.name -cne 'vitalia-evaluacion-047-postgres-data' -or
-        $expected.external -or $expected.labels.'com.vitalia.evaluation.instance' -cne $Instance -or
+        $expected.external -or $expected.driver_opts -or
+        ($expected.driver -and $expected.driver -cne 'local') -or $expected.labels.'com.vitalia.evaluation.instance' -cne $Instance -or
         $mounts.Count -ne 1 -or $mounts[0].type -cne 'volume' -or
         $mounts[0].source -cne 'postgres_evaluacion_047' -or
         $mounts[0].target -cne '/var/lib/postgresql/data' -or
@@ -106,6 +107,7 @@ function Assert-VitaliaEvaluationConfiguration {
         $services.api.environment.PGDATABASE -cne 'vitalia_evaluacion_047' -or
         $services.prepare.environment.PGDATABASE -cne 'vitalia_evaluacion_047' -or
         $services.postgres.ports -or $services.api.ports -or
+        $services.api.volumes -or $services.prepare.volumes -or
         $services.postgres.network_mode -or $services.api.network_mode -or $services.web.network_mode -or
         $ports.Count -ne 1 -or $ports[0].host_ip -cne '127.0.0.1' -or
         [string]$ports[0].published -cne '5173' -or $ports[0].target -ne 80) {
@@ -128,5 +130,12 @@ function Assert-VitaliaEvaluationContainers {
                 throw 'El contenedor PostgreSQL existente no monta el volumen dedicado.'
             }
         }
+    }
+}
+
+function Assert-VitaliaEvaluationPort {
+    param([bool]$Listening, [bool]$OwnedByEvaluation)
+    if ($Listening -and !$OwnedByEvaluation) {
+        throw 'El puerto 5173 está ocupado. Detén explícitamente el servicio web anterior y repite el preflight.'
     }
 }

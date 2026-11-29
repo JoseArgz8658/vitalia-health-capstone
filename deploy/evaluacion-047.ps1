@@ -28,6 +28,7 @@ function Get-VitaliaHex([byte[]]$Bytes) {
     ([BitConverter]::ToString($Bytes)).Replace('-','').ToLowerInvariant()
 }
 
+$script:dockerContext = $null
 $context = Invoke-VitaliaDocker @('context','show')
 $endpoint = Invoke-VitaliaDocker @('context','inspect',$context,'--format','{{.Endpoints.docker.Host}}')
 if ($endpoint -notmatch '^npipe:/{4}\.\/pipe\/(dockerDesktopLinuxEngine|docker_engine)$') {
@@ -100,9 +101,8 @@ try {
             $_.HostIp -ceq '127.0.0.1' -and $_.HostPort -ceq '5173'
         }).Count -eq 1
     }).Count -eq 1
-    if (!$ownedWeb -and @(Get-NetTCPConnection -State Listen -LocalPort 5173 -ErrorAction SilentlyContinue).Count -gt 0) {
-        throw 'El puerto 5173 está ocupado. Detén explícitamente el servicio web anterior y repite el preflight.'
-    }
+    $listening = @(Get-NetTCPConnection -State Listen -LocalPort 5173 -ErrorAction SilentlyContinue).Count -gt 0
+    Assert-VitaliaEvaluationPort $listening $ownedWeb
 
     if ($Accion -in @('Preflight','Preparar')) {
         $flutter = Get-Command $FlutterCommand -CommandType Application

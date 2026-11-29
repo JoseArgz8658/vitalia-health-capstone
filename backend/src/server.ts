@@ -101,19 +101,51 @@ async function main(): Promise<void> {
         throw new Error('SIL principal solicitado sin esquema 041: activación bloqueada.');
       }
     }
-    const storageConfig = readStorageConfig(process.env);
-    storage = createStorageClient(storageConfig);
-    await checkPrivateBucket(storage, storageConfig);
-    const careUpload = createCareUploadService(documentDatabase(database));
-    const documents = createDocumentService(documentDatabase(database), s3DocumentStorage(storage, storageConfig), careUpload);
     const authenticate = await createCredentialAuthenticator(database,{guardPatientSession:process.env.VITALIA_SIL_MAIN_MODE==='YES'});
     const register = createPatientRegistrar(database);
-    server = createApp({
+    const auth = {
       authenticate,
-      issue: (id,mode,hash) => issueSession(database, id,mode,hash),
-      find: token => findSessionAccount(database, token),
-      revoke: token => revokeSession(database, token),
-    }, register, documents, createProcessingService(database), createAssignmentService(documentDatabase(database)), createProfessionalService(documentDatabase(database), s3DocumentStorage(storage, storageConfig)), createReviewService(documentDatabase(database)), createExplanationService(documentDatabase(database), createExplanationGenerator()), createExamAssistantService(documentDatabase(database), createExamAssistant()), createProfileService(documentDatabase(database)), createInstitutionService(documentDatabase(database)), createOnboardingService(documentDatabase(database)), createTeamService(documentDatabase(database)), createCredentialVerificationService(documentDatabase(database)), createCareCatalogService(database), careUpload, createCareInboxService(documentDatabase(database), s3DocumentStorage(storage, storageConfig)), createCareHistoryService(documentDatabase(database)), createSilService(database), createSilMainService(database)).listen(config.PORT, config.HOST);
+      issue: (id: Parameters<typeof issueSession>[1],
+        mode?: Parameters<typeof issueSession>[2], hash?: string) => issueSession(database, id,mode,hash),
+      find: (token:string) => findSessionAccount(database, token),
+      revoke: (token:string) => revokeSession(database, token),
+    };
+    const silMain = createSilMainService(database);
+    if (process.env.VITALIA_EVALUATION_047 === 'YES') {
+      if (process.env.VITALIA_RUNTIME !== 'container' ||
+          process.env.VITALIA_SIL_MAIN_MODE !== 'YES') {
+        throw new Error('La evaluación local solo admite el SIL principal en contenedor.');
+      }
+      const identity = await database.query<{dedicated:boolean}>(`SELECT
+        current_database()='vitalia_evaluacion_047' AND current_user='vitalia_eval047'
+        AND to_regclass('public.vitalia_evaluation_047') IS NOT NULL
+        AND to_regclass('public.vitalia_sil_main_staff_sites') IS NOT NULL
+        AND EXISTS (SELECT FROM public.vitalia_schema_migrations
+          WHERE version='047_sil_main_staff_sites') AS dedicated`);
+      if (identity.rows[0]?.dedicated !== true) {
+        throw new Error('La evaluación requiere la base dedicada con esquema 047.');
+      }
+      const marker = await database.query<{ok:boolean}>(
+        'SELECT EXISTS (SELECT FROM public.vitalia_evaluation_047 WHERE singleton AND instance_id=$1) AS ok',
+        [process.env.VITALIA_047_INSTANCE],
+      );
+      if (marker.rows[0]?.ok !== true) {
+        throw new Error('La API y la base corresponden a instalaciones diferentes.');
+      }
+      // El SIL principal guarda sus PDF en PostgreSQL. Las rutas legadas
+      // que requieren S3 quedan sin registrar en la evaluación dedicada.
+      server = createApp(auth,register,undefined,undefined,undefined,undefined,
+        undefined,undefined,undefined,createProfileService(documentDatabase(database)),
+        undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,
+        undefined,silMain).listen(config.PORT, config.HOST);
+    } else {
+      const storageConfig = readStorageConfig(process.env);
+      storage = createStorageClient(storageConfig);
+      await checkPrivateBucket(storage, storageConfig);
+      const careUpload = createCareUploadService(documentDatabase(database));
+      const documents = createDocumentService(documentDatabase(database), s3DocumentStorage(storage, storageConfig), careUpload);
+      server = createApp(auth, register, documents, createProcessingService(database), createAssignmentService(documentDatabase(database)), createProfessionalService(documentDatabase(database), s3DocumentStorage(storage, storageConfig)), createReviewService(documentDatabase(database)), createExplanationService(documentDatabase(database), createExplanationGenerator()), createExamAssistantService(documentDatabase(database), createExamAssistant()), createProfileService(documentDatabase(database)), createInstitutionService(documentDatabase(database)), createOnboardingService(documentDatabase(database)), createTeamService(documentDatabase(database)), createCredentialVerificationService(documentDatabase(database)), createCareCatalogService(database), careUpload, createCareInboxService(documentDatabase(database), s3DocumentStorage(storage, storageConfig)), createCareHistoryService(documentDatabase(database)), createSilService(database), silMain).listen(config.PORT, config.HOST);
+    }
     server.on('listening', () => console.info('Vitalia API iniciada en el entorno local.'));
     server.on('error', () => {
       console.error('No se pudo iniciar el servidor. Revisa el puerto y la dirección configurados.');

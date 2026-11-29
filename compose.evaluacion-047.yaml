@@ -45,10 +45,8 @@ services:
       <<: *database
       HOST: 0.0.0.0
       PORT: "3000"
-      AWS_REGION: us-east-1
-      S3_BUCKET: vitalia-storage-disabled
-      AWS_ENDPOINT_URL_S3: http://127.0.0.1:1
-      AWS_EC2_METADATA_DISABLED: "true"
+      VITALIA_EVALUATION_047: "YES"
+      VITALIA_047_INSTANCE: ${VITALIA_047_INSTANCE:?Falta identificar la evaluación}
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 3s

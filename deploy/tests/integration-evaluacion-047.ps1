@@ -17,6 +17,9 @@ $env:VITALIA_047_WEB = Join-Path $PWD 'apps/vitalia/build/web'
 $env:VITALIA_JOURNEY_PLAYWRIGHT = Join-Path $env:RUNNER_TEMP 'vitalia-browser/node_modules/playwright'
 $compose = @('compose','--project-name','vitalia-evaluacion-047','--env-file','deploy/evaluacion-047.env','-f','compose.evaluacion-047.yaml')
 $null = Invoke-CheckDocker @('volume','create','--label','com.docker.compose.project=vitalia','vitalia_postgres_data')
+$legacyMount = 'type=volume,source=vitalia_postgres_data,target=/legacy'
+$null = Invoke-CheckDocker @('run','--rm','--mount',$legacyMount,'postgres:16.15-bookworm',
+    'sh','-c','printf certificado-046 > /legacy/test-sentinel')
 $old = Invoke-CheckDocker @('volume','inspect','vitalia_postgres_data') | Out-String
 $config = Invoke-CheckDocker ($compose + @('--profile','maintenance','config','--format','json')) | Out-String | ConvertFrom-Json
 Assert-VitaliaEvaluationConfiguration $config $env:VITALIA_047_INSTANCE
@@ -46,4 +49,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Falló el recorrido Edge de la instalación 04
 if ($old -cne (Invoke-CheckDocker @('volume','inspect','vitalia_postgres_data') | Out-String)) {
     throw 'Cambió la identidad del volumen anterior simulado.'
 }
+$legacyReadOnly = "$legacyMount,readonly"
+$sentinel = Invoke-CheckDocker @('run','--rm','--mount',$legacyReadOnly,'postgres:16.15-bookworm',
+    'cat','/legacy/test-sentinel')
+if ($sentinel -cne 'certificado-046') { throw 'Cambió el contenido del volumen anterior simulado.' }
 Write-Host 'Compose 047: volumen 046 separado, carga repetible, 132 pacientes, PDF y sesiones verificados.'

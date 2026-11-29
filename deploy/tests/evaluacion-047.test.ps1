@@ -37,6 +37,9 @@ $wrongMount = [pscustomobject]@{
     Mounts=@([pscustomobject]@{Type='volume';Name='vitalia_postgres_data';Destination='/var/lib/postgresql/data'})
 }
 Expect-Rejected { Assert-VitaliaEvaluationContainers @($wrongMount) $instance }
+Assert-VitaliaEvaluationPort $false $false
+Assert-VitaliaEvaluationPort $true $true
+Expect-Rejected { Assert-VitaliaEvaluationPort $true $false }
 $tokens = $null
 $errors = $null
 $null = [System.Management.Automation.Language.Parser]::ParseFile(
