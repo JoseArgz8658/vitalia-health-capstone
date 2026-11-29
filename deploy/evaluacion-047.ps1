@@ -105,7 +105,13 @@ try {
     Assert-VitaliaEvaluationPort $listening $ownedWeb
 
     if ($Accion -in @('Preflight','Preparar')) {
-        $flutter = Get-Command $FlutterCommand -CommandType Application
+        # En Windows, Get-Command flutter puede devolver flutter.bat y flutter
+        # (script Unix). Seleccionar un único ejecutable, preferentemente .bat.
+        $flutterCandidates = @(Get-Command $FlutterCommand -CommandType Application -ErrorAction Stop)
+        $flutter = $flutterCandidates | Where-Object { $_.Source -like '*.bat' } | Select-Object -First 1
+        if (-not $flutter) { $flutter = $flutterCandidates | Select-Object -First 1 }
+        if (-not $flutter) { throw 'Flutter no está disponible como aplicación ejecutable.' }
+        $flutterPath = [string]$flutter.Source
     }
     if ($Accion -eq 'Preflight') {
         Write-Host "Preflight correcto. Proyecto: $project. Volumen: $volume. Web: http://127.0.0.1:5173."
@@ -137,9 +143,9 @@ try {
 
         Push-Location (Join-Path $root 'apps\vitalia')
         try {
-            & $flutter.Source pub get
+            & $flutterPath pub get
             if ($LASTEXITCODE -ne 0) { throw 'Falló flutter pub get.' }
-            & $flutter.Source build web --release --no-web-resources-cdn "--output=$web" `
+            & $flutterPath build web --release --no-web-resources-cdn "--output=$web" `
                 --dart-define=VITALIA_SIL_MAIN_MODE=true --dart-define=VITALIA_API_SAME_ORIGIN=true `
                 --dart-define=VITALIA_EVALUATION_047=true
             if ($LASTEXITCODE -ne 0) { throw 'Falló la compilación web de evaluación.' }
