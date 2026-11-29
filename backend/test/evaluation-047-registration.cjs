@@ -12,7 +12,13 @@ async function typeIn(page, field, value) {
   const bounds = await field.boundingBox();
   assert.ok(bounds, 'Campo visible');
   await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-  await page.locator('input:focus').fill(value);
+  const input = page.locator('input:focus');
+  await input.waitFor();
+  // Flutter Web puede reconstruir el editor al enfocar otro campo.
+  await input.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await input.press('Control+a');
+  await input.pressSequentially(value, {delay:15});
+  assert.ok(await input.inputValue() === value, 'El editor debe conservar el valor completo');
 }
 
 async function openRegistration(page, button, email, password) {
@@ -61,17 +67,18 @@ async function registerInEdge(browser, email) {
     stage = 'validar el dominio ficticio antes de enviar';
     await button('Crear cuenta').click();
     await page.getByText('Usa un correo ficticio @example.invalid.', {exact:true}).waitFor();
-    await typeIn(page, page.locator('[flt-semantics-identifier="patient-registration-email"]'), email);
 
+    stage = 'completar el formulario con un correo ficticio';
+    await openRegistration(page, button, email, password);
     stage = 'registrar por HTTPS y recibir respuesta';
-    const accepted = await submit(page, registrationPath, () => button('Crear cuenta').click());
+    const accepted = await submit(page, registrationPath, () => page.keyboard.press('Enter'));
     assert.equal(accepted.status(), 202);
     const receipt = await accepted.json();
     await button('Volver a iniciar sesión').waitFor();
 
     stage = 'comprobar registro duplicado';
     await openRegistration(page, button, email, otherPassword);
-    const duplicate = await submit(page, registrationPath, () => button('Crear cuenta').click());
+    const duplicate = await submit(page, registrationPath, () => page.keyboard.press('Enter'));
     assert.equal(duplicate.status(), 202);
     assert.deepEqual(await duplicate.json(), receipt, 'La respuesta no revela si la cuenta existía');
 
@@ -93,17 +100,30 @@ async function registerInEdge(browser, email) {
     await button('Mis informes').first().waitFor();
 
     stage = 'comprobar que el registro duplicado no cambió la contraseña';
-    const wrongPassword = await context.request.post(tlsRoot + loginPath, {
-      data:{email, password:otherPassword, mode:'paciente'},
-    });
-    assert.equal(wrongPassword.status(), 401);
+    const wrongPasswordStatus = await page.evaluate(async ({path, credentials}) => {
+      const response = await fetch(path, {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(credentials),
+      });
+      return response.status;
+    }, {path:loginPath, credentials:{email, password:otherPassword, mode:'paciente'}});
+    assert.equal(wrongPasswordStatus, 401);
     assert.deepEqual([...foreignApi], [], 'La API no debe apuntar a localhost del cliente ni a otro origen');
     assert.deepEqual([...failedApi], [], 'No deben fallar conexiones a la API');
     console.log('Edge y Nginx HTTPS: formulario, cuenta nueva, duplicado e inicio de sesión verificados.');
     return session;
   } catch (error) {
     // Los errores originales de Playwright pueden contener lo escrito en los campos.
-    throw new Error(`Registro en Edge: ${stage} (${error.name}). Errores de conexión: ${[...failedApi].join(', ') || 'ninguno'}.`);
+    const displayed = [];
+    for (const message of [
+      'Escribe un correo válido.', 'Usa un correo ficticio @example.invalid.',
+      'Usa al menos 12 caracteres.', 'Las contraseñas no coinciden.',
+      'No se pudo conectar con el servidor.', 'El servidor tardó demasiado en responder.',
+    ]) {
+      if (await page.getByText(message,{exact:true}).count()) displayed.push(message);
+    }
+    throw new Error(`Registro en Edge: ${stage} (${error.name}). Formulario: ${displayed.join(' ') || 'sin avisos'}. Errores de conexión: ${[...failedApi].join(', ') || 'ninguno'}.`);
   } finally {
     await context.close();
   }
