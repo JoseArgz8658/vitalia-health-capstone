@@ -3,10 +3,9 @@
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {registerInEdge} = require('./evaluation-047-registration.cjs');
-const {chromium} = require(process.env.VITALIA_JOURNEY_PLAYWRIGHT);
-const root = 'http://127.0.0.1:5173';
+const dockerRoot = 'http://127.0.0.1:5173';
 
-async function postanalyticalJourney(sessions, credentials, fixtures, newSession) {
+async function postanalyticalJourney(root, sessions, credentials, fixtures, newSession) {
   const sil='/api/sil/main';
   const call=async (token,method,path,status,body,headers={})=>{
     const response=await fetch(root+path,{method,signal:AbortSignal.timeout(20000),
@@ -62,12 +61,18 @@ async function postanalyticalJourney(sessions, credentials, fixtures, newSession
   assert.ok(Buffer.from(await downloaded.arrayBuffer()).equals(pdf),'PDF publicado y descargado sin alteraciones');
   const audit=await (await call(operator,'GET',order+'/clinical/audit',200)).json();
   assert.ok(audit.events.some(event=>event.action==='report_published'),'Publicación auditada');
-  console.log('Compose 047: registro, vinculación, recepción, publicación, descarga y auditoría verificadas.');
+  console.log('Evaluación 047: registro, vinculación, recepción, publicación, descarga y auditoría verificadas.');
 }
 
 async function main(){
-  const {credentials,fixtures,registrationEmail}=JSON.parse(readFileSync(0,'utf8'));
+  const {chromium} = require(process.env.VITALIA_JOURNEY_PLAYWRIGHT);
+  const {credentials, fixtures, registrationEmail, nativeRoot} = JSON.parse(readFileSync(0, 'utf8'));
+  if (nativeRoot && !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(nativeRoot)) {
+    throw new Error('El ensayo nativo exige un origen local explícito.');
+  }
+  const root = nativeRoot || dockerRoot;
   const sessions={};
+  let createdLab;
   const cases=[
     [credentials.administrador,'#/administracion','Operadores y permisos'],
     [credentials.operador,'#/laboratorio','Recibir solicitud'],
@@ -104,7 +109,26 @@ async function main(){
         sessions[account.mode]=authenticated.token;
         await page.getByRole('button',{name:expected,exact:true}).first().waitFor({timeout:15000});
         assert.deepEqual([...foreign],[],'La aplicación solicitó un origen ajeno a localhost.');
-        console.log('Edge y Compose 047: panel verificado para '+account.mode+'.');
+        console.log('Edge 047: panel verificado para '+account.mode+'.');
+        if (nativeRoot && account.mode === 'administrador') {
+          await page.getByRole('button',{name:'Registrar laboratorio',exact:true}).click();
+          const input = page.locator('input:focus');
+          await input.waitFor();
+          await input.evaluate(() => new Promise(done =>
+            requestAnimationFrame(() => requestAnimationFrame(done))));
+          const displayName = 'Laboratorio ficticio desde Edge ' + Date.now();
+          await input.pressSequentially(displayName,{delay:15});
+          assert.equal(await input.inputValue(), displayName);
+          const [created] = await Promise.all([
+            page.waitForResponse(response => response.url() === root+'/api/sil/main/labs' &&
+              response.request().method() === 'POST'),
+            page.keyboard.press('Enter'),
+          ]);
+          assert.equal(created.status(),201,'Alta desde el panel administrativo');
+          createdLab = (await created.json()).laboratory;
+          assert.ok(createdLab?.id);
+          console.log('Edge 047: el administrador creó un laboratorio (HTTP 201).');
+        }
       } catch (error) {
         // Playwright puede incluir valores de campos en sus mensajes internos.
         throw new Error(account.mode+': falló la verificación del panel ('+error.name+').');
@@ -112,10 +136,14 @@ async function main(){
         await page.close();
       }
     }
-    const registered=await registerInEdge(browser,registrationEmail);
-    await postanalyticalJourney(sessions,credentials,fixtures,registered);
+    const registered=await registerInEdge(browser,registrationEmail,nativeRoot);
+    await postanalyticalJourney(root,sessions,credentials,fixtures,registered);
+    if (nativeRoot) await require('./evaluation-047-native-journey.cjs').verifyAdministration(root, sessions, createdLab);
   } finally {
     await browser.close();
   }
 }
-main().catch(error=>{console.error(error.message);process.exitCode=1;});
+if (require.main === module) {
+  main().catch(error=>{console.error(error.message);process.exitCode=1;});
+}
+module.exports = {postanalyticalJourney};

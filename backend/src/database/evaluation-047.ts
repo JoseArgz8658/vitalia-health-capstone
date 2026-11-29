@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { PoolClient } from 'pg';
@@ -6,8 +6,9 @@ import { hashPassword } from '../auth/password';
 import { readDatabaseConfig } from './config';
 import { createDatabasePool } from './pool';
 import { inventoryForSeed, seed, evaluationEmails, pdf } from './seed-sil-demo';
+import { evaluationDatabase as database, evaluationSecrets, grantNativeAppAccess,
+  isEvaluationInstance, nativeOwner, nativeRuntime, verifyNativeIdentity } from './evaluation-047-native';
 
-const database = 'vitalia_evaluacion_047';
 const owner = 'vitalia_eval047';
 const administratorId = 'e4047000-0000-4000-8000-000000000047';
 const administratorEmail = 'administracion@evaluacion.example.invalid';
@@ -40,24 +41,34 @@ async function verifyHistory(tx: PoolClient, plan: Awaited<ReturnType<typeof rea
   }
 }
 
+export async function verifyEvaluationSchema(tx: PoolClient, instance: string) {
+  if (!isEvaluationInstance(instance)) throw new Error('Identidad de evaluación inválida.');
+  const stored = (await tx.query<{ instance_id: string }>(
+    `SELECT instance_id FROM ${table} WHERE singleton`)).rows;
+  if (stored.length !== 1 || stored[0].instance_id !== instance) {
+    throw new Error('La base pertenece a otra instalación de evaluación.');
+  }
+  await verifyHistory(tx, await readPlan());
+}
+
 export async function runEvaluation(command: string, env: NodeJS.ProcessEnv) {
   const config = readDatabaseConfig(env);
   const key = env.VITALIA_047_KEY ?? '';
   const instance = env.VITALIA_047_INSTANCE ?? '';
+  const native = env.VITALIA_RUNTIME === nativeRuntime;
+  const expectedRole = native ? nativeOwner : owner;
+  const validTarget = native ? config.host === '127.0.0.1'
+    : env.VITALIA_RUNTIME === 'container' && config.host === 'postgres' && config.port === 5432;
   if (!['--prepare', '--status', '--credentials', '--fixtures'].includes(command) ||
-      env.VITALIA_RUNTIME !== 'container' || env.VITALIA_SIL_MAIN_MODE !== 'YES' ||
-      config.host !== 'postgres' || config.port !== 5432 ||
-      config.database !== database || config.user !== owner ||
-      !/^[a-f0-9]{64}$/.test(key) || !/^[a-f0-9]{32}$/.test(instance)) {
+      env.VITALIA_SIL_MAIN_MODE !== 'YES' || !validTarget ||
+      config.database !== database || config.user !== expectedRole || !isEvaluationInstance(instance)) {
     throw new Error('Se requiere la configuración dedicada de Vitalia evaluación 047.');
   }
-  const marker = createHash('sha256').update(key).digest('hex').slice(0, 32);
+  const { instance: marker, derive } = evaluationSecrets(key);
   if (!timingSafeEqual(Buffer.from(marker), Buffer.from(instance))) {
     throw new Error('La identidad de la instalación no coincide.');
   }
-  const derive = (purpose: string) => createHmac('sha256', Buffer.from(key, 'hex'))
-    .update('vitalia-evaluacion-047:'+purpose).digest('hex');
-  if (config.password !== derive('postgres')) {
+  if (config.password !== derive(native ? 'native-owner' : 'postgres')) {
     throw new Error('La credencial de PostgreSQL no coincide con la instalación.');
   }
   const passwords = {
@@ -71,12 +82,13 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv) {
       await tx.query(command === '--prepare' ? 'BEGIN' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
       await tx.query("SET LOCAL lock_timeout = '5s'");
       await tx.query("SELECT pg_advisory_xact_lock(hashtext('vitalia-evaluacion-047'))");
+      if (native) await verifyNativeIdentity(tx, instance, nativeOwner);
       const info = (await tx.query<{name:string;actor:string;marker:string|null;empty:boolean}>(`SELECT
         current_database() AS name,current_user AS actor,to_regclass($1) AS marker,
         NOT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
           WHERE n.nspname NOT IN ('pg_catalog','information_schema')
             AND left(n.nspname,3)<>'pg_') AS empty`, [table])).rows[0];
-      if (info.name !== database || info.actor !== owner) {
+      if (info.name !== database || info.actor !== expectedRole) {
         throw new Error('Conexión de PostgreSQL fuera del entorno de evaluación.');
       }
       if (!info.marker) {
@@ -95,6 +107,7 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv) {
         await tx.query(`INSERT INTO public.vitalia_accounts(id,email,password_hash,role_code)
           VALUES($1,$2,$3,'administrador')`,[administratorId,administratorEmail,await hashPassword(passwords.administrator)]);
         await seed(tx,administratorId,passwords);
+        if (native) await grantNativeAppAccess(tx);
       } else {
         const stored = (await tx.query<{instance_id:string}>(`SELECT instance_id FROM ${table}`)).rows;
         if (stored.length !== 1 || stored[0].instance_id !== instance) {

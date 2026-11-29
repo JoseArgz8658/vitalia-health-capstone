@@ -12,7 +12,16 @@ Esta guía está pensada para los computadores Windows del equipo. Todos los com
 
 Trabajamos con documentos ficticios. La extracción queda pendiente de revisión profesional y las respuestas educativas del asistente no constituyen diagnóstico ni tratamiento.
 
-## 1. Elegir cómo ejecutar el proyecto
+## Evaluación del SIL principal con esquema 047
+
+| Modalidad | Componentes | Arranque |
+| --- | --- | --- |
+| A. Windows nativo | Node.js, PostgreSQL 16, Flutter Web y Edge | [Instalador nativo y pasos para Windows](docs/EVALUACION_047_NATIVA.md) |
+| B. Docker | Docker Compose y la misma aplicación Flutter Web | [Instalador Docker de evaluación](docs/PRESENTACION_WINDOWS_047.md) |
+
+Para probar administración, operación y portal paciente, sigue una de estas dos guías. Ambas habilitan `VITALIA_SIL_MAIN_MODE=true` al compilar Flutter y preparan una evaluación dedicada. Los pasos siguientes corresponden a desarrollo histórico, migraciones legadas y servicios opcionales como S3 y Ollama.
+
+## 1. Modalidades históricas de desarrollo
 
 - **Con Docker:** Docker Desktop prepara PostgreSQL, API, procesador y Ollama. Flutter y Android Studio se instalan en Windows.
 - **Sin Docker:** instalamos PostgreSQL, Node.js y Ollama en Windows, y arrancamos API y procesador en terminales separadas.
@@ -287,7 +296,7 @@ Con API y worker activos, desde la raíz en otra terminal:
 ```powershell
 cd apps\vitalia
 flutter pub get
-flutter run -d edge --web-hostname localhost --web-port 5173 --dart-define=VITALIA_API_URL=http://127.0.0.1:3000
+flutter run -d edge --web-hostname localhost --web-port 5173 --dart-define=VITALIA_SIL_MAIN_MODE=true --dart-define=VITALIA_API_URL=http://127.0.0.1:3000
 ```
 
 Abre `http://localhost:5173`. Mantén la terminal abierta. Para web compilada con Docker, desde la raíz:
@@ -310,7 +319,7 @@ flutter doctor --android-licenses
 flutter doctor
 flutter pub get
 flutter devices
-flutter run -d emulator-5554 --dart-define=VITALIA_API_URL=http://10.0.2.2:3000
+flutter run -d emulator-5554 --dart-define=VITALIA_SIL_MAIN_MODE=true --dart-define=VITALIA_API_URL=http://10.0.2.2:3000
 ```
 
 Usa el identificador que devuelva `flutter devices` si es diferente. `10.0.2.2` conecta el emulador al anfitrión Windows. Esta guía corresponde a debug y emulador. Un teléfono físico o APK productivo necesita dirección accesible, HTTPS, firma y configuración específica.

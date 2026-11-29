@@ -41,10 +41,22 @@ import { createAuthRouter, type AuthServices } from './auth/router';
 import { createRegistrationRouter } from './auth/registration-router';
 import { type PatientRegistrar } from './auth/registration';
 
-export function createApp(auth?: AuthServices, register?: PatientRegistrar, documents?: DocumentServices, processing?: ProcessingServices, assignments?: AssignmentServices, professional?: ProfessionalServices, reviews?: ReviewServices, explanations?: ExplanationServices, assistant?: ExamAssistantServices, profiles?: ProfileServices, institutions?: InstitutionServices, onboarding?: OnboardingServices, team?: TeamServices, credentialVerification?: CredentialVerificationServices, careCatalog?: CareCatalogServices, careUpload?: CareUploadServices, careInbox?: CareInboxServices, careHistory?: CareHistoryServices, sil?: SilServices, silMain?: SilMainServices) {
+export function createApp(auth?: AuthServices, register?: PatientRegistrar, documents?: DocumentServices, processing?: ProcessingServices, assignments?: AssignmentServices, professional?: ProfessionalServices, reviews?: ReviewServices, explanations?: ExplanationServices, assistant?: ExamAssistantServices, profiles?: ProfileServices, institutions?: InstitutionServices, onboarding?: OnboardingServices, team?: TeamServices, credentialVerification?: CredentialVerificationServices, careCatalog?: CareCatalogServices, careUpload?: CareUploadServices, careInbox?: CareInboxServices, careHistory?: CareHistoryServices, sil?: SilServices, silMain?: SilMainServices, nativeWeb?: { path: string; port: number }) {
   const app = express();
   app.disable('x-powered-by');
-  app.use(localWebCors);
+  if (nativeWeb) {
+    const authority = '127.0.0.1:' + nativeWeb.port;
+    app.use((req, res, next) => {
+      const origin = req.get('Origin');
+      if (req.get('Host') !== authority || (origin && origin !== 'http://' + authority)) {
+        res.status(403).json({ error: { code: 'ORIGIN_DENIED', message: 'Abre Vitalia en http://' + authority + '.' } });
+        return;
+      }
+      next();
+    });
+  } else {
+    app.use(localWebCors);
+  }
   app.use(express.json({ limit: '32kb' }));
 
   // Solo disponibilidad del proceso; no implica conexión a datos ni servicios.
@@ -91,6 +103,16 @@ export function createApp(auth?: AuthServices, register?: PatientRegistrar, docu
   if (register) app.use('/api/auth', createRegistrationRouter(register));
   if (auth) app.use('/api/auth', createAuthRouter(auth));
 
+  if (nativeWeb) {
+    const web = express.static(nativeWeb.path, {
+      dotfiles: 'deny',
+      setHeaders: (res) => res.setHeader('Cache-Control', 'no-store'),
+    });
+    app.use((req, res, next) => {
+      if (/^\/api(?:\/|$)/i.test(req.path)) { next(); return; }
+      web(req, res, next);
+    });
+  }
   app.use((_req, res) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Recurso no disponible.' } });
   });

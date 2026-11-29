@@ -24,8 +24,8 @@ async function typeInFocusedEditor(input, value) {
   assert.ok(await input.inputValue() === value, 'El editor debe conservar el valor completo');
 }
 
-async function openRegistration(page, button, email, password) {
-  await page.goto(tlsRoot, {waitUntil:'domcontentloaded'});
+async function openRegistration(page, button, root, email, password) {
+  await page.goto(root, {waitUntil:'domcontentloaded'});
   await button('Crear cuenta de paciente').click();
   for (const [field, value] of [
     ['email', email], ['password', password], ['confirmation', password],
@@ -34,21 +34,21 @@ async function openRegistration(page, button, email, password) {
   }
 }
 
-async function submit(page, path, action) {
+async function submit(page, root, path, action) {
   const [response] = await Promise.all([
     page.waitForResponse(response => new URL(response.url()).pathname === path &&
       response.request().method() === 'POST', {timeout:15000}),
     action(),
   ]);
-  assert.equal(response.url(), tlsRoot + path, 'La API debe usar el origen HTTPS de la aplicación');
+  assert.equal(response.url(), root + path, 'La API debe usar el mismo origen de la aplicación');
   return response;
 }
 
-async function registerInEdge(browser, email) {
+async function registerInEdge(browser, email, root = tlsRoot) {
   const password = randomUUID();
   const otherPassword = randomUUID();
   const context = await browser.newContext({
-    ignoreHTTPSErrors:true, // Certificado autofirmado del runner descartable.
+    ignoreHTTPSErrors:root === tlsRoot, // Certificado autofirmado del runner descartable.
     viewport:{width:1440, height:1050},
   });
   const page = await context.newPage();
@@ -57,7 +57,7 @@ async function registerInEdge(browser, email) {
   const failedApi = new Set();
   page.on('request', request => {
     const url = new URL(request.url());
-    if (url.pathname.startsWith('/api/') && url.origin !== tlsRoot) foreignApi.add(url.origin);
+    if (url.pathname.startsWith('/api/') && url.origin !== root) foreignApi.add(url.origin);
   });
   page.on('requestfailed', request => {
     if (new URL(request.url()).pathname.startsWith('/api/')) {
@@ -66,22 +66,22 @@ async function registerInEdge(browser, email) {
   });
   let stage = 'abrir y completar el formulario';
   try {
-    await openRegistration(page, button, email.replace('@example.invalid', '@example.com'), password);
+    await openRegistration(page, button, root, email.replace('@example.invalid', '@example.com'), password);
     stage = 'validar el dominio ficticio antes de enviar';
     await button('Crear cuenta').click();
     await page.getByText('Usa un correo ficticio @example.invalid.', {exact:true}).waitFor();
 
     stage = 'completar el formulario con un correo ficticio';
-    await openRegistration(page, button, email, password);
-    stage = 'registrar por HTTPS y recibir respuesta';
-    const accepted = await submit(page, registrationPath, () => page.keyboard.press('Enter'));
+    await openRegistration(page, button, root, email, password);
+    stage = 'registrar y recibir respuesta';
+    const accepted = await submit(page, root, registrationPath, () => page.keyboard.press('Enter'));
     assert.equal(accepted.status(), 202);
     const receipt = await accepted.json();
     await button('Volver a iniciar sesión').waitFor();
 
     stage = 'comprobar registro duplicado';
-    await openRegistration(page, button, email, otherPassword);
-    const duplicate = await submit(page, registrationPath, () => page.keyboard.press('Enter'));
+    await openRegistration(page, button, root, email, otherPassword);
+    const duplicate = await submit(page, root, registrationPath, () => page.keyboard.press('Enter'));
     assert.equal(duplicate.status(), 202);
     assert.deepEqual(await duplicate.json(), receipt, 'La respuesta no revela si la cuenta existía');
 
@@ -92,8 +92,8 @@ async function registerInEdge(browser, email) {
     await typeIn(page, page.getByRole('textbox').first(), email);
     await page.keyboard.press('Tab');
     await typeInFocusedEditor(page.locator('input[type="password"]:focus'), password);
-    stage = 'enviar el inicio de sesión por HTTPS';
-    const login = await submit(page, loginPath, () => page.keyboard.press('Enter'));
+    stage = 'enviar el inicio de sesión';
+    const login = await submit(page, root, loginPath, () => page.keyboard.press('Enter'));
     const sent = login.request().postDataJSON();
     assert.ok(sent.email === email && sent.password === password && sent.mode === 'paciente',
       'El acceso debe usar las credenciales originales y el modo paciente');
@@ -116,7 +116,7 @@ async function registerInEdge(browser, email) {
     assert.equal(wrongPasswordStatus, 401);
     assert.deepEqual([...foreignApi], [], 'La API no debe apuntar a localhost del cliente ni a otro origen');
     assert.deepEqual([...failedApi], [], 'No deben fallar conexiones a la API');
-    console.log('Edge y Nginx HTTPS: formulario, cuenta nueva, duplicado e inicio de sesión verificados.');
+    console.log('Edge: formulario, cuenta nueva, duplicado e inicio de sesión verificados en ' + root + '.');
     return session;
   } catch (error) {
     // Los errores originales de Playwright pueden contener lo escrito en los campos.

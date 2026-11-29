@@ -1,11 +1,11 @@
 function Test-VitaliaEvaluationAccess {
-    param([Parameter(Mandatory)]$Credentials, [switch]$InitialDataset)
-    $root = 'http://127.0.0.1:5173'
+    param([Parameter(Mandatory)]$Credentials, [switch]$InitialDataset,
+        [string]$Root = 'http://127.0.0.1:5173')
     if ((Invoke-RestMethod "$root/api/health" -TimeoutSec 10).status -ne 'ok') {
         throw 'La API no respondió con estado saludable.'
     }
     if ((Invoke-WebRequest $root -UseBasicParsing -TimeoutSec 10).StatusCode -ne 200) {
-        throw 'Nginx no entregó la aplicación Flutter.'
+        throw 'El servidor web no entregó la aplicación Flutter.'
     }
 
     foreach ($name in @('administrador', 'operador', 'operadorBahia', 'paciente')) {
