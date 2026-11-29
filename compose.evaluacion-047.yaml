@@ -1,0 +1,84 @@
+# Despliega la web Flutter, API Node y Nginx del repositorio, con datos propios.
+name: vitalia-evaluacion-047
+x-evaluation: &evaluation
+  com.vitalia.evaluation.instance: ${VITALIA_047_INSTANCE:?Falta identificar la evaluación}
+x-database: &database
+  VITALIA_RUNTIME: container
+  VITALIA_SIL_MAIN_MODE: "YES"
+  PGHOST: postgres
+  PGPORT: "5432"
+  PGDATABASE: vitalia_evaluacion_047
+  PGUSER: vitalia_eval047
+  PGPASSWORD: ${VITALIA_047_PASSWORD:?Falta configurar PostgreSQL de evaluación}
+x-backend: &backend
+  image: vitalia-backend-evaluacion-047:local
+  build:
+    context: ./backend
+  labels: *evaluation
+  init: true
+services:
+  postgres:
+    image: postgres:16.15-bookworm
+    labels: *evaluation
+    environment:
+      POSTGRES_DB: vitalia_evaluacion_047
+      POSTGRES_USER: vitalia_eval047
+      POSTGRES_PASSWORD: ${VITALIA_047_PASSWORD:?Falta configurar PostgreSQL de evaluación}
+    volumes:
+      - type: volume
+        source: postgres_evaluacion_047
+        target: /var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 3s
+      timeout: 5s
+      retries: 25
+  prepare:
+    <<: *backend
+    profiles: [maintenance]
+    environment: *database
+    entrypoint: [node, dist/database/evaluation-047.js]
+    command: [--prepare]
+  api:
+    <<: *backend
+    environment:
+      <<: *database
+      HOST: 0.0.0.0
+      PORT: "3000"
+      AWS_REGION: us-east-1
+      S3_BUCKET: vitalia-storage-disabled
+      AWS_ENDPOINT_URL_S3: http://127.0.0.1:1
+      AWS_EC2_METADATA_DISABLED: "true"
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 25
+  web:
+    image: nginx:1.28-alpine
+    labels: *evaluation
+    ports:
+      - target: 80
+        published: "5173"
+        host_ip: 127.0.0.1
+        protocol: tcp
+    volumes:
+      - type: bind
+        source: ${VITALIA_047_WEB:?Falta la compilación web de evaluación}
+        target: /usr/share/nginx/html
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./deploy/nginx.conf
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  postgres_evaluacion_047:
+    name: vitalia-evaluacion-047-postgres-data
+    labels: *evaluation

@@ -30,7 +30,13 @@ function email(role:string,index:number){
   return slug(first.slice(0,4)+(24+index%60)+last)+'@correo.example.invalid';
 }
 
-function pdf(lines:string[]){
+export const evaluationEmails = {
+  reviewer: email('operador',3),
+  secondaryReviewer: email('operador',9),
+  longitudinalPatient: email('paciente',1),
+};
+
+export function pdf(lines:string[]){
   const stream='BT /F1 15 Tf 50 740 Td '+lines.map(line=>'('+line+') Tj').join(' 0 -28 Td ')+' ET';
   const objects=[
     '<< /Type /Catalog /Pages 2 0 R >>',

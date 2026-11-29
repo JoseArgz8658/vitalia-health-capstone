@@ -9,12 +9,14 @@ on:
       - backend/**
       - apps/vitalia/**
       - deploy/**
+      - compose.evaluacion-047.yaml
       - .github/workflows/sil-main-integration.yml
   pull_request:
     paths:
       - backend/**
       - apps/vitalia/**
       - deploy/**
+      - compose.evaluacion-047.yaml
       - .github/workflows/sil-main-integration.yml
 jobs:
   deploy-preflight:
@@ -81,6 +83,15 @@ jobs:
       - name: Retirar PostgreSQL temporal
         if: always()
         run: docker stop "vitalia-db-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true
+
+  windows-evaluation-preflight:
+    name: PowerShell Windows y protecciones del volumen 047
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verificar protecciones en Windows PowerShell
+        shell: powershell
+        run: ./deploy/tests/evaluacion-047.test.ps1
 
   flutter:
     name: Flutter y recorrido web del SIL principal
@@ -168,6 +179,10 @@ jobs:
           flutter build web --no-web-resources-cdn
           --dart-define=VITALIA_SIL_MAIN_MODE=true
           --dart-define=VITALIA_API_SAME_ORIGIN=true
+      - name: Iniciar Compose 047 y probar datos sintéticos por HTTP en Edge
+        working-directory: .
+        shell: pwsh
+        run: ./deploy/tests/integration-evaluacion-047.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
