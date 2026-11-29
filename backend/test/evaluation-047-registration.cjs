@@ -12,7 +12,10 @@ async function typeIn(page, field, value) {
   const bounds = await field.boundingBox();
   assert.ok(bounds, 'Campo visible');
   await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-  const input = page.locator('input:focus');
+  await typeInFocusedEditor(page.locator('input:focus'), value);
+}
+
+async function typeInFocusedEditor(input, value) {
   await input.waitFor();
   // Flutter Web puede reconstruir el editor al enfocar otro campo.
   await input.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -82,17 +85,19 @@ async function registerInEdge(browser, email) {
     assert.equal(duplicate.status(), 202);
     assert.deepEqual(await duplicate.json(), receipt, 'La respuesta no revela si la cuenta existía');
 
-    stage = 'volver al acceso e ingresar con las credenciales originales';
+    stage = 'volver al formulario de acceso del paciente';
     await button('Volver a iniciar sesión').click();
-    const emailField = page.getByRole('textbox').first();
-    await emailField.waitFor();
-    const bounds = await emailField.boundingBox();
-    assert.ok(bounds);
-    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-    assert.equal(await page.locator('input:focus').inputValue(), email);
+    await button('Crear cuenta de paciente').waitFor();
+    stage = 'completar el acceso con las mismas credenciales';
+    await typeIn(page, page.getByRole('textbox').first(), email);
     await page.keyboard.press('Tab');
-    await page.locator('input[type="password"]:focus').fill(password);
-    const login = await submit(page, loginPath, () => button('Iniciar sesión').click());
+    await typeInFocusedEditor(page.locator('input[type="password"]:focus'), password);
+    stage = 'enviar el inicio de sesión por HTTPS';
+    const login = await submit(page, loginPath, () => page.keyboard.press('Enter'));
+    const sent = login.request().postDataJSON();
+    assert.ok(sent.email === email && sent.password === password && sent.mode === 'paciente',
+      'El acceso debe usar las credenciales originales y el modo paciente');
+    stage = 'comprobar respuesta de inicio de sesión HTTP ' + login.status();
     assert.equal(login.status(), 200);
     const session = await login.json();
     assert.equal(session.user.email, email);
