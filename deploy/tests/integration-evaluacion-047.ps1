@@ -45,9 +45,49 @@ Invoke-CheckDocker ($compose + @('up','-d','--wait','--wait-timeout','120','api'
 $credentialsJson = Invoke-CheckDocker ($prepare + @('--credentials')) | Out-String
 Test-VitaliaEvaluationAccess ($credentialsJson | ConvertFrom-Json) -InitialDataset
 $fixtures = Invoke-CheckDocker ($prepare + @('--fixtures')) | Out-String | ConvertFrom-Json
-@{ credentials = ($credentialsJson | ConvertFrom-Json); fixtures = $fixtures } |
-    ConvertTo-Json -Depth 6 -Compress | node backend/test/evaluation-047-edge.cjs
-if ($LASTEXITCODE -ne 0) { throw 'Falló el recorrido Edge de la instalación 047.' }
+$registrationEmail = 'paciente-ci-' + [guid]::NewGuid().ToString('N') + '@example.invalid'
+$registrationQuery = "SELECT role_code FROM public.vitalia_accounts WHERE email = '$registrationEmail'"
+$query = $compose + @('exec','-T','postgres','psql','-U','vitalia_eval047','-d',
+    'vitalia_evaluacion_047','-XAt','-v','ON_ERROR_STOP=1','-c',$registrationQuery)
+if (@(Invoke-CheckDocker $query).Count -ne 0) {
+    throw 'El correo ficticio ya existe antes de abrir el formulario.'
+}
+
+# Un segundo proxy simula el ingreso TLS desde un nombre distinto de localhost.
+# La web del Compose conserva deploy/nginx.conf y la API solo está en su red privada.
+$tlsPath = Join-Path $env:RUNNER_TEMP 'vitalia-047-https'
+$null = New-Item -Path $tlsPath -ItemType Directory -Force
+& openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=vitalia-evaluacion.test `
+    -addext subjectAltName=DNS:vitalia-evaluacion.test `
+    -keyout (Join-Path $tlsPath 'key.pem') -out (Join-Path $tlsPath 'cert.pem') 2>$null
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo crear el certificado temporal de CI.' }
+$tlsContainer = 'vitalia-047-https-ci'
+$proxyConfig = Join-Path $PSScriptRoot 'evaluacion-047-https.conf'
+try {
+    $null = Invoke-CheckDocker @('run','--detach','--rm','--name',$tlsContainer,
+        '--network','vitalia-evaluacion-047_default','-p','127.0.0.1:5443:443',
+        '--mount',"type=bind,source=$tlsPath,target=/tls,readonly",
+        '--mount',"type=bind,source=$proxyConfig,target=/etc/nginx/conf.d/default.conf,readonly",
+        'nginx:1.28-alpine')
+    $healthy = $false
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        & curl --fail --silent --insecure --max-time 2 --resolve 'vitalia-evaluacion.test:5443:127.0.0.1' `
+            'https://vitalia-evaluacion.test:5443/api/health' | Out-Null
+        if ($LASTEXITCODE -eq 0) { $healthy = $true; break }
+        Start-Sleep -Seconds 1
+    }
+    if (!$healthy) { throw 'El proxy HTTPS de CI no está disponible.' }
+    @{ credentials = ($credentialsJson | ConvertFrom-Json); fixtures = $fixtures; registrationEmail = $registrationEmail } |
+        ConvertTo-Json -Depth 6 -Compress | node backend/test/evaluation-047-edge.cjs
+    if ($LASTEXITCODE -ne 0) { throw 'Falló el recorrido Edge de la instalación 047.' }
+    $roles = @(Invoke-CheckDocker $query)
+    if ($roles.Count -ne 1 -or $roles[0] -cne 'paciente') {
+        throw 'PostgreSQL no tiene exactamente una cuenta nueva con rol paciente.'
+    }
+    Write-Host 'PostgreSQL 047: persistió una sola cuenta paciente después de registro y duplicado.'
+} finally {
+    & docker stop $tlsContainer 2>$null | Out-Null
+}
 if ($old -cne (Invoke-CheckDocker @('volume','inspect','vitalia_postgres_data') | Out-String)) {
     throw 'Cambió la identidad del volumen anterior simulado.'
 }

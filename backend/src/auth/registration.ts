@@ -12,6 +12,12 @@ const schema = z.object({
 export class RegistrationInputError extends Error {
   constructor() { super('Datos de registro inválidos.'); this.name = 'RegistrationInputError'; }
 }
+export class RegistrationEvaluationEmailError extends Error {
+  constructor() {
+    super('Usa un correo ficticio que termine en @example.invalid.');
+    this.name = 'RegistrationEvaluationEmailError';
+  }
+}
 export class RegistrationBusyError extends Error {
   constructor() { super('Registro ocupado.'); this.name = 'RegistrationBusyError'; }
 }
@@ -21,8 +27,9 @@ export function createPatientRegistrar(db: Pick<Pool, 'query'>, options:{demoOnl
   let registering = false;
   return async function registerPatient(input: unknown): Promise<void> {
     const result = schema.safeParse(input);
-    if (!result.success || (options.demoOnly && !result.data.email.endsWith('@example.invalid')))
-      throw new RegistrationInputError();
+    if (!result.success) throw new RegistrationInputError();
+    if (options.demoOnly && !result.data.email.endsWith('@example.invalid'))
+      throw new RegistrationEvaluationEmailError();
     if (registering) throw new RegistrationBusyError();
     registering = true;
     try {

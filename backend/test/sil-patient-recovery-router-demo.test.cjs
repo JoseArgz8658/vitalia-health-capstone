@@ -65,7 +65,9 @@ test('registro local solo crea pacientes ficticios y nunca vincula fichas',async
   const app=express();
   app.use(express.json());
   app.use(createRegistrationRouter(createPatientRegistrar(db,{demoOnly:true})));
-  await request(app).post('/register').send({email:'otro@example.com',password}).expect(400);
+  const rejected = await request(app).post('/register')
+    .send({email:'otro@example.com',password}).expect(400);
+  expect(rejected.body.error.code).toBe('EVALUATION_EMAIL_REQUIRED');
   await request(app).post('/register').send({email,password,role:'operador_laboratorio'}).expect(400);
   await request(app).post('/register').send({email,password}).expect(202);
   expect(db.query).toHaveBeenCalledTimes(1);

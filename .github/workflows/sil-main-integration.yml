@@ -182,7 +182,8 @@ jobs:
           flutter build web --no-web-resources-cdn
           --dart-define=VITALIA_SIL_MAIN_MODE=true
           --dart-define=VITALIA_API_SAME_ORIGIN=true
-      - name: Iniciar Compose 047 y probar datos sintéticos por HTTP en Edge
+          --dart-define=VITALIA_EVALUATION_047=true
+      - name: Probar Compose 047 en Edge y registro de paciente por HTTPS
         if: ${{ !cancelled() && steps.local_web.outcome == 'success' }}
         working-directory: .
         shell: pwsh

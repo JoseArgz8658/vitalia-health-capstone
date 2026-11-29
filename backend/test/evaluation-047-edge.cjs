@@ -2,11 +2,11 @@
 
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
-const {randomUUID} = require('node:crypto');
+const {registerInEdge} = require('./evaluation-047-registration.cjs');
 const {chromium} = require(process.env.VITALIA_JOURNEY_PLAYWRIGHT);
 const root = 'http://127.0.0.1:5173';
 
-async function postanalyticalJourney(sessions, credentials, fixtures) {
+async function postanalyticalJourney(sessions, credentials, fixtures, newSession) {
   const sil='/api/sil/main';
   const call=async (token,method,path,status,body,headers={})=>{
     const response=await fetch(root+path,{method,signal:AbortSignal.timeout(20000),
@@ -20,11 +20,7 @@ async function postanalyticalJourney(sessions, credentials, fixtures) {
   await call(patient,'GET',sil+'/administration-overview',403);
   const directory=await (await call(operator,'GET',sil+'/labs',200)).json();
   const base=sil+'/labs/'+directory.laboratories[0].id;
-  const linkedEmail='paciente-ci-'+randomUUID()+'@example.invalid';
-  const registration={email:linkedEmail,password:credentials.paciente.password};
-  await call(null,'POST','/api/auth/register',202,JSON.stringify(registration),json);
-  const newSession=await (await call(null,'POST','/api/auth/login',200,
-    JSON.stringify({...registration,mode:'paciente'}),json)).json();
+  const linkedEmail=newSession.user.email;
   const link=await (await call(newSession.token,'POST',sil+'/patient/link-code',201,'{}',json)).json();
   await call(operator,'POST',base+'/patient-link-code',200,JSON.stringify({
     code:link.code,identityReference:'IDENTIDAD-FICTICIA-CI',identityConfirmed:true,
@@ -70,14 +66,17 @@ async function postanalyticalJourney(sessions, credentials, fixtures) {
 }
 
 async function main(){
-  const {credentials,fixtures}=JSON.parse(readFileSync(0,'utf8'));
+  const {credentials,fixtures,registrationEmail}=JSON.parse(readFileSync(0,'utf8'));
   const sessions={};
   const cases=[
     [credentials.administrador,'#/administracion','Operadores y permisos'],
     [credentials.operador,'#/laboratorio','Recibir solicitud'],
     [credentials.paciente,'','Mis informes'],
   ];
-  const browser=await chromium.launch({channel:'msedge'});
+  const browser=await chromium.launch({
+    channel:'msedge',
+    args:['--host-resolver-rules=MAP vitalia-evaluacion.test 127.0.0.1, EXCLUDE localhost'],
+  });
   try{
     for (const [account,route,expected] of cases){
       const page=await browser.newPage({viewport:{width:1440,height:1050}});
@@ -113,7 +112,8 @@ async function main(){
         await page.close();
       }
     }
-    await postanalyticalJourney(sessions,credentials,fixtures);
+    const registered=await registerInEdge(browser,registrationEmail);
+    await postanalyticalJourney(sessions,credentials,fixtures,registered);
   } finally {
     await browser.close();
   }

@@ -1766,6 +1766,21 @@ class AuthApi {
         // El registro público no revela si un correo ya existe. Aun así,
         // distinguimos errores de entrada, servidor o acceso remoto.
         if (path == 'register') {
+          if (response.statusCode == 400) {
+            try {
+              final body = jsonDecode(response.body);
+              if (body is Map &&
+                  body['error'] is Map &&
+                  (body['error'] as Map)['code'] == 'EVALUATION_EMAIL_REQUIRED') {
+                throw const AuthFailure(
+                  'Usa un correo ficticio que termine en @example.invalid.',
+                  400,
+                );
+              }
+            } on FormatException {
+              // El proxy podría responder con HTML. Mantener el mensaje local.
+            }
+          }
           throw AuthFailure(switch (response.statusCode) {
             400 => 'Revisa el correo y la contraseña (mínimo 12 caracteres).',
             403 => 'No se pudo autorizar esta solicitud. Comprueba el acceso HTTPS de Vitalia.',
@@ -1776,6 +1791,11 @@ class AuthApi {
         throw AuthFailure(
           'No se pudo completar la solicitud. Intenta nuevamente.',
           response.statusCode,
+        );
+      }
+      if (path == 'register' && response.statusCode != 202) {
+        throw const AuthFailure(
+          'El servidor no confirmó la solicitud de registro. Intenta nuevamente.',
         );
       }
       if (response.statusCode == 204) return {};

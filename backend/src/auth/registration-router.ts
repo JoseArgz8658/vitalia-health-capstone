@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import { createAccountAwareAttemptLimiter } from './login-limit';
-import { type PatientRegistrar, RegistrationInputError, RegistrationBusyError } from './registration';
+import {
+  type PatientRegistrar, RegistrationInputError, RegistrationEvaluationEmailError,
+  RegistrationBusyError,
+} from './registration';
 
 export function createRegistrationRouter(register: PatientRegistrar) {
   const router = Router();
@@ -15,6 +18,12 @@ export function createRegistrationRouter(register: PatientRegistrar) {
     }
     try { await register(req.body); }
     catch (error) {
+      if (error instanceof RegistrationEvaluationEmailError) {
+        res.status(400).json({ error: {
+          code: 'EVALUATION_EMAIL_REQUIRED', message: error.message,
+        } });
+        return;
+      }
       if (error instanceof RegistrationInputError) {
         res.status(400).json({ error: {
           code: 'INVALID_REGISTRATION',

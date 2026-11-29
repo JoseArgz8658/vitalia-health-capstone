@@ -50,6 +50,36 @@ void main() {
     api.close();
   });
 
+  test('registro indica el dominio permitido en evaluación', () async {
+    final api = AuthApi(
+      client: MockClient((_) async => http.Response(
+        '{"error":{"code":"EVALUATION_EMAIL_REQUIRED"}}',
+        400,
+      )),
+    );
+    addTearDown(api.close);
+    await expectLater(
+      api.register('prueba@example.com', 'contraseña-larga'),
+      throwsA(isA<AuthFailure>().having(
+        (error) => error.message, 'message', contains('@example.invalid'),
+      )),
+    );
+  });
+
+  test('registro descarta un 200 inesperado del proxy', () async {
+    final api = AuthApi(
+      client: MockClient((_) async => http.Response('<html></html>', 200)),
+    );
+    addTearDown(api.close);
+    await expectLater(
+      api.register('prueba@example.invalid', 'contraseña-larga'),
+      throwsA(isA<AuthFailure>().having(
+        (error) => error.message, 'message',
+        contains('no confirmó la solicitud de registro'),
+      )),
+    );
+  });
+
   test('login confirma identidad con me y logout elimina sesión', () async {
     final paths = <String>[];
     final api = AuthApi(

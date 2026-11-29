@@ -140,7 +140,8 @@ try {
             & $flutter.Source pub get
             if ($LASTEXITCODE -ne 0) { throw 'Falló flutter pub get.' }
             & $flutter.Source build web --release --no-web-resources-cdn "--output=$web" `
-                --dart-define=VITALIA_SIL_MAIN_MODE=true --dart-define=VITALIA_API_SAME_ORIGIN=true
+                --dart-define=VITALIA_SIL_MAIN_MODE=true --dart-define=VITALIA_API_SAME_ORIGIN=true `
+                --dart-define=VITALIA_EVALUATION_047=true
             if ($LASTEXITCODE -ne 0) { throw 'Falló la compilación web de evaluación.' }
         } finally { Pop-Location }
         Invoke-VitaliaDocker ($compose + @('build','api'))
