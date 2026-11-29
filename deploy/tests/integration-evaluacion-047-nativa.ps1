@@ -1,4 +1,5 @@
 ﻿$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:OS -ne 'Windows_NT' -or !$env:RUNNER_TEMP) {
     throw 'Ejecuta esta prueba solo en el runner Windows descartable de GitHub.'
 }
@@ -6,11 +7,14 @@ $temporary = Join-Path $env:RUNNER_TEMP ('pg-native-' + [guid]::NewGuid().ToStri
 $null = New-Item -ItemType Directory $temporary
 $archive = Join-Path $temporary 'postgres.zip'
 $postgresZip = 'https://get.enterprisedb.com/postgresql/postgresql-16.16-2-windows-x64-binaries.zip'
-Invoke-WebRequest $postgresZip -OutFile $archive
+Write-Host 'Descargando los binarios oficiales de PostgreSQL 16 para el clúster temporal.'
+& curl.exe --fail --silent --show-error --location --retry 2 --connect-timeout 15 --max-time 180 --output $archive $postgresZip
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo descargar PostgreSQL 16 en el runner.' }
 if ((Get-FileHash $archive -Algorithm SHA256).Hash -ine 'add1de261b150e6923266abee293f05050795e73f5356158aee4221a2170c073') {
     throw 'No coincide la huella de PostgreSQL 16.'
 }
-Expand-Archive $archive $temporary
+& tar.exe -xf $archive -C $temporary
+if ($LASTEXITCODE -ne 0) { throw 'No se pudieron extraer los binarios del clúster temporal.' }
 $bin = Join-Path $temporary 'pgsql\bin'
 $psql = Join-Path $bin 'psql.exe'
 $pgctl = Join-Path $bin 'pg_ctl.exe'
