@@ -2,11 +2,76 @@
 
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
+const {randomUUID} = require('node:crypto');
 const {chromium} = require(process.env.VITALIA_JOURNEY_PLAYWRIGHT);
 const root = 'http://127.0.0.1:5173';
 
+async function postanalyticalJourney(sessions, credentials, fixtures) {
+  const sil='/api/sil/main';
+  const call=async (token,method,path,status,body,headers={})=>{
+    const response=await fetch(root+path,{method,signal:AbortSignal.timeout(20000),
+      headers:{...(token?{Authorization:'Bearer '+token}:{}),...headers},body});
+    assert.equal(response.status,status,method+' '+path.split('?')[0]);
+    return response;
+  };
+  const json={'Content-Type':'application/json'};
+  const operator=sessions.operador_laboratorio;
+  const patient=sessions.paciente;
+  await call(patient,'GET',sil+'/administration-overview',403);
+  const directory=await (await call(operator,'GET',sil+'/labs',200)).json();
+  const base=sil+'/labs/'+directory.laboratories[0].id;
+  const linkedEmail='paciente-ci-'+randomUUID()+'@example.invalid';
+  const registration={email:linkedEmail,password:credentials.paciente.password};
+  await call(null,'POST','/api/auth/register',202,JSON.stringify(registration),json);
+  const newSession=await (await call(null,'POST','/api/auth/login',200,
+    JSON.stringify({...registration,mode:'paciente'}),json)).json();
+  const link=await (await call(newSession.token,'POST',sil+'/patient/link-code',201,'{}',json)).json();
+  await call(operator,'POST',base+'/patient-link-code',200,JSON.stringify({
+    code:link.code,identityReference:'IDENTIDAD-FICTICIA-CI',identityConfirmed:true,
+  }),json);
+  const registered=await (await call(operator,'GET',
+    base+'/patients?search='+encodeURIComponent(linkedEmail),200)).json();
+  assert.equal(registered.patients.length,1,'Registro vinculado al laboratorio');
+  const {sites}=await (await call(operator,'GET',base+'/sites',200)).json();
+  const site=sites.find(entry=>entry.name==='Casa matriz');
+  assert.ok(site,'Sede Casa matriz disponible');
+  const search=encodeURIComponent(credentials.paciente.email);
+  const matched=await (await call(operator,'GET',base+'/patients?search='+search,200)).json();
+  assert.equal(matched.patients.length,1,'Paciente longitudinal disponible');
+  const source=Buffer.from(fixtures['solicitud-evaluacion.pdf'],'base64');
+  const now=new Date().toISOString();
+  const medicalHeaders={'Content-Type':'application/pdf','x-request-filename':'solicitud-evaluacion.pdf'};
+  const preview=await (await call(operator,'POST',base+'/medical-requests/preview',200,source,medicalHeaders)).json();
+  assert.equal(preview.state,'text_ready');
+  assert.ok(preview.suggestedExams.some(exam=>exam.code==='glicemia'));
+  const created=await (await call(operator,'POST',base+'/medical-requests',201,source,{
+    ...medicalHeaders,'x-request-site-id':site.id,'x-request-patient-id':matched.patients[0].id,
+    'x-request-exam-codes':'glicemia','x-request-reference':'SOL-EVAL-047',
+    'x-request-prescriber':'Profesional Ficticia','x-request-date':now.slice(0,10),
+    'x-request-identity-confirmed':'true','x-request-reviewed':'true',
+  })).json();
+  const order=base+'/orders/'+created.order.id;
+  const pdf=Buffer.from(fixtures['informe-evaluacion.pdf'],'base64');
+  const report=await (await call(operator,'POST',order+'/report',201,pdf,{
+    'Content-Type':'application/pdf','x-report-filename':'informe-evaluacion.pdf',
+    'x-report-authorized-professional':'Profesional Ficticia',
+    'x-report-authorization-ref':'AUT-EVAL-047','x-report-authorized-at':now,
+    'x-report-patient-confirmed':'true',
+  })).json();
+  const file=sil+'/patient/reports/'+report.report.id+'/file';
+  await call(patient,'GET',file,404);
+  await call(operator,'GET',order+'/report/file',200);
+  await call(operator,'POST',order+'/report/publish',201,JSON.stringify({operatorReviewConfirmed:true}),json);
+  const downloaded=await call(patient,'GET',file,200);
+  assert.ok(Buffer.from(await downloaded.arrayBuffer()).equals(pdf),'PDF publicado y descargado sin alteraciones');
+  const audit=await (await call(operator,'GET',order+'/clinical/audit',200)).json();
+  assert.ok(audit.events.some(event=>event.action==='report_published'),'Publicación auditada');
+  console.log('Compose 047: registro, vinculación, recepción, publicación, descarga y auditoría verificadas.');
+}
+
 async function main(){
-  const credentials=JSON.parse(readFileSync(0,'utf8'));
+  const {credentials,fixtures}=JSON.parse(readFileSync(0,'utf8'));
+  const sessions={};
   const cases=[
     [credentials.administrador,'#/administracion','Operadores y permisos'],
     [credentials.operador,'#/laboratorio','Recibir solicitud'],
@@ -35,7 +100,9 @@ async function main(){
           page.getByRole('button',{name:'Iniciar sesión',exact:true}).click(),
         ]);
         assert.equal(login.status(),200);
-        assert.equal((await login.json()).user.role,account.mode);
+        const authenticated=await login.json();
+        assert.equal(authenticated.user.role,account.mode);
+        sessions[account.mode]=authenticated.token;
         await page.getByRole('button',{name:expected,exact:true}).first().waitFor({timeout:15000});
         assert.deepEqual([...foreign],[],'La aplicación solicitó un origen ajeno a localhost.');
         console.log('Edge y Compose 047: panel verificado para '+account.mode+'.');
@@ -46,6 +113,7 @@ async function main(){
         await page.close();
       }
     }
+    await postanalyticalJourney(sessions,credentials,fixtures);
   } finally {
     await browser.close();
   }

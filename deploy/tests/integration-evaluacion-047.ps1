@@ -44,7 +44,9 @@ if (@($first.dependencies).Count -ne 0) { throw 'El escenario inicial contiene r
 Invoke-CheckDocker ($compose + @('up','-d','--wait','--wait-timeout','120','api','web'))
 $credentialsJson = Invoke-CheckDocker ($prepare + @('--credentials')) | Out-String
 Test-VitaliaEvaluationAccess ($credentialsJson | ConvertFrom-Json) -InitialDataset
-$credentialsJson | node backend/test/evaluation-047-edge.cjs
+$fixtures = Invoke-CheckDocker ($prepare + @('--fixtures')) | Out-String | ConvertFrom-Json
+@{ credentials = ($credentialsJson | ConvertFrom-Json); fixtures = $fixtures } |
+    ConvertTo-Json -Depth 6 -Compress | node backend/test/evaluation-047-edge.cjs
 if ($LASTEXITCODE -ne 0) { throw 'Falló el recorrido Edge de la instalación 047.' }
 if ($old -cne (Invoke-CheckDocker @('volume','inspect','vitalia_postgres_data') | Out-String)) {
     throw 'Cambió la identidad del volumen anterior simulado.'

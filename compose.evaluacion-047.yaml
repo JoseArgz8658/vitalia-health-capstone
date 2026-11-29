@@ -73,6 +73,11 @@ services:
         read_only: true
         bind:
           create_host_path: false
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1/api/health"]
+      interval: 3s
+      timeout: 5s
+      retries: 25
     depends_on:
       api:
         condition: service_healthy

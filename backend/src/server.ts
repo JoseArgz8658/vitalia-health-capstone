@@ -102,7 +102,8 @@ async function main(): Promise<void> {
       }
     }
     const authenticate = await createCredentialAuthenticator(database,{guardPatientSession:process.env.VITALIA_SIL_MAIN_MODE==='YES'});
-    const register = createPatientRegistrar(database);
+    const evaluation = process.env.VITALIA_EVALUATION_047 === 'YES';
+    const register = createPatientRegistrar(database,{demoOnly:evaluation});
     const auth = {
       authenticate,
       issue: (id: Parameters<typeof issueSession>[1],
@@ -111,7 +112,7 @@ async function main(): Promise<void> {
       revoke: (token:string) => revokeSession(database, token),
     };
     const silMain = createSilMainService(database);
-    if (process.env.VITALIA_EVALUATION_047 === 'YES') {
+    if (evaluation) {
       if (process.env.VITALIA_RUNTIME !== 'container' ||
           process.env.VITALIA_SIL_MAIN_MODE !== 'YES') {
         throw new Error('La evaluación local solo admite el SIL principal en contenedor.');
