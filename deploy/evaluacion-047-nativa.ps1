@@ -28,9 +28,11 @@ function Write-PrivateFile($Path, $Value) {
     finally { if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp } }
 }
 
-function Get-OwnedProcess {
-    if (!(Test-Path -LiteralPath $processFile -PathType Leaf)) { return }
-    $record = Get-Content -LiteralPath $processFile -Raw | ConvertFrom-Json
+function Get-OwnedProcess($Record = $null) {
+    if (!$Record) {
+        if (!(Test-Path -LiteralPath $processFile -PathType Leaf)) { return }
+        $Record = Get-Content -LiteralPath $processFile -Raw | ConvertFrom-Json
+    }
     if (([int]$record.pid) -lt 1 -or $record.marker -cnotmatch '^vitalia-native047-[0-9a-f-]{36}$') {
         throw 'El registro del proceso no es válido.'
     }
@@ -39,7 +41,8 @@ function Get-OwnedProcess {
     $details = Get-CimInstance Win32_Process -Filter "ProcessId = $([int]$record.pid)"
     if (!$details -or $details.ExecutablePath -ne $record.executable -or
         (!$details.CommandLine) -or !$details.CommandLine.EndsWith(' ' + $record.marker, [StringComparison]::Ordinal) -or
-        [Math]::Abs(($process.StartTime - $details.CreationDate).TotalSeconds) -gt 1) {
+        !$details.CreationDate -or
+        [Math]::Abs(($process.StartTime.ToUniversalTime() - $details.CreationDate.ToUniversalTime()).TotalSeconds) -gt 1) {
         return
     }
     $process
@@ -258,7 +261,12 @@ try {
             $null = Invoke-EvaluationNative '--status'
             if (Test-Path -LiteralPath $processFile) { Remove-Item -LiteralPath $processFile }
             $record = Invoke-EvaluationNative '--start'
-            Write-PrivateFile $processFile $record
+            try { Write-PrivateFile $processFile $record }
+            catch {
+                $started = Get-OwnedProcess $record
+                if ($started) { Stop-Process -InputObject $started }
+                throw
+            }
         }
         $healthy = $false
         for ($i = 0; $i -lt 25; $i++) {

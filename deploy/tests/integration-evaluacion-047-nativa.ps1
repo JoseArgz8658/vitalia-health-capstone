@@ -54,6 +54,14 @@ try {
     }
     if (!$rejected) { throw 'El instalador no rechazó una base ajena con el nombre reservado.' }
     Query-Isolated postgres 'ALTER DATABASE vitalia_evaluacion_047 RENAME TO otra_base'
+    Query-Isolated postgres 'CREATE ROLE vitalia_native047_app NOLOGIN'
+    $rejected = $false
+    try { & $installer -Accion Preflight @opts } catch {
+        if ($_.Exception.Message -notlike '*identidad incompatible*') { throw }
+        $rejected = $true
+    }
+    if (!$rejected) { throw 'El instalador intentó reutilizar un rol ajeno.' }
+    Query-Isolated postgres 'ALTER ROLE vitalia_native047_app RENAME TO rol_vitalia_anterior'
     & $installer -Accion Preflight @opts
     if (Test-Path (Join-Path $env:LOCALAPPDATA 'Vitalia\Evaluacion047Nativa')) {
         throw 'Preflight creó archivos.'
@@ -71,6 +79,13 @@ try {
     if ((Query-Isolated vitalia_evaluacion_047 "SELECT count(*) FROM vitalia_schema_migrations") -ne '42') {
         throw 'Historial de migraciones inesperado.'
     }
+    if ((Query-Isolated postgres "SELECT rolcanlogin FROM pg_roles WHERE rolname='rol_vitalia_anterior'") -cne 'f') {
+        throw 'El rol existente cambió.'
+    }
+    $privateConfig = Join-Path $env:LOCALAPPDATA 'Vitalia\Evaluacion047Nativa\instancia.json'
+    if ((Get-Content -Raw $privateConfig).Contains($password)) {
+        throw 'La configuración persistió la contraseña del superusuario.'
+    }
     & $installer -Accion Iniciar -NoAbrir
     & $installer -Accion Verificar
     & $installer -Accion Documentos
@@ -84,6 +99,10 @@ try {
         registrationEmail=('paciente-ci-' + [guid]::NewGuid().ToString('N') + '@example.invalid') } |
         ConvertTo-Json -Depth 6 -Compress | node backend/test/evaluation-047-edge.cjs
     if ($LASTEXITCODE -ne 0) { throw 'Falló el recorrido completo de Edge.' }
+    & $installer -Accion Detener
+    if ((Query-Isolated vitalia_dev 'SELECT value FROM sentinel') -cne '034-intacta') {
+        throw 'Detener afectó al servidor PostgreSQL o a la base anterior.'
+    }
     Write-Host 'Windows nativo: PostgreSQL 16, carga reproducible, bases protegidas y recorrido Edge verificados.'
 } finally {
     try {
