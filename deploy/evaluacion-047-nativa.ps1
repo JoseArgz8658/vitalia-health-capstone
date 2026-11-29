@@ -67,14 +67,14 @@ function Invoke-CleanNative([scriptblock]$Run, [hashtable]$Add = @{}) {
     $saved = @{}
     foreach ($entry in (Get-ChildItem Env: | Where-Object Name -Match '^(PG|VITALIA_|NODE_OPTIONS$|NODE_PATH$)')) {
         $saved[$entry.Name] = $entry.Value
-        [Environment]::SetEnvironmentVariable($entry.Name, $null, 'Process')
+        Remove-Item -LiteralPath ('Env:' + $entry.Name)
     }
     try {
         foreach ($name in $Add.Keys) { [Environment]::SetEnvironmentVariable($name, [string]$Add[$name], 'Process') }
         & $Run
         if ($LASTEXITCODE -ne 0) { throw 'El comando nativo terminó con error. Revisa el mensaje anterior.' }
     } finally {
-        foreach ($name in $Add.Keys) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+        foreach ($name in $Add.Keys) { Remove-Item -LiteralPath ('Env:' + $name) -ErrorAction SilentlyContinue }
         foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
     }
 }

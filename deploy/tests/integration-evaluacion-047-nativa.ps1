@@ -49,6 +49,8 @@ $opts = @{ PuertoPostgres=$pgPort; PuertoWeb=$webPort; PsqlCommand=$psql; Creden
 try {
     Query-Isolated postgres 'CREATE DATABASE vitalia_dev'
     Query-Isolated vitalia_dev "CREATE TABLE sentinel (value text); INSERT INTO sentinel VALUES ('034-intacta')"
+    $env:PGDATABASE = 'vitalia_dev'
+    $env:PGPASSWORD = 'configuracion-de-desarrollo-ficticia'
     Query-Isolated postgres 'CREATE DATABASE vitalia_evaluacion_047'
     Query-Isolated vitalia_evaluacion_047 "CREATE TABLE sentinel (value text); INSERT INTO sentinel VALUES ('otro-destino')"
     $rejected = $false
@@ -92,6 +94,9 @@ try {
     }
     & $installer -Accion Iniciar -NoAbrir
     & $installer -Accion Verificar
+    if ($env:PGDATABASE -cne 'vitalia_dev' -or $env:PGPASSWORD -cne 'configuracion-de-desarrollo-ficticia') {
+        throw 'El instalador no restauró el entorno de desarrollo.'
+    }
     & $installer -Accion Documentos
     $credentials = & $installer -Accion Credenciales | ConvertFrom-Json
     $documentFolder = Join-Path $env:LOCALAPPDATA 'Vitalia\Evaluacion047Nativa\documentos'

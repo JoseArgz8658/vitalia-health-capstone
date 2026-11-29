@@ -5,7 +5,7 @@ Esta modalidad instala la aplicación y el SIL principal en la cuenta Windows qu
 ## Requisitos
 
 - Windows con Microsoft Edge, Node.js 22 o 24 LTS, npm y Flutter en el PATH. CI fija Flutter 3.47.9.
-- PostgreSQL 16 en ejecución con TCP en `127.0.0.1`, usualmente en el puerto 5432. La primera preparación requiere un superusuario local autorizado de PostgreSQL para crear una base y dos roles. El proceso de Vitalia no usa ese superusuario.
+- PostgreSQL 16 en ejecución con TCP en `127.0.0.1`, usualmente en el puerto 5432. Preflight y Preparar piden un superusuario local autorizado de PostgreSQL. Su credencial permite verificar el destino y crear la base y dos roles durante la primera preparación. El proceso de Vitalia no usa ese superusuario.
 - Cliente `psql.exe` de PostgreSQL 16 en el PATH o en la ubicación estándar. Si está en otra carpeta, usa `-PsqlCommand`.
 - Internet para descargar dependencias en la primera compilación.
 

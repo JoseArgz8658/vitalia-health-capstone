@@ -66,7 +66,7 @@ async function postanalyticalJourney(root, sessions, credentials, fixtures, newS
 
 async function main(){
   const {chromium} = require(process.env.VITALIA_JOURNEY_PLAYWRIGHT);
-  const {credentials, fixtures, registrationEmail, nativeRoot} = JSON.parse(readFileSync(0, 'utf8'));
+  const {credentials, fixtures, registrationEmail, nativeRoot} = JSON.parse(readFileSync(0, 'utf8').trim());
   if (nativeRoot && !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(nativeRoot)) {
     throw new Error('El ensayo nativo exige un origen local explícito.');
   }
