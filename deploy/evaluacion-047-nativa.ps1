@@ -92,7 +92,7 @@ function Invoke-EvaluationNative([string]$Command, $Admin = $null, [string]$Comm
 }
 
 function Resolve-Edge {
-    $edge = Get-Command 'msedge.exe' -CommandType Application -ErrorAction SilentlyContinue
+    $edge = Get-Command 'msedge.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($edge) { return $edge.Source }
     foreach ($directory in @(${env:ProgramFiles(x86)}, $env:ProgramFiles, $env:LOCALAPPDATA)) {
         if (!$directory) { continue }
@@ -103,9 +103,9 @@ function Resolve-Edge {
 }
 
 function Test-PostgresPreflight($Admin, $Instance) {
-    $psql = Get-Command $PsqlCommand -CommandType Application -ErrorAction SilentlyContinue
+    $psql = Get-Command $PsqlCommand -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (!$psql -and $PsqlCommand -eq 'psql') {
-        $psql = Get-Command (Join-Path $env:ProgramFiles 'PostgreSQL\16\bin\psql.exe') -ErrorAction SilentlyContinue
+        $psql = Get-Command (Join-Path $env:ProgramFiles 'PostgreSQL\16\bin\psql.exe') -ErrorAction SilentlyContinue | Select-Object -First 1
     }
     if (!$psql) { throw 'Agrega psql de PostgreSQL 16 al PATH o indica -PsqlCommand con su ruta.' }
     $sql = @'
@@ -177,15 +177,15 @@ try {
     }
 
     if ($PuertoWeb -eq $PuertoPostgres) { throw 'El puerto web debe ser distinto al de PostgreSQL.' }
-    $node = Get-Command node -CommandType Application
+    $node = Get-Command node -CommandType Application | Select-Object -First 1
     if ((Invoke-CleanNative { & $node.Source '--version' }) -notmatch '^v(2[2-9]|[3-9]\d)\.') {
         throw 'Se requiere Node.js 22 o posterior.'
     }
     $url = "http://127.0.0.1:$PuertoWeb"
     if ($Accion -in @('Preflight','Preparar','Iniciar','Verificar')) { Test-WebPort }
     if ($Accion -in @('Preflight','Preparar')) {
-        $npm = Get-Command npm.cmd -CommandType Application
-        $flutter = Get-Command $FlutterCommand -CommandType Application
+        $npm = Get-Command npm.cmd -CommandType Application | Select-Object -First 1
+        $flutter = Get-Command $FlutterCommand -CommandType Application | Select-Object -First 1
         $null = Resolve-Edge
         if (!$CredencialPostgres) {
             $CredencialPostgres = Get-Credential -UserName 'postgres' -Message 'Administrador de PostgreSQL local para verificar el destino 047'
