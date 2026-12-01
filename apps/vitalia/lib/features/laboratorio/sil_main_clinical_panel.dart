@@ -365,9 +365,9 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
                         fontWeight: FontWeight.w800, fontSize: 16)),
                     const SizedBox(height: 5),
                     Text(readOnlyWithoutRecords
-                      ? 'Esta orden ya tiene un informe adjunto. '
-                        'No hay muestras registradas en Vitalia: '
-                        'puedes consultar el PDF y los eventos del historial.'
+                      ? 'Esta orden ya tiene un informe adjunto y no registra '
+                        'recepción de muestras ni resultados por analito en '
+                        'Vitalia. Puedes consultar el PDF y el historial.'
                       : open
                         ? 'Revisa los contenedores requeridos, registra su '
                           'recepción y continúa con los resultados.'
