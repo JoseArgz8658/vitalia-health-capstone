@@ -1502,16 +1502,6 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     ),
   );
 
-  Widget _action(String text,IconData icon,Future<void> Function() task,
-      {bool showNotice=true})=>SizedBox(
-    width:double.infinity,
-    child:FilledButton.icon(
-      onPressed:_busy?null:()=>_execute(task,showNotice:showNotice),
-      icon:Icon(icon),
-      label:Text(text),
-    ),
-  );
-
   String _folio(Map<String,dynamic> order) =>
       'VH-${order['orderNumber'].toString().padLeft(6,'0')}';
 

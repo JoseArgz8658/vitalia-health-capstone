@@ -54,6 +54,7 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
   List<Map<String, dynamic>> _exams = [];
   static const _historyPageSize = 10;
   final _historyHeading = GlobalKey();
+  final _historyFocus = FocusNode(skipTraversal: true);
   int _requestedOffset = 0;
 
   bool get _hasHistoryFilters => _filter.text.trim().isNotEmpty ||
@@ -70,6 +71,7 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
   @override
   void dispose() {
     _historyDebounce?.cancel();
+    _historyFocus.dispose();
     _question.dispose();
     _filter.dispose();
     super.dispose();
@@ -694,7 +696,10 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || generation != _historyGeneration) return;
           final anchor = _historyHeading.currentContext;
-          if (anchor != null) Scrollable.ensureVisible(anchor);
+          if (anchor != null) {
+            _historyFocus.requestFocus();
+            Scrollable.ensureVisible(anchor);
+          }
         });
       }
     } on AuthFailure catch (error) {
@@ -1041,10 +1046,13 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
           ),
           const SizedBox(height: 24),
         ],
-        Semantics(
-          key: _historyHeading,
-          header: true,
-          child: Text('Historial de informes', style: theme.textTheme.titleLarge),
+        Focus(
+          focusNode: _historyFocus,
+          child: Semantics(
+            key: _historyHeading,
+            header: true,
+            child: Text('Historial de informes', style: theme.textTheme.titleLarge),
+          ),
         ),
         const SizedBox(height: 6),
         const Text('Más recientes primero'),
