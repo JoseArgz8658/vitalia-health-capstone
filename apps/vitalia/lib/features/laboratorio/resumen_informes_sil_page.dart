@@ -361,75 +361,179 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
 
   Widget _selector() {
     final theme = Theme.of(context);
+    final recent = _recentReports();
+    final query = _reportSearchController.text.trim().toLowerCase();
+    final filtered = query.isEmpty ? recent : recent.where((report) {
+      final data = [
+        report['orderNumber'], report['issuingLaboratory'],
+        report['externallyAuthorizedAt'], report['publishedAt'],
+        ...(report['examNames'] as List? ?? const []),
+      ].join(' ').toLowerCase();
+      return data.contains(query);
+    }).toList();
+    final visible = _showAllReports ? filtered : filtered.take(8).toList();
+    final selectedReports = recent.where((r) => _selected.contains(r['id'])).toList();
+
     return Card(
+      color: ColoresVitalia.superficie,
       child: Padding(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Elige hasta cuatro informes',
-              style: theme.textTheme.titleLarge,
+            Row(children: [
+              const Icon(Icons.auto_awesome_outlined,
+                color: ColoresVitalia.verde, size: 24),
+              const SizedBox(width: 10),
+              Expanded(child: Text('Elige hasta cuatro informes',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800))),
+            ]),
+            const SizedBox(height: 8),
+            const Text(
+              'Partimos por los informes recientes del mismo laboratorio '
+              'y examen. Puedes cambiarlos cuando quieras.',
+              style: TextStyle(color: ColoresVitalia.textoSecundario)),
+            const SizedBox(height: 16),
+            Semantics(
+              liveRegion: true,
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: ColoresVitalia.azulSuave,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: ColoresVitalia.borde),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(_selected.isEmpty
+                      ? 'Selecciona un informe para comenzar'
+                      : '${_selected.length} ${_selected.length == 1 ? 'informe listo' : 'informes listos'}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: ColoresVitalia.azulActivo,
+                      )),
+                    if (selectedReports.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      for (final report in selectedReports)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 5),
+                          child: Row(children: [
+                            const Icon(Icons.check_circle,
+                              size: 16, color: ColoresVitalia.verde),
+                            const SizedBox(width: 7),
+                            Expanded(child: Text(
+                              '${report['orderNumber'] ?? 'Informe'}'
+                              ' · ${_date(report['publishedAt'] ?? report['externallyAuthorizedAt'])}',
+                              style: theme.textTheme.bodySmall)),
+                          ]),
+                        ),
+                    ],
+                    if (_overview != null) ...[
+                      const SizedBox(height: 6),
+                      const Text('Análisis actualizado y visible a la derecha.',
+                        style: TextStyle(color: ColoresVitalia.verde,
+                          fontWeight: FontWeight.w600)),
+                    ],
+                  ],
+                ),
+              ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _loading || _selected.isEmpty ? null : _analyze,
+              icon: _loading
+                  ? const SizedBox(width: 18, height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.white))
+                  : const Icon(Icons.analytics_outlined),
+              label: Text(_loading ? 'Leyendo los informes…' : 'Leer informes'),
+            ),
+            if (_loading) ...[
+              const SizedBox(height: 8),
+              const LinearProgressIndicator(
+                semanticsLabel: 'Cargando resultados de los informes'),
+            ],
+            const SizedBox(height: 14),
             Material(
-              color: ColoresVitalia.fondoAzul,
+              color: ColoresVitalia.blanco,
               borderRadius: BorderRadius.circular(12),
               clipBehavior: Clip.antiAlias,
               child: ExpansionTile(
-                tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-                initiallyExpanded:
-                    _selected.isEmpty && widget.reports.length <= 6,
-                title: Text('${_selected.length} seleccionados'),
+                key: const PageStorageKey('patient-report-change-selection'),
+                initiallyExpanded: _selected.isEmpty && recent.length <= 4,
+                tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+                leading: const Icon(Icons.tune,
+                  color: ColoresVitalia.azul),
+                title: const Text('Cambiar informes',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: const Text('Busca por folio, examen o laboratorio'),
+                childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
                 children: [
+                  TextField(
+                    controller: _reportSearchController,
+                    onChanged: (_) => setState(() => _showAllReports = false),
+                    decoration: const InputDecoration(
+                      labelText: 'Buscar informe',
+                      prefixIcon: Icon(Icons.search),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (filtered.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.all(14),
+                      child: Text('No encontramos informes para esa búsqueda.'),
+                    ),
                   if (widget.reports.isEmpty)
                     const Padding(
                       padding: EdgeInsets.all(14),
-                      child: Text('Todavía no hay informes publicados '
-                          'disponibles para seleccionar.'),
+                      child: Text('Todavía no hay informes publicados.'),
                     ),
-                  for (final report in widget.reports)
+                  for (final report in visible)
                     CheckboxListTile(
+                      key: ValueKey('select-report-${report['id']}'),
                       controlAffinity: ListTileControlAffinity.leading,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                      ),
-                      title: Text(
-                        '${report['orderNumber']} · '
-                        '${report['issuingLaboratory']}',
-                        style: const TextStyle(fontSize: 13),
-                      ),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 3),
+                      title: Text('${report['orderNumber'] ?? 'Informe'}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 14)),
                       subtitle: Text(
-                        _date(report['externallyAuthorizedAt']),
-                        style: const TextStyle(fontSize: 12),
-                      ),
+                        '${(report['examNames'] as List? ?? const []).join(', ')}'
+                        '\n${report['issuingLaboratory'] ?? 'Laboratorio no indicado'}'
+                        ' · ${_date(report['publishedAt'] ?? report['externallyAuthorizedAt'])}',
+                        style: const TextStyle(fontSize: 12)),
+                      isThreeLine: true,
                       value: _selected.contains(report['id']),
-                      onChanged: _loading ||
-                              (_selected.length == 4 &&
-                                  !_selected.contains(report['id']))
+                      onChanged: _loading || (_selected.length == 4 &&
+                          !_selected.contains(report['id']))
                           ? null
                           : (checked) => setState(() {
-                                final id = report['id'] as String;
-                                if (checked == true) {
-                                  _selected.add(id);
-                                } else {
-                                  _selected.remove(id);
-                                }
-                                _overview = null;
-                                _error = null;
-                              }),
+                              final id = report['id'] as String;
+                              if (checked == true) {
+                                _selected.add(id);
+                              } else {
+                                _selected.remove(id);
+                              }
+                              _overview = null;
+                              _error = null;
+                            }),
                     ),
+                  if (filtered.length > 8 && !_showAllReports)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: () => setState(() => _showAllReports = true),
+                        icon: const Icon(Icons.expand_more),
+                        label: Text('Mostrar los ${filtered.length} informes'),
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+                  Text('Máximo cuatro informes. Para compararlos, '
+                    'elige pruebas equivalentes del mismo laboratorio.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: ColoresVitalia.textoSecundario)),
                 ],
-              ),
-            ),
-            const SizedBox(height: 15),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: _loading || _selected.isEmpty ? null : _analyze,
-                icon: const Icon(Icons.analytics_outlined),
-                label: Text(
-                    _loading ? 'Leyendo los documentos…' : 'Leer informes'),
               ),
             ),
           ],
