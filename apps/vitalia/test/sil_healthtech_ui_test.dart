@@ -36,6 +36,64 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('navegación de los roles distingue y actualiza la sección activa',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    for (final compact in [false, true]) {
+      var active = 0;
+      await tester.pumpWidget(MaterialApp(
+        key: ValueKey(compact),
+        theme: temaVitalia(),
+        home: Scaffold(
+          body: StatefulBuilder(builder: (context, refresh) {
+            final tabs = [
+              SilWorkspaceTab(
+                label: 'Inicio',
+                icon: Icons.home_outlined,
+                selected: active == 0,
+                onPressed: () => refresh(() => active = 0),
+              ),
+              SilWorkspaceTab(
+                label: 'Mis informes',
+                icon: Icons.description_outlined,
+                selected: active == 1,
+                onPressed: () => refresh(() => active = 1),
+              ),
+            ];
+            return compact
+                ? SilWorkspaceBottomNavigation(label: 'Navegación', tabs: tabs)
+                : SilWorkspaceTopNavigation(label: 'Navegación', tabs: tabs);
+          }),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      TextButton button(String label) =>
+          tester.widget<TextButton>(find.widgetWithText(TextButton, label));
+      expect(button('Inicio').style!.backgroundColor!.resolve({}),
+          ColoresVitalia.azulActivo);
+      expect(button('Inicio').style!.foregroundColor!.resolve({}),
+          ColoresVitalia.blanco);
+      expect(button('Mis informes').style!.backgroundColor!.resolve({}),
+          Colors.transparent);
+
+      await tester.tap(find.text('Mis informes'));
+      await tester.pumpAndSettle();
+      expect(active, 1);
+      expect(button('Mis informes').style!.backgroundColor!.resolve({}),
+          ColoresVitalia.azulActivo);
+      expect(button('Mis informes').style!.foregroundColor!.resolve({}),
+          ColoresVitalia.blanco);
+      expect(button('Inicio').style!.backgroundColor!.resolve({}),
+          Colors.transparent);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('guía del proceso se adapta a una pantalla estrecha',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
