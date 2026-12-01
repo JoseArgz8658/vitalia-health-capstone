@@ -539,7 +539,7 @@ class _SilWorkspaceTopNavigationState
   Widget build(BuildContext context) => Container(
     width: double.infinity,
     decoration: const BoxDecoration(
-      color: ColoresVitalia.blanco,
+      color: ColoresVitalia.superficie,
       border: Border(bottom: BorderSide(color: ColoresVitalia.borde)),
     ),
     child: LayoutBuilder(
