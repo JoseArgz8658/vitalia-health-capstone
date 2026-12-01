@@ -169,12 +169,7 @@ class SilWorkspaceBrand extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Image.asset(
-        'assets/branding/vitalia-simbolo.png',
-        width: 32,
-        height: 32,
-        excludeFromSemantics: true,
-      ),
+      const VitaliaBrandMark(width: 32, height: 32, excludeFromSemantics: true),
       const SizedBox(width: 10),
       const Flexible(
         child: Text(
