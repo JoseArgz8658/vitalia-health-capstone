@@ -9,6 +9,7 @@ import 'package:vitalia_health/features/acceso/acceso_page.dart';
 import 'package:vitalia_health/features/acceso/credenciales_paciente.dart';
 import 'package:vitalia_health/features/acceso/recuperar_portal_sil_page.dart';
 import 'package:vitalia_health/features/laboratorio/paciente_informes_sil_page.dart';
+import 'package:vitalia_health/features/laboratorio/resumen_informes_sil_page.dart';
 import 'package:vitalia_health/features/laboratorio/sil_workspace.dart';
 
 const _email = 'portal-qa@example.invalid';
@@ -407,6 +408,46 @@ void main() {
     expect(find.text('Ir a mis informes'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('comparación inmediata se adapta a móvil con texto ampliado',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(
+      theme: temaVitalia(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: const TextScaler.linear(2)),
+        child: child!,
+      ),
+      home: ResumenInformesSilPage(
+        api: _TwoReportsPatientApi(),
+        reports: const [
+          {
+            'id': _id,
+            'examNames': ['Glicemia'],
+            'orderNumber': 'VH-000001',
+            'issuingLaboratory': 'Laboratorio ficticio',
+            'publishedAt': '2026-10-20',
+          },
+          {
+            'id': '00000000-0000-4000-8000-000000000002',
+            'examNames': ['Glicemia'],
+            'orderNumber': 'VH-000002',
+            'issuingLaboratory': 'Laboratorio ficticio',
+            'publishedAt': '2026-11-08',
+          },
+        ],
+        onExpired: () {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('2 informes listos'), findsOneWidget);
+    expect(find.text('Glucosa · mg/dL'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('comparación solo destacada con dos informes publicados',
       (tester) async {
     tester.view.devicePixelRatio = 1;
