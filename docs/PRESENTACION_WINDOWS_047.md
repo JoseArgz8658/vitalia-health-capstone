@@ -106,6 +106,36 @@ demás registros. El escenario inicial contiene 2 laboratorios, 6 sedes,
 416 informes publicados. Francisca Valenzuela cuenta con 54 informes históricos.
 La auditoría e indicadores se consultan desde PostgreSQL.
 
+### Personalizar accesos solo en evaluación Docker
+
+Después de `Preparar`, usa `PersonalizarCredenciales` desde la misma cuenta Windows para
+asignar correos de ensayo a las identidades existentes del administrador, del operador
+principal de Alto Canelo y del paciente longitudinal (conserva sus informes). No se crean
+cuentas adicionales ni se modifican los permisos o las sedes. En PowerShell:
+
+```powershell
+.\deploy\evaluacion-047.ps1 -Accion PersonalizarCredenciales `
+  -CorreoAdministrador '<correo-admin>' `
+  -CorreoOperador '<correo-operador>' `
+  -CorreoPaciente '<correo-paciente>'
+.\deploy\evaluacion-047.ps1 -Accion Verificar
+.\deploy\evaluacion-047.ps1 -Accion Credenciales
+```
+
+El instalador solicita las tres contraseñas mediante un campo oculto (no las escribas
+en los argumentos de la consola), y guarda el conjunto cifrado con DPAPI en
+`%LOCALAPPDATA%\Vitalia\Evaluacion047\accesos.dpapi`. El backend solo recibe los
+datos durante la operación mediante la entrada estándar; guarda hashes de contraseñas
+en la base de evaluación 047. Ninguna clave personalizada debe entrar al repositorio.
+Para reintentar el mismo conjunto, repite la acción con los mismos correos; el proceso
+usa el archivo cifrado existente. Si hay un conjunto distinto, bloquea la operación
+en lugar de sobrescribirlo.
+
+Esta opción es exclusivamente para pruebas locales y **no habilita cuentas reales**.
+No la utilices con datos clínicos, correos reales de pacientes ni con una web publicada.
+Como la identidad del paciente longitudinal se conserva, el nombre mostrado en su ficha
+sigue siendo el de los datos sintéticos de la carga original.
+
 ## 3. Guion en Edge
 
 1. **Administración.** Abre `http://127.0.0.1:5173/#/administracion`. Revisa
