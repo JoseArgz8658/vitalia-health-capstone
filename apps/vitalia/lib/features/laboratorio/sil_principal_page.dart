@@ -3393,7 +3393,11 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
               style: TextStyle(color: Theme.of(context).colorScheme.error))),
           const Text('Descarga el PDF original, coteja la autorización externa y confirma antes de publicar.'),
           const SizedBox(height: 8),
-          const SilWorkspaceStatus(label: 'Paso 1 · Descargar PDF'),
+          SilWorkspaceStatus(
+            label: _reviewPdfDownloaded
+                ? 'Paso 1 completado · PDF preparado'
+                : 'Paso 1 pendiente · Descargar PDF',
+            positive: _reviewPdfDownloaded),
           const SizedBox(height: 8),
           FilledButton.icon(
             focusNode: _reviewDownloadFocus,
@@ -3406,9 +3410,15 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         ],
         if (_reviewOrderId != null && _reviewPdfDownloaded) ...[
           const SizedBox(height: 8),
-          Semantics(liveRegion: true, child: const Text(
-            'PDF listo para revisar. Paso 2 · Cotejar y confirmar la autorización externa.',
-          )),
+          Semantics(
+            liveRegion: true,
+            child: SilWorkspaceStatus(
+              label: _reviewConfirmed
+                  ? 'Paso 2 completado · Autorización cotejada'
+                  : 'Paso 2 pendiente · Cotejar autorización externa',
+              positive: _reviewConfirmed),
+          ),
+          const SizedBox(height: 8),
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
