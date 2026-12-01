@@ -72,7 +72,7 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
   @override
   void initState() {
     super.initState();
-    if (widget.initialReportId != null && _selected.isNotEmpty) {
+    if (_selected.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _analyze();
       });
@@ -85,7 +85,8 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
     super.dispose();
   }
 
-  _Section _section = _Section.results;
+  late _Section _section = widget.initialReportId == null && _selected.length > 1
+      ? _Section.comparison : _Section.results;
   bool _loading = false;
   String? _error;
   final _detailsKey = GlobalKey();
