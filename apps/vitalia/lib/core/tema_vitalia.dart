@@ -17,8 +17,8 @@ abstract final class ColoresVitalia {
   static const borde = Color(0xFFD7DED5);
   static const bordeTenue = Color(0xFFE7EBE3);
   static const bordeControl = Color(0xFF768577);
-  static const foco = Color(0xFF604276);
-  static const focoRelleno = Color(0xFFF6CF7C);
+  static const foco = Color(0xFF197C7E);
+  static const focoRelleno = Color(0xFF5CC6AF);
   static const advertenciaSuave = Color(0xFFF6EBD3);
   static const pendienteSuave = Color(0xFFECF0FA);
   static const error = Color(0xFF9F3549);
@@ -53,7 +53,7 @@ ThemeData temaVitalia() {
   return ThemeData(
     useMaterial3: true,
     colorScheme: colors,
-    focusColor: const Color(0xFFE0D3EA),
+    focusColor: const Color(0xFFD3F0E8),
     materialTapTargetSize: MaterialTapTargetSize.padded,
     visualDensity: VisualDensity.standard,
     scaffoldBackgroundColor: ColoresVitalia.fondoAzul,
