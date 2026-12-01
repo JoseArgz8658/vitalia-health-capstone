@@ -330,9 +330,54 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
             },
           ),
         ),
-        if (_busy) const LinearProgressIndicator(),
-        if (_error != null) Text(_error!),
+        if (_busy)
+          const LinearProgressIndicator(
+            semanticsLabel: 'Cargando información de la orden'),
+        if (_error != null)
+          Semantics(liveRegion: true, child: Text(_error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error))),
         if (_details != null) ...[
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: readOnlyWithoutRecords
+                ? ColoresVitalia.pendienteSuave : ColoresVitalia.verdeSuave,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: ColoresVitalia.borde),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(readOnlyWithoutRecords
+                  ? Icons.history_edu_outlined : Icons.task_alt_outlined,
+                  color: ColoresVitalia.azul, size: 25),
+                const SizedBox(width: 12),
+                Expanded(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      readOnlyWithoutRecords ? 'Consulta histórica de la orden'
+                        : open ? 'Orden activa · Muestras por registrar'
+                        : 'Seguimiento de la orden',
+                      style: const TextStyle(
+                        color: ColoresVitalia.azulActivo,
+                        fontWeight: FontWeight.w800, fontSize: 16)),
+                    const SizedBox(height: 5),
+                    Text(readOnlyWithoutRecords
+                      ? 'Esta orden ya tiene un informe adjunto. '
+                        'No hay muestras registradas en Vitalia: '
+                        'puedes consultar el PDF y los eventos del historial.'
+                      : open
+                        ? 'Revisa los contenedores requeridos, registra su '
+                          'recepción y continúa con los resultados.'
+                        : 'Consulta los registros disponibles y las '
+                          'acciones habilitadas para su estado.'),
+                  ],
+                )),
+              ],
+            ),
+          ),
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
@@ -356,11 +401,7 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
               'Puedes descargar la solicitud desde Vitalia en el navegador.',
             ),
           const SizedBox(height: 12),
-          if (readOnlyWithoutRecords)
-            const Text(
-              'La orden tiene un informe adjunto y no registra recepción de muestras '
-              'ni resultados por analito en Vitalia. Consulta el historial de la orden.',
-            ),
+
           if (open || hasLocalSamples) const Text('Contenedores requeridos'),
           for (final row in containers.where((row) => open || row['barcode'] != null))
             ListTile(
