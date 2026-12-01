@@ -171,8 +171,8 @@ class AuthApi {
     final allowedQuery = {
       'limit', 'offset',
       if (isPatients || isOrders || isPatientReports) 'search',
-      if (isPatientReports) 'laboratory',
-      if (isOrders) ...{'status', 'patientId'},
+      if (isPatientReports) ...{'laboratory', 'exam', 'period', 'facets'},
+      if (isOrders) ...{'status', 'patientId', 'siteId'},
     };
     if(candidate==null||candidate.hasScheme||candidate.hasAuthority||
        candidate.hasFragment||
@@ -450,7 +450,12 @@ class AuthApi {
       if(response.statusCode!=200||
          response.headers['content-type']?.startsWith('application/pdf')!=true||
          response.bodyBytes.length>2*1024*1024){
-        throw AuthFailure('Informe pendiente no disponible.',response.statusCode);
+        throw AuthFailure(switch (response.statusCode) {
+          403 => 'Tu cuenta no tiene permiso para revisar informes en este laboratorio.',
+          404 => 'El informe ya no está pendiente o queda fuera de tus sedes habilitadas.',
+          409 => 'No se pudo verificar el archivo. Actualiza la bandeja y vuelve a intentarlo.',
+          _ => 'Informe pendiente no disponible.',
+        },response.statusCode);
       }
       return response.bodyBytes;
     }on AuthFailure {rethrow;}

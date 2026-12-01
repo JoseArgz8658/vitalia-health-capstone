@@ -48,6 +48,16 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
   bool _reportsTabSelected = false;
   int? _reportTotal;
   String? _laboratoryFilter;
+  String? _examFilter;
+  String? _periodFilter;
+  List<String> _laboratories = [];
+  List<Map<String, dynamic>> _exams = [];
+  static const _historyPageSize = 10;
+  final _historyHeading = GlobalKey();
+  int _requestedOffset = 0;
+
+  bool get _hasHistoryFilters => _filter.text.trim().isNotEmpty ||
+      _laboratoryFilter != null || _examFilter != null || _periodFilter != null;
   List<Map<String, dynamic>>? _historyPage;
   int _historyOffset = 0;
   int _historyTotal = 0;
@@ -79,7 +89,9 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
       _error = null;
     });
     try {
-      final data = await widget.api.silRequest('/patient/reports');
+      final data = await (_mainSil
+          ? widget.api.silMainRequest('/patient/reports?facets=1')
+          : widget.api.silRequest('/patient/reports'));
       if (!mounted) return;
       final reports = (data['reports'] as List? ?? [])
           .map((value) => Map<String, dynamic>.from(value as Map))
@@ -88,15 +100,21 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
       setState(() {
         _reports = reports;
         _reportTotal = data['total'] as int? ?? reports.length;
-        if (!reports.any((report) => report['issuingLaboratory'] == _laboratoryFilter)) {
-          _laboratoryFilter = null;
-        }
-        _conversations.removeWhere((id, _) => !ids.contains(id));
-        if (!ids.contains(_expandedReportId)) _expandedReportId = null;
-        if (!ids.contains(_activeChatReport)) {
-          _activeChatReport = null;
-          _question.clear();
-          _chatError = null;
+        final filters = data['filters'] as Map?;
+        _laboratories = (filters?['laboratories'] as List?)?.whereType<String>().toList() ??
+            reports.map((report) => report['issuingLaboratory']).whereType<String>().toSet().toList();
+        _exams = (filters?['exams'] as List? ?? [])
+            .map((exam) => Map<String, dynamic>.from(exam as Map)).toList();
+        if (!_laboratories.contains(_laboratoryFilter)) _laboratoryFilter = null;
+        if (!_exams.any((exam) => exam['code'] == _examFilter)) _examFilter = null;
+        if (!_mainSil) {
+          _conversations.removeWhere((id, _) => !ids.contains(id));
+          if (!ids.contains(_expandedReportId)) _expandedReportId = null;
+          if (!ids.contains(_activeChatReport)) {
+            _activeChatReport = null;
+            _question.clear();
+            _chatError = null;
+          }
         }
       });
     } on AuthFailure catch (error) {
@@ -119,7 +137,6 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
     if (_downloading != null) return;
     setState(() {
       _downloading = report['id'] as String;
-      _error = null;
     });
     try {
       final bytes = await widget.api.silDownloadReport(report['id'] as String);
@@ -145,13 +162,19 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
       if (error.status == 401) {
         widget.onExpired();
       } else {
-        setState(() => _error = error.message);
+        _showDownloadError(error.message);
       }
     } catch (_) {
-      if (mounted) setState(() => _error = 'No se pudo guardar el PDF.');
+      if (mounted) _showDownloadError('No se pudo guardar el PDF.');
     } finally {
       if (mounted) setState(() => _downloading = null);
     }
+  }
+
+  void _showDownloadError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(message),
+    ));
   }
 
   bool _simpleReading = false;
@@ -642,18 +665,22 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
     );
   }
 
-  Future<void> _loadHistory(int offset) async {
+  Future<void> _loadHistory(int offset, {bool moveToHistory = false}) async {
     _historyDebounce?.cancel();
     final generation = ++_historyGeneration;
     final search = _filter.text.trim();
     final params = Uri(queryParameters: {
       'offset': '$offset',
+      'limit': '$_historyPageSize',
       if (search.isNotEmpty) 'search': search,
       if (_laboratoryFilter != null) 'laboratory': _laboratoryFilter!,
+      if (_examFilter != null) 'exam': _examFilter!,
+      if (_periodFilter != null) 'period': _periodFilter!,
     }).query;
     setState(() {
       _historyLoading = true;
       _historyError = null;
+      _requestedOffset = offset;
     });
     try {
       final data = await widget.api.silMainRequest('/patient/reports?$params');
@@ -663,12 +690,23 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
         _historyOffset = offset;
         _historyTotal = data['total'] as int;
       });
+      if (moveToHistory) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || generation != _historyGeneration) return;
+          final anchor = _historyHeading.currentContext;
+          if (anchor != null) Scrollable.ensureVisible(anchor);
+        });
+      }
     } on AuthFailure catch (error) {
       if (!mounted || generation != _historyGeneration) return;
       if (error.status == 401) {
         widget.onExpired();
       } else {
         setState(() => _historyError = error.message);
+      }
+    } catch (_) {
+      if (mounted && generation == _historyGeneration) {
+        setState(() => _historyError = 'No se pudo consultar el historial.');
       }
     } finally {
       if (mounted && generation == _historyGeneration) {
@@ -692,7 +730,7 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
     ));
   }
 
-  Widget _reportRow(Map<String, dynamic> report) {
+  Widget _reportRow(Map<String, dynamic> report, {bool featured = false}) {
     final theme = Theme.of(context);
     final exams = _examNames(report);
     final id = report['id'] as String;
@@ -714,10 +752,15 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
       color: ColoresVitalia.textoSecundario,
     );
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      key: ValueKey(id),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (featured) ...[
+            Semantics(header: true, child: Text('Último informe', style: theme.textTheme.titleMedium)),
+            const SizedBox(height: 10),
+          ],
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -734,13 +777,7 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      switch (exams.length) {
-                        0 => report['fileName'] as String,
-                        1 => exams.first,
-                        2 => '${exams.first} y 1 examen más',
-                        _ =>
-                          '${exams.first} y ${exams.length - 1} exámenes más',
-                      },
+                      exams.isEmpty ? report['fileName'] as String : exams.join(' · '),
                       style: theme.textTheme.titleMedium?.copyWith(
                         color: ColoresVitalia.texto,
                         fontWeight: FontWeight.w800,
@@ -776,6 +813,17 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
                 icon: const Icon(Icons.analytics_outlined, size: 18),
                 label: const Text('Ver resultados'),
               ),
+              OutlinedButton.icon(
+                onPressed: _downloading == null
+                    ? () => _download(report)
+                    : null,
+                icon: const Icon(Icons.download_outlined, size: 18),
+                label: Text(
+                  _downloading == id
+                      ? 'Preparando descarga…'
+                      : 'Descargar PDF',
+                ),
+              ),
               Semantics(
                 expanded: detailsOpen,
                 child: TextButton.icon(
@@ -791,7 +839,7 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
                     detailsOpen ? Icons.expand_less : Icons.expand_more,
                   ),
                   label: Text(
-                    detailsOpen ? 'Ocultar opciones' : 'Más opciones',
+                    detailsOpen ? 'Ocultar detalles' : 'Detalles y orientación',
                   ),
                 ),
               ),
@@ -813,17 +861,6 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
               spacing: 8,
               runSpacing: 6,
               children: [
-                OutlinedButton.icon(
-                  onPressed: _downloading == null
-                      ? () => _download(report)
-                      : null,
-                  icon: const Icon(Icons.download_outlined, size: 18),
-                  label: Text(
-                    _downloading == id
-                        ? 'Preparando descarga…'
-                        : 'Descargar PDF',
-                  ),
-                ),
                 TextButton.icon(
                   onPressed: _chatBusyReport == null
                       ? () => _toggleChat(id)
@@ -832,7 +869,7 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
                   label: Text(
                     chatOpen
                         ? 'Cerrar asistente'
-                        : 'Preguntar sobre el informe',
+                        : 'Orientación educativa',
                   ),
                 ),
               ],
@@ -941,141 +978,227 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
     ),
   );
 
+  Widget _reportFilter({
+    required String label,
+    required String all,
+    required String? value,
+    required Map<String, String> options,
+    required ValueChanged<String?> onChanged,
+  }) => DropdownButtonFormField<String>(
+    key: ValueKey((label, value)),
+    initialValue: options.containsKey(value) ? value : '',
+    isExpanded: true,
+    decoration: InputDecoration(labelText: label),
+    itemHeight: null,
+    selectedItemBuilder: (context) => [
+      for (final name in [all, ...options.values])
+        Align(alignment: AlignmentDirectional.centerStart,
+          child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+    ],
+    items: [
+      DropdownMenuItem(value: '', child: Text(all)),
+      for (final entry in options.entries)
+        DropdownMenuItem(value: entry.key, child: Text(entry.value, softWrap: true)),
+    ],
+    onChanged: (next) {
+      onChanged(next == '' ? null : next);
+      _changeHistoryFilter();
+    },
+  );
+
   Widget _reportList(
-    ThemeData theme,
-    String query,
-    List<Map<String, dynamic>> visibleReports,
-  ) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      SilWorkspaceHeading(
-        section: true,
-        title: 'Informes publicados',
-        actions: [
-          if (_reports.length >= 2)
-            OutlinedButton.icon(
-              onPressed: _openOverview,
-              icon: const Icon(Icons.compare_arrows),
-              label: const Text('Comparar informes'),
-            ),
-        ],
-      ),
-      const SizedBox(height: 10),
-      if ((_reportTotal ?? _reports.length) > 0) ...[
-        TextField(
-          controller: _filter,
-          onChanged: (_) => _changeHistoryFilter(),
-          maxLength: 150,
-          decoration: InputDecoration(
-            labelText: 'Buscar por orden, examen o laboratorio',
-            counterText: '',
-            prefixIcon: const Icon(Icons.search),
-            suffixIcon: query.isEmpty
-                ? null
-                : IconButton(
-                    tooltip: 'Limpiar búsqueda',
-                    onPressed: () {
-                      _filter.clear();
-                      _changeHistoryFilter();
-                    },
-                    icon: const Icon(Icons.close),
-                  ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        if (_reports.map((report) => report['issuingLaboratory']).whereType<String>().toSet().length > 1)
-          DropdownButtonFormField<String>(
-            initialValue: _laboratoryFilter ?? '',
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Laboratorio'),
-            items: [
-              const DropdownMenuItem(value: '', child: Text('Todos los laboratorios')),
-              for (final lab in _reports.map((report) => report['issuingLaboratory']).whereType<String>().toSet())
-                DropdownMenuItem(value: lab, child: Text(lab)),
-            ],
-            onChanged: (value) {
-              _laboratoryFilter = value == '' ? null : value;
-              _changeHistoryFilter();
-            },
-          ),
-        if (query.isNotEmpty && !_historyLoading && _historyError == null) ...[
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              'Coincidencias · ${_mainSil ? _historyTotal : visibleReports.length}',
-              style: theme.textTheme.labelLarge,
-            ),
-          ),
-          const SizedBox(height: 8),
-        ],
-      ],
-      if (_loading || _historyLoading)
-        const LinearProgressIndicator(semanticsLabel: 'Cargando informes'),
-      if (_error != null) ...[
-        Semantics(
-          liveRegion: true,
-          child: Text(
-            _error!,
-            style: TextStyle(color: theme.colorScheme.error),
-          ),
+    ThemeData theme, String query, List<Map<String, dynamic>> visibleReports,
+  ) {
+    final count = _mainSil
+        ? (_historyPage == null ? (_reportTotal ?? 0) : _historyTotal)
+        : visibleReports.length;
+    final ready = !_loading && !_historyLoading && _historyError == null;
+    final showRecent = ready && !_hasHistoryFilters && _historyOffset == 0 &&
+        visibleReports.isNotEmpty;
+    final history = showRecent ? visibleReports.skip(3).toList() : visibleReports;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SilWorkspaceHeading(
+          section: true,
+          title: 'Informes publicados',
+          actions: [
+            if ((_reportTotal ?? _reports.length) >= 2)
+              OutlinedButton.icon(
+                onPressed: _openOverview,
+                icon: const Icon(Icons.compare_arrows),
+                label: const Text('Comparar informes'),
+              ),
+          ],
         ),
         const SizedBox(height: 12),
-      ],
-      if (_historyError case final String error)
-        Semantics(
-          liveRegion: true,
-          child: Text(error, style: TextStyle(color: theme.colorScheme.error)),
-        ),
-      if (!_loading && !_historyLoading && visibleReports.isEmpty && _error == null && _historyError == null)
-        SilWorkspaceSurface(
-          padding: const EdgeInsets.all(16),
-          child: Semantics(
-            liveRegion: true,
-            child: Text(
-              query.isEmpty && _laboratoryFilter == null
-                  ? 'Aún no tienes informes publicados. Aparecerán aquí cuando el laboratorio los publique.'
-                  : 'No encontramos informes que coincidan con tu búsqueda.',
+        if (showRecent) ...[
+          SilWorkspaceSurface(
+            child: ColoredBox(
+              color: theme.colorScheme.primaryContainer,
+              child: _reportRow(visibleReports.first, featured: true),
             ),
           ),
+          const SizedBox(height: 24),
+        ],
+        Semantics(
+          key: _historyHeading,
+          header: true,
+          child: Text('Historial de informes', style: theme.textTheme.titleLarge),
         ),
-      if (visibleReports.isNotEmpty && !_historyLoading && _historyError == null)
-        SilWorkspaceSurface(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final (index, report) in visibleReports.indexed) ...[
-                if (index > 0) const Divider(height: 1),
-                _reportRow(report),
-              ],
-            ],
+        const SizedBox(height: 6),
+        const Text('Más recientes primero'),
+        const SizedBox(height: 12),
+        if ((_reportTotal ?? _reports.length) > 0) ...[
+          TextField(
+            controller: _filter,
+            onChanged: (_) => _changeHistoryFilter(),
+            maxLength: 150,
+            decoration: InputDecoration(
+              labelText: 'Buscar por orden, examen o laboratorio',
+              counterText: '',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: query.isEmpty ? null : IconButton(
+                tooltip: 'Limpiar búsqueda',
+                onPressed: () {
+                  _filter.clear();
+                  _changeHistoryFilter();
+                },
+                icon: const Icon(Icons.close),
+              ),
+            ),
           ),
-        ),
-      if (_mainSil && (_historyOffset > 0 ||
-          (_historyPage == null ? (_reportTotal ?? 0) : _historyTotal) >
-              _historyOffset + 50))
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text('Página ${_historyOffset ~/ 50 + 1}'),
+          const SizedBox(height: 12),
+          LayoutBuilder(builder: (context, constraints) {
+            const gap = 12.0;
+            final width = constraints.maxWidth >= 810
+                ? (constraints.maxWidth - gap * 2) / 3
+                : constraints.maxWidth;
+            return Wrap(spacing: gap, runSpacing: gap, children: [
+              if (_mainSil)
+                SizedBox(width: width, child: _reportFilter(
+                  label: 'Período', all: 'Todos los períodos', value: _periodFilter,
+                  options: const {
+                    '30d': 'Últimos 30 días',
+                    '90d': 'Últimos 90 días',
+                    '12m': 'Últimos 12 meses',
+                  },
+                  onChanged: (value) => _periodFilter = value,
+                )),
+              if (_mainSil && _exams.isNotEmpty)
+                SizedBox(width: width, child: _reportFilter(
+                  label: 'Examen', all: 'Todos los exámenes', value: _examFilter,
+                  options: {for (final exam in _exams) exam['code'] as String: exam['name'] as String},
+                  onChanged: (value) => _examFilter = value,
+                )),
+              if (_laboratories.isNotEmpty)
+                SizedBox(width: width, child: _reportFilter(
+                  label: 'Laboratorio', all: 'Todos los laboratorios', value: _laboratoryFilter,
+                  options: {for (final name in _laboratories) name: name},
+                  onChanged: (value) => _laboratoryFilter = value,
+                )),
+            ]);
+          }),
+          if (_hasHistoryFilters)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () {
+                  _filter.clear();
+                  _periodFilter = null;
+                  _examFilter = null;
+                  _laboratoryFilter = null;
+                  _changeHistoryFilter();
+                },
+                icon: const Icon(Icons.filter_alt_off_outlined),
+                label: const Text('Limpiar filtros'),
+              ),
+            ),
+          const SizedBox(height: 12),
+        ],
+        if (_loading || _historyLoading)
+          const LinearProgressIndicator(semanticsLabel: 'Cargando informes'),
+        if (_error != null || _historyError != null) ...[
+          Semantics(
+            liveRegion: true,
+            child: Text(_historyError ?? _error!,
+                style: TextStyle(color: theme.colorScheme.error)),
+          ),
+          if (_historyError != null || _reports.isEmpty)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: _loading || _historyLoading ? null : () {
+                  if (_historyError != null) {
+                    _loadHistory(_requestedOffset);
+                  } else {
+                    _refresh();
+                  }
+                },
+                child: const Text('Reintentar'),
+              ),
+            ),
+        ],
+        if (ready && _error == null) ...[
+          Semantics(
+            liveRegion: true,
+            child: Text([
+              count == 1 ? '1 informe' : '$count informes',
+              if (_mainSil && count > _historyPageSize)
+                'Página ${_historyOffset ~/ _historyPageSize + 1}',
+              if (_expandedReportId != null &&
+                  !visibleReports.any((report) => report['id'] == _expandedReportId))
+                'El informe abierto está fuera de esta página.',
+            ].join(' · '), style: theme.textTheme.labelLarge),
+          ),
+          const SizedBox(height: 8),
+          if (visibleReports.isEmpty)
+            SilWorkspaceSurface(
+              padding: const EdgeInsets.all(16),
+              child: Text(_hasHistoryFilters
+                  ? 'No encontramos informes que coincidan con tu búsqueda.'
+                  : 'Aún no tienes informes publicados. Aparecerán aquí cuando el laboratorio los publique.'),
+            )
+          else ...[
+            if (showRecent && visibleReports.length > 1) ...[
+              Semantics(header: true, child: Text('Recientes', style: theme.textTheme.titleMedium)),
+              const SizedBox(height: 8),
+              _reportRows(visibleReports.skip(1).take(2)),
+              if (history.isNotEmpty) const SizedBox(height: 16),
+            ],
+            if (history.isNotEmpty) _reportRows(history),
+          ],
+        ],
+        if (_mainSil && (_historyOffset > 0 || count > _historyOffset + _historyPageSize))
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Wrap(spacing: 12, runSpacing: 8, children: [
               OutlinedButton(
-                onPressed: _historyLoading || _historyOffset == 0
-                    ? null : () => _loadHistory(_historyOffset - 50),
-                child: const Text('Anteriores'),
+                onPressed: !ready || _historyOffset == 0 ? null
+                    : () => _loadHistory(_historyOffset - _historyPageSize, moveToHistory: true),
+                child: const Text('Página anterior'),
               ),
               OutlinedButton(
-                onPressed: _historyLoading || (_historyPage == null
-                        ? (_reportTotal ?? 0) : _historyTotal) <= _historyOffset + 50
-                    ? null : () => _loadHistory(_historyOffset + 50),
-                child: const Text('Siguientes'),
+                onPressed: !ready || count <= _historyOffset + _historyPageSize ? null
+                    : () => _loadHistory(_historyOffset + _historyPageSize, moveToHistory: true),
+                child: const Text('Página siguiente'),
               ),
-            ],
+            ]),
           ),
-        ),
-    ],
+      ],
+    );
+  }
+
+  Widget _reportRows(Iterable<Map<String, dynamic>> reports) => SilWorkspaceSurface(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (index, report) in reports.indexed) ...[
+          if (index > 0) const Divider(height: 1),
+          _reportRow(report),
+        ],
+      ],
+    ),
   );
 
   Future<void> _openPatientLink() async {
@@ -1244,7 +1367,8 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
     final width = MediaQuery.sizeOf(context).width;
     final narrow = width < 600;
     final query = _filter.text.trim().toLowerCase();
-    final visibleReports = _mainSil && _historyPage != null ? _historyPage! : _reports
+    final visibleReports = _mainSil ?
+        (_historyPage ?? _reports.take(_historyPageSize).toList()) : _reports
         .where((report) =>
             (_laboratoryFilter == null || report['issuingLaboratory'] == _laboratoryFilter) &&
             (query.isEmpty ||
@@ -1290,8 +1414,8 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
             tooltip: 'Actualizar informes',
             onPressed: _loading || _historyLoading ? null : () async {
               await _refresh();
-              if (mounted && _mainSil && _reportsTabSelected && _historyPage != null) {
-                await _loadHistory(0);
+              if (mounted && _mainSil && _historyPage != null) {
+                await _loadHistory(_historyOffset);
               }
             },
             icon: const Icon(Icons.refresh_outlined),

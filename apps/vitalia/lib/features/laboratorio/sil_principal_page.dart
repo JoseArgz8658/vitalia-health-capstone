@@ -23,12 +23,14 @@ class SilPrincipalPage extends StatefulWidget {
     super.key,
     required this.api,
     required this.role,
+    this.email,
     required this.onExpired,
     required this.onLogout,
   });
 
   final AuthApi api;
   final String role;
+  final String? email;
   final VoidCallback onExpired;
   final VoidCallback onLogout;
 
@@ -90,6 +92,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   String _reviewSearch = '';
   final _reviewSearchInput = TextEditingController();
   final _reviewDetailKey = GlobalKey();
+  final _reviewDownloadFocus = FocusNode();
   bool _moreReviewOrders = false;
   static const _reviewPageSize = 8;
   String _reviewSite = '';
@@ -156,6 +159,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _requestPrescriber,_requestDate,
       _reportProfessional,_reportReference,_reportDate,
     ]){ctrl.dispose();}
+    _reviewDownloadFocus.dispose();
     super.dispose();
   }
 
@@ -180,6 +184,98 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     }
   }
 
+  Future<({Map<String, dynamic>? lab, List<String> sites})> _operatorProfile() async {
+    final selected = _labId;
+    final data = await widget.api.silMainRequest('/labs');
+    final labs = (data['laboratories'] as List? ?? [])
+        .map((value) => Map<String, dynamic>.from(value as Map)).toList();
+    final lab = labs.where((value) => value['id'] == selected).firstOrNull;
+    final String? labId = lab?['id'] as String?;
+    if (mounted && _labId == selected) {
+      setState(() {
+        _labs = labs;
+        if (lab == null && selected != null) _resetLab(null);
+        if (lab == null || lab['canReviewReports'] != true) {
+          _setReviewSelection(null);
+          if (_activeSection == _StationSection.review) {
+            _activeSection = _StationSection.dashboard;
+          }
+        }
+      });
+    }
+    if (labId == null) return (lab: null, sites: <String>[]);
+    final directory = await widget.api.silMainRequest('/labs/$labId/sites');
+    final sites = (directory['sites'] as List? ?? [])
+        .map((site) => (site as Map)['name']).whereType<String>().toList();
+    return (lab: lab, sites: sites);
+  }
+
+  Future<void> _openOperatorProfile() async {
+    var request = _operatorProfile();
+    await showDialog<void>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          scrollable: true,
+          title: const Text('Mi perfil y permisos'),
+          content: SizedBox(
+            width: 430,
+            child: FutureBuilder(
+              future: request,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const LinearProgressIndicator(semanticsLabel: 'Consultando permisos');
+                }
+                if (snapshot.hasError) {
+                  final failure = snapshot.error;
+                  return Semantics(
+                    liveRegion: true,
+                    child: Text(failure is AuthFailure
+                        ? failure.message : 'No pudimos consultar tus permisos.'),
+                  );
+                }
+                final profile = snapshot.data!;
+                final lab = profile.lab;
+                final canReview = lab?['canReviewReports'] == true;
+                final sites = profile.sites;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.email case final String email) Text(email),
+                    const Text('Rol · Operador de laboratorio'),
+                    const Divider(),
+                    Text('Laboratorio · ${lab?['displayName'] ?? 'Sin vínculo activo'}'),
+                    Text(lab == null ? 'Vinculación no disponible' : 'Vinculación activa'),
+                    if (lab != null) ...[
+                      const SizedBox(height: 12),
+                      Text(lab['siteAccessMode'] == 'all'
+                          ? 'Acceso a todas las sedes activas'
+                          : 'Acceso a las sedes asignadas'),
+                      if (sites.isEmpty) const Text('Sin sedes activas disponibles'),
+                      for (final site in sites) Text(site),
+                    ],
+                    const SizedBox(height: 12),
+                    Text(canReview
+                        ? 'Revisión y publicación habilitadas'
+                        : 'Revisión y publicación sin permiso'),
+                    if (!canReview && lab != null)
+                      const Text('Solicita autorización al administrador de este laboratorio.'),
+                  ],
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => update(() => request = _operatorProfile()),
+              child: const Text('Actualizar permisos')),
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cerrar')),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _loadLabs() async {
     final data=await widget.api.silMainRequest('/labs');
     final labs=(data['laboratories'] as List? ?? [])
@@ -191,6 +287,12 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     setState((){
       _labs=labs;
       if (selected != _labId) _resetLab(selected);
+      if (_operator && !_canReview) {
+        _setReviewSelection(null);
+        if (_activeSection == _StationSection.review) {
+          _activeSection = _StationSection.dashboard;
+        }
+      }
     });
     // Administración carga el personal del laboratorio de forma independiente.
     // Órdenes y derivaciones se consultan desde la estación del operador.
@@ -3129,6 +3231,22 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     _reviewConfirmed = false;
   }
 
+  void _continueReview(Map<String, dynamic> order) {
+    setState(() {
+      if (_reviewOrderId != order['id']) _setReviewSelection(order);
+      _error = null;
+      _notice = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final detail = _reviewDetailKey.currentContext;
+      if (detail != null) {
+        _reviewDownloadFocus.requestFocus();
+        Scrollable.ensureVisible(detail, alignment: 0.1);
+      }
+    });
+  }
+
   Widget _reviewPanel() {
     final selected = _reviewSelectedOrder;
     final queue = _section(
@@ -3204,39 +3322,32 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         ),
         const SizedBox(height: 10),
         for (final order in _reviewOrders)
-          Semantics(
-            identifier: 'sil-review-order-${order['id']}',
-            button: true,
-            enabled: !_busy,
+          SilWorkbenchRow(
+            key: ValueKey('sil-review-order-${order['id']}'),
+            icon: Icons.description_outlined,
             selected: _reviewOrderId == order['id'],
-            child: SilWorkbenchRow(
-              key: ValueKey('sil-review-order-${order['id']}'),
-              icon: Icons.description_outlined,
+            primary: Text(_folio(order), style: const TextStyle(fontWeight: FontWeight.w800)),
+            secondary: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (order['patientName'] case final String name) Text(name),
+                if (order['siteName'] case final String site) Text(site),
+              ],
+            ),
+            action: Semantics(
+              identifier: 'sil-review-order-${order['id']}',
               selected: _reviewOrderId == order['id'],
-              primary: Text(_folio(order), style: const TextStyle(fontWeight: FontWeight.w800)),
-              secondary: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (order['patientName'] case final String name) Text(name),
-                  if (order['siteName'] case final String site) Text(site),
-                ],
+              child: TextButton.icon(
+                onPressed: _busy ? null : () => _continueReview(order),
+                icon: const Icon(Icons.arrow_forward),
+                label: const Text('Continuar revisión'),
               ),
-              onOpen: _busy ? null : () {
-                setState(() => _setReviewSelection(order));
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  final detailContext = _reviewDetailKey.currentContext;
-                  if (detailContext != null) {
-                    Scrollable.ensureVisible(detailContext,
-                      alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
-                  }
-                });
-              },
             ),
           ),
       ],
     );
     final detail = _section(
-      'Validación y publicación',
+      'Revisión y publicación',
       selected == null
           ? 'Selecciona un informe de la bandeja para revisar el PDF y su autorización.'
           : [_folio(selected), selected['patientName'], selected['siteName']]
@@ -3245,9 +3356,15 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       [
         if (_reviewOrderId != null) ...[
           const SizedBox(height: 10),
-          const SilWorkspaceStatus(label: 'Paso 1 · Revisar documento'),
+          if (_error case final String error)
+            Semantics(liveRegion: true, child: Text(error,
+              style: TextStyle(color: Theme.of(context).colorScheme.error))),
+          const Text('Descarga el PDF original, coteja la autorización externa y confirma antes de publicar.'),
+          const SizedBox(height: 8),
+          const SilWorkspaceStatus(label: 'Paso 1 · Descargar PDF'),
           const SizedBox(height: 8),
           FilledButton.icon(
+            focusNode: _reviewDownloadFocus,
             onPressed: _busy
                 ? null
                 : () => _execute(_downloadReportForReview, showNotice: false),
@@ -3257,15 +3374,9 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         ],
         if (_reviewOrderId != null && _reviewPdfDownloaded) ...[
           const SizedBox(height: 8),
-          const Text(
-            'Antes de publicar, revisa el PDF original y su autorización '
-            'en el procedimiento clínico de tu laboratorio. '
-            'Esta pantalla no sustituye ese procedimiento.',
-            style: TextStyle(
-              fontSize: 12,
-              color: ColoresVitalia.textoSecundario,
-            ),
-          ),
+          Semantics(liveRegion: true, child: const Text(
+            'PDF listo para revisar. Paso 2 · Cotejar y confirmar la autorización externa.',
+          )),
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
@@ -3280,7 +3391,14 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           FilledButton.icon(
             onPressed: _busy || !_reviewConfirmed
                 ? null
-                : () => _execute(_publishReport),
+                : () => _execute(() async {
+                    await _publishReport();
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Informe publicado en el portal del paciente.')),
+                      );
+                    }
+                  }, showNotice: false),
             icon: const Icon(Icons.verified_outlined),
             label: const Text('Publicar informe'),
           ),
@@ -3983,7 +4101,13 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         surfaceTintColor: Colors.transparent,
         title: const SilWorkspaceBrand(),
         actions: [
-          if (MediaQuery.sizeOf(context).width >= 700)
+          if (_operator)
+            IconButton(
+              onPressed: _busy ? null : _openOperatorProfile,
+              tooltip: 'Mi perfil y permisos',
+              icon: const Icon(Icons.account_circle_outlined),
+            ),
+          if (_admin && MediaQuery.sizeOf(context).width >= 700)
             Padding(
               padding: const EdgeInsets.only(right: 12),
               child: Center(child: SilWorkspaceRoleLabel(

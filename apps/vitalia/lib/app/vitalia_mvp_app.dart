@@ -249,6 +249,7 @@ class _VitaliaMvpAppState extends State<VitaliaMvpApp>
             key: ValueKey(_user!['id']),
             api: _api,
             role: _user!['role'] as String,
+            email: _user!['email'] as String,
             onExpired: _expired,
             onLogout: _logout,
           )

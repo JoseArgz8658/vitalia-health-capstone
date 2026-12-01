@@ -107,7 +107,7 @@ jobs:
           flutter-version: '3.47.9'
           cache: true
       - run: flutter pub get
-      - run: flutter analyze lib/app/vitalia_mvp_app.dart lib/core/auth_api.dart lib/features/laboratorio/sil_main_clinical_panel.dart
+      - run: flutter analyze lib/app/vitalia_mvp_app.dart lib/core/auth_api.dart lib/features/laboratorio/sil_main_clinical_panel.dart lib/features/laboratorio/paciente_informes_sil_page.dart lib/features/laboratorio/sil_principal_page.dart
       - run: flutter test
       - name: Regresión del retorno al acceso tras activar paciente u operador
         run: >-
@@ -119,6 +119,11 @@ jobs:
           flutter test
           --dart-define=VITALIA_SIL_MAIN_MODE=true
           test/camino_b_paciente_sil_main_test.dart
+      - name: Probar historial del paciente y filtros autenticados del SIL
+        run: >-
+          flutter test
+          --dart-define=VITALIA_SIL_MAIN_MODE=true
+          test/sil_report_history_test.dart
       - run: >-
           flutter build web --no-web-resources-cdn
           --dart-define=VITALIA_SIL_MAIN_MODE=true

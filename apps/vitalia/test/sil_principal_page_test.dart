@@ -174,6 +174,7 @@ class _StationApi extends AuthApi {
             'id': allowedLab,
             'displayName': 'Laboratorio Norte',
             'canReviewReports': true,
+            'siteAccessMode': 'all',
           },
           {
             'id': restrictedLab,
@@ -799,7 +800,7 @@ void main() {
     final older = row(_StationApi.olderReviewOrder);
     expect(older, findsOneWidget);
     await tester.ensureVisible(older);
-    await tester.tap(older);
+    await tester.tap(find.descendant(of: older, matching: find.text('Continuar revisión')));
     await tester.pumpAndSettle();
     expect(find.text('Descargar PDF para revisión'), findsOneWidget);
     expect(publish, findsNothing, reason: 'Se requiere descargar el original.');
@@ -814,6 +815,43 @@ void main() {
       reason: 'El informe seleccionado no debe persistir al cambiar de página.');
     expect(publish, findsNothing);
     expect(tester.takeException(),isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('perfil móvil explica la revisión y las sedes de cada laboratorio', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _StationApi()..withSites = true;
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: SilPrincipalPage(
+      api: api,
+      role: 'operador_laboratorio',
+      email: 'operador@example.invalid',
+      onExpired: () {},
+      onLogout: () {},
+    )));
+    await tester.pumpAndSettle();
+    Future<void> openProfile() async {
+      await tester.tap(find.byTooltip('Mi perfil y permisos'));
+      await tester.pumpAndSettle();
+    }
+    await openProfile();
+    final dialog = find.byType(AlertDialog);
+    expect(find.descendant(of: dialog, matching: find.text('operador@example.invalid')), findsOneWidget);
+    expect(find.descendant(of: dialog, matching: find.text('Sede Norte')), findsOneWidget);
+    expect(find.text('Acceso a todas las sedes activas'), findsOneWidget);
+    expect(find.text('Revisión y publicación habilitadas'), findsOneWidget);
+    await tester.tap(find.text('Cerrar'));
+    await tester.pumpAndSettle();
+    final selector = find.byType(DropdownButtonFormField<String>).first;
+    await tester.ensureVisible(selector);
+    await tester.tap(selector);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Laboratorio Sur').last);
+    await tester.pumpAndSettle();
+    await openProfile();
+    expect(find.text('Revisión y publicación sin permiso'), findsOneWidget);
+    expect(find.text('Solicita autorización al administrador de este laboratorio.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('órdenes y revisión filtran por sede sobre los datos del laboratorio', (tester) async {

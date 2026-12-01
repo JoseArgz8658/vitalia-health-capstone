@@ -317,6 +317,10 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
     assert.ok(desktop && desktop.y>=0 && desktop.y+desktop.height<=140 && desktop.width>0,
       'Recibir solicitud debe estar en la navegación superior de escritorio.');
     if(captures)await page.screenshot({path:resolve(captures,'operador-escritorio.png')});
+    await button('Mi perfil y permisos').click();
+    await page.getByText('Revisión y publicación habilitadas',{exact:true}).waitFor();
+    if(captures)await page.screenshot({path:resolve(captures,'operador-perfil.png')});
+    await button('Cerrar').click();
 
     // Una sesión sirve para ambos tamaños y mantiene disponible el cupo
     // de autenticación de la cuenta paciente en el mismo proceso de prueba.
@@ -733,8 +737,7 @@ async function browserJourney(order, base, sampleOrder, samplePdf, site) {
       await patientNav.getByRole('button',{name:'Mis informes',exact:true}).click();
       await page.getByText('Informes publicados',{exact:true}).waitFor();
       const downloadButton=page.getByRole('button',{name:'Descargar PDF',exact:true}).first();
-      assert.equal(await downloadButton.count(),0);
-      await page.getByRole('button',{name:'Más opciones',exact:true}).first().click();
+      await page.getByText('Último informe',{exact:true}).waitFor({timeout:20000});
       await downloadButton.waitFor({timeout:20000});
       if(process.env.VITALIA_JOURNEY_SCREENSHOTS){
         await page.setViewportSize({width:1440,height:1050});

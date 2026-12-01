@@ -42,3 +42,18 @@ Se actualizaron las dependencias directas y transitivas que reportó npm audit
 para el backend. `npm audit --omit=dev` quedó sin alertas al verificar este
 lockfile. El árbol completo conserva 18 alertas moderadas en herramientas de
 desarrollo y pruebas, que conviene revisar en el siguiente mantenimiento.
+
+
+## Mejoras de presentación #64 y #65
+
+- En **Revisión interna**, usa **Continuar revisión** en el informe elegido.
+  El foco pasa a la descarga y el panel explica el cotejo de autorización
+  externa antes de publicar. **Mi perfil y permisos** muestra el alcance
+  actual de la cuenta en el laboratorio elegido.
+- En **Mis informes**, el último PDF queda destacado. El historial tiene
+  búsqueda por folio, examen o laboratorio, filtros de período, examen y
+  laboratorio, y páginas de diez. Los filtros se aplican en PostgreSQL
+  a todos los informes que puede consultar la cuenta.
+- Los ensayos de Edge y PostgreSQL comprueban descarga directa, comparación,
+  filtros combinados, publicaciones de Bahía Arrayán y acceso denegado a
+  informes ajenos. Las capturas de Edge se adjuntan al workflow de integración.

@@ -72,6 +72,85 @@ async function postanalyticalJourney(root, sessions, credentials, fixtures, newS
   return { order, file };
 }
 
+async function verifyReportHistory(root, sessions, credentials, fixtures, newPatient) {
+  const prefix = '/api/sil/main';
+  const reportsPath = prefix+'/patient/reports';
+  const json = {'Content-Type':'application/json'};
+  const ask = async (token, path, status, method='GET', body, headers) => {
+    const result = await fetch(root+path,{method,body,signal:AbortSignal.timeout(15000),
+      headers:{...(token ? {Authorization:'Bearer '+token} : {}),...headers}});
+    assert.equal(result.status,status,method+' '+path.split('?')[0]);
+    return result;
+  };
+  const patient = sessions.paciente;
+  const sofia = (await (await ask(null,'/api/auth/login',200,'POST',
+    JSON.stringify(credentials.operadorBahia),json)).json()).token;
+  const {laboratories} = await (await ask(sofia,prefix+'/labs',200)).json();
+  assert.equal(laboratories.length,1);
+  const [lab] = laboratories;
+  assert.match(lab.displayName,/Bahía Arrayán/);
+  assert.equal(lab.canReviewReports,true);
+  assert.equal(lab.siteAccessMode,'all');
+  const base = prefix+'/labs/'+lab.id;
+  const {sites} = await (await ask(sofia,base+'/sites',200)).json();
+  assert.equal(sites.length,3,'Sofía accede a las tres sedes activas de Bahía Arrayán.');
+  const {code} = await (await ask(patient,prefix+'/patient/link-code',201,'POST','{}',json)).json();
+  await ask(sofia,base+'/patient-link-code',200,'POST',JSON.stringify({
+    code,identityReference:'IDENTIDAD-FICTICIA-EVALUACION',identityConfirmed:true,
+  }),json);
+  const {patients} = await (await ask(sofia,base+'/patients?search='+
+    encodeURIComponent(credentials.paciente.email),200)).json();
+  assert.equal(patients.length,1);
+  const {order} = await (await ask(sofia,base+'/orders',201,'POST',JSON.stringify({
+    patientId:patients[0].id,siteId:sites[0].id,examCodes:['glicemia'],
+  }),json)).json();
+  const path = base+'/orders/'+order.id+'/report';
+  const {report} = await (await ask(sofia,path,201,'POST',
+    Buffer.from(fixtures['informe-evaluacion.pdf'],'base64'),{
+      'Content-Type':'application/pdf','x-report-filename':'informe-bahia-qa.pdf',
+      'x-report-authorized-professional':'Profesional Ficticia',
+      'x-report-authorization-ref':'AUT-EVAL-BAHIA','x-report-authorized-at':new Date().toISOString(),
+      'x-report-patient-confirmed':'true',
+    })).json();
+  // La búsqueda operativa usa folio, paciente y correo. La bandeja se
+  // verifica con el folio que devuelve la creación de la orden.
+  const queue = await (await ask(sofia,base+'/orders?status=report_attached&siteId='+sites[0].id+
+    '&search='+encodeURIComponent(String(order.orderNumber)),200)).json();
+  assert.ok(queue.orders.some(row=>row.id===order.id));
+  await ask(sessions.operador_laboratorio,path+'/file',403);
+  await ask(sessions.operador_laboratorio,path+'/publish',403,'POST',
+    JSON.stringify({operatorReviewConfirmed:true}),json);
+  await ask(sofia,path+'/file',200);
+  await ask(sofia,path+'/publish',201,'POST',JSON.stringify({operatorReviewConfirmed:true}),json);
+  const fetchReports = async (query, token=patient) =>
+    (await ask(token,reportsPath+'?'+new URLSearchParams(query),200)).json();
+  const first = await fetchReports({limit:10,facets:1});
+  assert.ok(first.total>=56);
+  assert.equal(first.reports.length,10);
+  assert.equal(first.reports[0].id,report.id);
+  assert.equal(first.filters.laboratories.length,2);
+  assert.ok(first.filters.exams.some(exam=>exam.code==='hba1c'));
+  const tail = await fetchReports({offset:50,limit:10});
+  assert.equal(first.total,tail.total);
+  assert.ok(tail.reports.length>0);
+  assert.ok(tail.reports.every(row=>Date.parse(row.publishedAt)<=Date.parse(first.reports.at(-1).publishedAt)));
+  const older = tail.reports.at(-1);
+  const found = await fetchReports({search:older.orderNumber});
+  assert.deepEqual(found.reports.map(row=>row.id),[older.id]);
+  const combined = await fetchReports({period:'30d',exam:'glicemia',laboratory:lab.displayName});
+  assert.deepEqual(combined.reports.map(row=>row.id),[report.id]);
+  const excluded = await fetchReports({period:'30d',exam:'hba1c',laboratory:lab.displayName});
+  assert.equal(excluded.total,0);
+  const pastEnd = await fetchReports({offset:100,limit:10});
+  assert.equal(pastEnd.total,first.total);
+  assert.deepEqual(pastEnd.reports,[]);
+  const empty = await fetchReports({facets:1},newPatient.token);
+  assert.equal(empty.total,0);
+  assert.deepEqual(empty.filters,{laboratories:[],exams:[]});
+  await ask(newPatient.token,reportsPath+'/'+report.id+'/file',404);
+  console.log('Evaluación 047: Sofía revisó y publicó en Bahía Arrayán. Historial del paciente: 56+ informes, dos laboratorios, filtros combinados, paginación y privacidad verificados.');
+}
+
 async function verifyPersistedReport(credentials, fixtures, receipt) {
   const login = async account => {
     const response = await fetch(dockerRoot+'/api/auth/login',{
@@ -175,6 +254,7 @@ async function main(){
     const registered=await registerInEdge(browser,registrationEmail,nativeRoot);
     const published = await postanalyticalJourney(root,sessions,credentials,fixtures,registered);
     await require('./evaluation-047-native-journey.cjs').verifyAdministration(root, sessions, createdLab);
+    await verifyReportHistory(root, sessions, credentials, fixtures, registered);
     if (!nativeRoot) console.log(JSON.stringify(published));
   } finally {
     await browser.close();
@@ -183,4 +263,4 @@ async function main(){
 if (require.main === module) {
   main().catch(error=>{console.error(error.message);process.exitCode=1;});
 }
-module.exports = {postanalyticalJourney};
+module.exports = {postanalyticalJourney,verifyReportHistory};

@@ -780,6 +780,10 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
     const options=z.object({
       search:z.string().trim().min(1).max(150).optional(),
       laboratory:z.string().trim().min(1).max(150).optional(),
+      exam:z.string().regex(/^[a-z0-9_]{1,64}$/).optional(),
+      period:z.enum(['30d','90d','12m']).optional(),
+      limit:z.coerce.number().int().min(1).max(50).optional(),
+      facets:z.literal('1').optional(),
       offset:z.coerce.number().int().min(0).max(100000).optional(),
     }).strict().safeParse(req.query);
     if(!options.success){res.status(400).json({error:{code:'INVALID_PAGE'}});return;}

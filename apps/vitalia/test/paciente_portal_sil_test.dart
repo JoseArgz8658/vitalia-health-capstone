@@ -242,12 +242,12 @@ void main() {
     expect(find.text('Informes publicados'), findsNothing);
     await _tap(tester, 'Mis informes');
     expect(find.textContaining('Dra. Elisa Muñoz'), findsNothing);
-    expect(find.text('Descargar PDF'), findsNothing);
-    await _tap(tester, 'Más opciones');
+    expect(find.text('Descargar PDF'), findsOneWidget);
+    await _tap(tester, 'Detalles y orientación');
     expect(find.textContaining('Dra. Elisa Muñoz'), findsOneWidget);
     expect(find.text('Descargar PDF'), findsOneWidget);
-    await _tap(tester, 'Ocultar opciones');
-    expect(find.text('Descargar PDF'), findsNothing);
+    await _tap(tester, 'Ocultar detalles');
+    expect(find.text('Descargar PDF'), findsOneWidget);
     final search = find.widgetWithText(
         TextField, 'Buscar por orden, examen o laboratorio');
     await _type(tester, search, 'inexistente');
@@ -261,8 +261,8 @@ void main() {
     expect(find.text('«Control de seguimiento.»'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await _tap(tester, 'Más opciones');
-    await _tap(tester, 'Preguntar sobre el informe');
+    await _tap(tester, 'Detalles y orientación');
+    await _tap(tester, 'Orientación educativa');
     await _tap(tester, 'Lectura fácil');
     await _tap(tester, 'Rango de referencia');
     await _tap(tester, 'Preguntar al asistente');
