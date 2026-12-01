@@ -867,9 +867,9 @@ void main() {
       onLogout: () {},
     )));
     await tester.pumpAndSettle();
-    expect(find.text('Mi perfil'), findsOneWidget,
+    expect(find.text('Mi perfil y permisos'), findsOneWidget,
       reason: 'En escritorio los permisos deben tener un acceso visible.');
-    expect(find.byTooltip('Mi perfil y permisos'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, 'Mi perfil y permisos'), findsOneWidget);
     for (final (tab, limit) in [('Órdenes', '10'), ('Revisión interna (2)', '8')]) {
       final destination = find.widgetWithText(TextButton, tab);
       await tester.ensureVisible(destination);
