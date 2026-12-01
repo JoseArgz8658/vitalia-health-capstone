@@ -128,6 +128,43 @@ class _TwoReportsPatientApi extends _PatientApi {
     String path, {
     Map<String, dynamic>? body,
   }) async {
+    if (path == '/patient/reports/overview') {
+      final ids = (body?['reportIds'] as List).cast<String>();
+      expect(ids.toSet(), {_id, '00000000-0000-4000-8000-000000000002'});
+      return {
+        'reports': [
+          {
+            'id': _id,
+            'orderNumber': 'VH-000001',
+            'laboratory': 'Laboratorio ficticio',
+            'authorizedAt': '2026-10-20',
+            'measurements': [
+              {'analyte': 'Glucosa', 'value': 91, 'unit': 'mg/dL'},
+            ],
+          },
+          {
+            'id': '00000000-0000-4000-8000-000000000002',
+            'orderNumber': 'VH-000002',
+            'laboratory': 'Laboratorio ficticio',
+            'authorizedAt': '2026-11-08',
+            'measurements': [
+              {'analyte': 'Glucosa', 'value': 92, 'unit': 'mg/dL'},
+            ],
+          },
+        ],
+        'statistics': [
+          {
+            'analyte': 'Glucosa', 'unit': 'mg/dL',
+            'laboratory': 'Laboratorio ficticio', 'count': 2,
+            'minimum': 91, 'mean': 91.5, 'maximum': 92,
+            'measurements': [
+              {'value': 91, 'authorizedAt': '2026-10-20', 'orderNumber': 'VH-000001'},
+              {'value': 92, 'authorizedAt': '2026-11-08', 'orderNumber': 'VH-000002'},
+            ],
+          },
+        ],
+      };
+    }
     if (path == '/patient/reports') {
       return {
         'reports': [
