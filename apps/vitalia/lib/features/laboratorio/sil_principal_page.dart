@@ -4139,7 +4139,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     return Scaffold(
       backgroundColor: ColoresVitalia.fondoAzul,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: ColoresVitalia.superficie,
         surfaceTintColor: Colors.transparent,
         title: const SilWorkspaceBrand(),
         actions: [
@@ -4193,9 +4193,25 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                             ),
                             const SizedBox(height: 18),
                           ],
-                          if (_busy) const LinearProgressIndicator(
-                            semanticsLabel: 'Cargando operación',
-                          ),
+                          if (_busy)
+                            const Padding(
+                              padding: EdgeInsets.only(bottom: 18),
+                              child: Semantics(
+                                liveRegion: true,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    LinearProgressIndicator(
+                                      semanticsLabel: 'Procesando operación en Vitalia'),
+                                    SizedBox(height: 8),
+                                    Text('Procesando tu acción. Los botones se habilitarán al terminar.',
+                                      style: TextStyle(
+                                        color: ColoresVitalia.textoSecundario,
+                                        fontWeight: FontWeight.w600)),
+                                  ],
+                                ),
+                              ),
+                            ),
                           if (_error != null || _notice != null)
                             Padding(
                               padding: const EdgeInsets.only(bottom: 20),
