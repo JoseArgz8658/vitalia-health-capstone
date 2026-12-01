@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/tema_vitalia.dart';
 import '../../core/auth_api.dart';
 import 'credenciales_paciente.dart';
 import 'recuperar_portal_sil_page.dart';
@@ -143,11 +144,7 @@ class _AccesoPageState extends State<AccesoPage> {
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Image.asset(
-                                'assets/branding/vitalia-simbolo.png',
-                                height: 112,
-                                semanticLabel: 'Símbolo de Vitalia Health',
-                              ),
+                              const VitaliaBrandMark(height: 112),
                               const SizedBox(height: 16),
                               Text(
                                 'Vitalia Health',
