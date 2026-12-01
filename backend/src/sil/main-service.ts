@@ -246,7 +246,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
            FROM public.vitalia_sil_main_laboratories ORDER BY display_name`)
         :await db.query(
           `SELECT l.id,l.display_name AS "displayName",l.active,s.can_review_reports AS "canReviewReports",
-                  s.site_access_mode AS "siteAccessMode"
+                  s.site_access_mode AS "siteAccessMode",s.created_at AS "linkedAt"
            FROM public.vitalia_sil_main_laboratories l
            JOIN public.vitalia_sil_main_staff s ON s.lab_id=l.id
            WHERE s.account_id=$1 AND s.kind='operator' AND s.active AND l.active
@@ -1343,7 +1343,14 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
         `SELECT a.email,p.first_name AS "givenNames",
            p.first_surname AS "familyNames",
            p.birth_date::text AS "birthDate",p.phone,
-           p.id IS NOT NULL AS "hasProfile"
+           p.id IS NOT NULL AS "hasProfile",
+           coalesce((
+             SELECT jsonb_agg(jsonb_build_object('laboratory',l.display_name,
+               'linkedAt',lp.identity_checked_at) ORDER BY l.display_name,l.id)
+             FROM public.vitalia_sil_main_patients lp
+             JOIN public.vitalia_sil_main_laboratories l ON l.id=lp.lab_id AND l.active
+             WHERE lp.patient_id=a.id AND lp.active
+           ),'[]'::jsonb) AS associations
          FROM public.vitalia_accounts a
          LEFT JOIN public.vitalia_people p ON p.account_id=a.id
          LEFT JOIN public.vitalia_patient_profiles pr ON pr.person_id=p.id
@@ -1353,7 +1360,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
     },
 
     async patientReports(patientId:string,options:{
-      search?:string;laboratory?:string;exam?:string;period?:'30d'|'90d'|'12m';
+      search?:string;laboratory?:string;site?:string;exam?:string;period?:'30d'|'90d'|'12m';
       limit?:number;offset?:number;facets?:'1';
     }={}){
       const search=options.search??null;
@@ -1389,6 +1396,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
                SELECT 1 FROM public.vitalia_sil_main_order_exams e
                WHERE e.order_id=a.order_id AND e.exam_code=$5))
              AND ($6::interval IS NULL OR a."publishedAt">=now()-$6::interval)
+             AND ($10::text IS NULL OR a."siteName"=$10)
          ), page AS (
            SELECT a.id,a."fileName",a."issuingLaboratory",a."externallyAuthorizedAt",a."publishedAt",
              'VH-' || lpad(a.order_number::text,6,'0') AS "orderNumber",
@@ -1403,6 +1411,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
                      FROM page),'[]'::jsonb) AS reports,
            CASE WHEN $9::boolean THEN jsonb_build_object(
              'laboratories', ARRAY(SELECT DISTINCT "issuingLaboratory" FROM authorized ORDER BY 1),
+             'sites', ARRAY(SELECT DISTINCT "siteName" FROM authorized WHERE "siteName" IS NOT NULL ORDER BY 1),
              'exams', coalesce((
                SELECT jsonb_agg(exam ORDER BY exam.name,exam.code) FROM (
                  SELECT DISTINCT c.code,c.name FROM authorized a
@@ -1411,7 +1420,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
                ) exam),'[]'::jsonb)
            ) END AS filters`,
         [patientId,search,folio,options.laboratory??null,options.exam??null,period,
-          options.limit??50,options.offset??0,options.facets==='1']);
+          options.limit??50,options.offset??0,options.facets==='1',options.site??null]);
       const {total=0,reports=[],filters}=found.rows[0]??{};
       return {total,reports,...(filters?{filters}:{})};
     },

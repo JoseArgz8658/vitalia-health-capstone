@@ -708,65 +708,58 @@ class SilWorkspaceSummaryStat extends StatelessWidget {
 
 /// Explica las etapas del SIL, sin presentar un progreso ficticio.
 class SilWorkspaceProcessPath extends StatelessWidget {
-  const SilWorkspaceProcessPath({super.key});
+  const SilWorkspaceProcessPath({super.key, this.initialStep = 0});
+
+  final int initialStep;
 
   static const _steps = [
-    'Recepción',
-    'Verificación',
-    'Orden',
-    'Revisión',
-    'Publicación',
+    (Icons.upload_file_outlined, 'Recepción',
+      'Abre Recibir solicitud y selecciona el PDF original. Comprueba que se lean la identificación del paciente, la fecha, el profesional solicitante y los exámenes.',
+      'Si el archivo está dañado o no se lee, solicita otro PDF. Si el texto no se puede extraer pero el documento es legible, coteja los datos y complétalos manualmente.'),
+    (Icons.fact_check_outlined, 'Verificación',
+      'Coteja cada dato sugerido con el PDF. Confirma la ficha por los datos de identidad que el laboratorio puede verificar, incluso cuando los nombres coincidan.',
+      'Si hay una discrepancia o falta una verificación, detén el registro. Guarda la derivación pendiente cuando corresponda y retómala después de aclarar la identidad.'),
+    (Icons.assignment_outlined, 'Orden',
+      'Selecciona el laboratorio y la sede que corresponde. Crea una orden con los exámenes cotejados o vincula la solicitud con una orden existente del mismo paciente.',
+      'Busca el folio en Órdenes antes de repetir una operación. Un folio registrado, un PDF pendiente de revisión y un informe publicado son estados distintos.'),
+    (Icons.picture_as_pdf_outlined, 'Revisión',
+      'En Revisión interna, selecciona el informe por folio y sede. Descarga el PDF original, coteja al paciente y verifica la autorización externa de la emisión.',
+      'Si falta permiso, el PDF no corresponde o hay un error de autorización, mantén el informe sin publicar y solicita la corrección por el canal del laboratorio.'),
+    (Icons.verified_outlined, 'Publicación',
+      'Con el permiso de revisión vigente, confirma el cotejo del PDF y de su autorización y pulsa Publicar informe. La publicación queda registrada en la auditoría.',
+      'Comprueba que el informe pasó a publicado. El paciente asociado podrá verlo y descargarlo desde Mis informes. Si se corta la conexión, revisa el estado del folio antes de reintentar.'),
   ];
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Etapas del proceso', style:
-            Theme.of(context).textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w800,
-            )),
-          const SizedBox(height: 5),
-          const Text(
-            'Guía del recorrido postanalítico. No representa el estado de una orden.',
-            style: TextStyle(
-              fontSize: 12,
-              color: ColoresVitalia.textoSecundario,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (var i = 0; i < _steps.length; i++)
-              Semantics(
-                label: 'Etapa ${i + 1} de ${_steps.length}: ${_steps[i]}',
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11, vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: ColoresVitalia.fondoAzul,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: ColoresVitalia.borde),
-                  ),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Text('${i + 1}', style: const TextStyle(
-                      color: ColoresVitalia.azulActivo,
-                      fontWeight: FontWeight.w800,
-                    )),
-                    const SizedBox(width: 8),
-                    Text(_steps[i], style: const TextStyle(
-                      color: ColoresVitalia.texto,
-                      fontWeight: FontWeight.w600,
-                    )),
-                  ]),
-                ),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text('Etapas del proceso', style: Theme.of(context).textTheme.titleMedium),
+      const SizedBox(height: 6),
+      const Text('Consulta el procedimiento antes de continuar. No representa el estado de una orden.'),
+      const SizedBox(height: 14),
+      SilWorkspaceSurface(
+        child: Column(
+          children: [
+            for (final (index, (icon, title, instruction, exception)) in _steps.indexed) ...[
+              if (index > 0) const Divider(height: 1),
+              ExpansionTile(
+                initiallyExpanded: index == initialStep,
+                leading: Icon(icon, color: ColoresVitalia.azul),
+                title: Text(title),
+                subtitle: Text('Etapa ${index + 1} de ${_steps.length}'),
+                expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                children: [
+                  Text(instruction),
+                  const SizedBox(height: 10),
+                  Text(exception, style: const TextStyle(color: ColoresVitalia.textoSecundario)),
+                ],
               ),
-          ]),
-        ],
+            ],
+          ],
+        ),
       ),
-    ),
+    ],
   );
 }

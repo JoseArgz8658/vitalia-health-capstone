@@ -13,12 +13,14 @@ class ResumenInformesSilPage extends StatefulWidget {
     required this.reports,
     required this.onExpired,
     this.initialReportId,
+    this.allowEducation = false,
   });
 
   final AuthApi api;
   final List<Map<String, dynamic>> reports;
   final VoidCallback onExpired;
   final String? initialReportId;
+  final bool allowEducation;
 
   @override
   State<ResumenInformesSilPage> createState() => _ResumenInformesSilPageState();
@@ -142,6 +144,15 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
       return [
         const Text(
             'Comparación descriptiva del mismo examen, unidad y laboratorio. Verifica en los PDF si las condiciones y el método coinciden.'),
+        if (widget.allowEducation)
+          Wrap(spacing: 8, runSpacing: 4, children: [
+            for (final report in reports)
+              if (report['id'] case final String id)
+                TextButton(
+                  onPressed: () => Navigator.pop(context, id),
+                  child: Text('Consultar orden ${report['orderNumber']}'),
+                ),
+          ]),
         const SizedBox(height: 10),
         if (groups.isEmpty)
           _panel('Aún no hay mediciones para comparar', [
@@ -182,6 +193,16 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
         _panel('Orden ${report['orderNumber']}', [
           Text(
               '${report['laboratory']} · Autorizado el ${_date(report['authorizedAt'])}'),
+          if (widget.allowEducation)
+            if (report['id'] case final String id)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                onPressed: () => Navigator.pop(context, id),
+                icon: const Icon(Icons.chat_bubble_outline),
+                label: const Text('Preguntar sobre este informe'),
+              ),
+            ),
           const SizedBox(height: 10),
           if (_section == _Section.referral) ...[
             if (report['observation'] case final String observation) ...[

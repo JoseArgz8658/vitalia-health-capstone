@@ -239,28 +239,45 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                 final canReview = lab?['canReviewReports'] == true;
                 final sites = profile.sites;
                 return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (widget.email case final String email) Text(email),
-                    const Text('Rol · Operador de laboratorio'),
-                    const Divider(),
-                    Text('Laboratorio · ${lab?['displayName'] ?? 'Sin vínculo activo'}'),
-                    Text(lab == null ? 'Vinculación no disponible' : 'Vinculación activa'),
-                    if (lab != null) ...[
-                      const SizedBox(height: 12),
-                      Text(lab['siteAccessMode'] == 'all'
-                          ? 'Acceso a todas las sedes activas'
-                          : 'Acceso a las sedes asignadas'),
-                      if (sites.isEmpty) const Text('Sin sedes activas disponibles'),
-                      for (final site in sites) Text(site),
-                    ],
+                    _permissionSection(
+                      Icons.badge_outlined, 'Cuenta', [
+                        if (widget.email case final String email) SelectableText(email),
+                        const Text('Operador de laboratorio'),
+                        Text(lab == null ? 'Vinculación no disponible' : 'Vinculación activa'),
+                        if (DateTime.tryParse('${lab?['linkedAt']}') case final DateTime date)
+                          Text('Vinculado desde ${MaterialLocalizations.of(context).formatMediumDate(date.toLocal())}'),
+                      ],
+                    ),
                     const SizedBox(height: 12),
-                    Text(canReview
-                        ? 'Revisión y publicación habilitadas'
-                        : 'Revisión y publicación sin permiso'),
-                    if (!canReview && lab != null)
-                      const Text('Solicita autorización al administrador de este laboratorio.'),
+                    _permissionSection(
+                      Icons.business_outlined, 'Laboratorio y sedes', [
+                        Text(lab?['displayName'] as String? ?? 'Sin vínculo activo'),
+                        if (lab != null)
+                          Text(lab['siteAccessMode'] == 'all'
+                              ? 'Acceso a todas las sedes activas'
+                              : 'Acceso a las sedes asignadas'),
+                        if (lab != null && sites.isEmpty) const Text('Sin sedes activas disponibles'),
+                        for (final site in sites) Text('• $site'),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    _permissionSection(
+                      Icons.shield_outlined, 'Permisos vigentes', [
+                        if (lab != null)
+                          const Text('Consulta de pacientes, recepción de solicitudes y gestión de órdenes en el alcance autorizado.'),
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: SilWorkspaceStatus(label: canReview
+                              ? 'Revisión y publicación habilitadas'
+                              : 'Revisión y publicación sin permiso'),
+                        ),
+                        if (!canReview && lab != null)
+                          const Text('Solicita autorización al administrador de este laboratorio.'),
+                      ],
+                    ),
                   ],
                 );
               },
@@ -275,6 +292,24 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       ),
     );
   }
+
+  Widget _permissionSection(IconData icon, String title, List<Widget> fields) =>
+      SilWorkspaceSurface(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Icon(icon, color: ColoresVitalia.azul),
+              const SizedBox(width: 8),
+              Expanded(child: Semantics(header: true, child: Text(title,
+                style: Theme.of(context).textTheme.titleSmall))),
+            ]),
+            for (final field in fields)
+              Padding(padding: const EdgeInsets.only(top: 6), child: field),
+          ],
+        ),
+      );
 
   Future<void> _loadLabs() async {
     final data=await widget.api.silMainRequest('/labs');
@@ -2626,7 +2661,14 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
             builder: (dialogContext) => AlertDialog(
               title: const Text('Guía postanalítica'),
               scrollable: true,
-              content: const SizedBox(width: 480, child: SilWorkspaceProcessPath()),
+              content: SizedBox(
+                width: 540,
+                child: SilWorkspaceProcessPath(initialStep: switch (current) {
+                  0 => 0,
+                  1 || 2 => 1,
+                  _ => 2,
+                }),
+              ),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.of(dialogContext).pop(),

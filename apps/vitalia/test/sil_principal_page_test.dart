@@ -836,8 +836,9 @@ void main() {
     }
     await openProfile();
     final dialog = find.byType(AlertDialog);
-    expect(find.descendant(of: dialog, matching: find.text('operador@example.invalid')), findsOneWidget);
-    expect(find.descendant(of: dialog, matching: find.text('Sede Norte')), findsOneWidget);
+    expect(find.descendant(of: dialog, matching: find.byWidgetPredicate((widget) =>
+      widget is SelectableText && widget.data == 'operador@example.invalid')), findsOneWidget);
+    expect(find.descendant(of: dialog, matching: find.text('• Sede Norte')), findsOneWidget);
     expect(find.text('Acceso a todas las sedes activas'), findsOneWidget);
     expect(find.text('Revisión y publicación habilitadas'), findsOneWidget);
     await tester.tap(find.text('Cerrar'));

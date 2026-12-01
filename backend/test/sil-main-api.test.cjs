@@ -268,7 +268,7 @@ test('consulta de informes principales está filtrada por paciente y laboratorio
   expect(sql).toMatch(/l\.active/);
   expect(sql).toMatch(/r\.patient_id=\$1/);
   expect(sql).toMatch(/report_published/);
-  expect(values).toEqual([patient,null,null,null,null,null,50,0,false]);
+  expect(values).toEqual([patient,null,null,null,null,null,50,0,false,null]);
 });
 
 test('la búsqueda de informes pagina dentro de la sesión paciente',async()=>{
@@ -278,10 +278,10 @@ test('la búsqueda de informes pagina dentro de la sesión paciente',async()=>{
     .set(bearer).expect(200);
   expect(service.patientReports).toHaveBeenCalledWith(operator,
     {offset:50,search:'VH-000005'});
-  await request(application).get(path+'?period=30d&exam=glicemia&laboratory=Alto+Canelo&limit=10&facets=1')
+  await request(application).get(path+'?period=30d&exam=glicemia&laboratory=Alto+Canelo&site=Casa+matriz&limit=10&facets=1')
     .set(bearer).expect(200);
   expect(service.patientReports).toHaveBeenLastCalledWith(operator,{
-    period:'30d',exam:'glicemia',laboratory:'Alto Canelo',limit:10,facets:'1',
+    period:'30d',exam:'glicemia',laboratory:'Alto Canelo',site:'Casa matriz',limit:10,facets:'1',
   });
   for (const query of ['period=2y','exam=glicemia&exam=otro','limit=51','facets=0','patientId='+patient]) {
     await request(application).get(path+'?'+query).set(bearer).expect(400);

@@ -171,7 +171,7 @@ class AuthApi {
     final allowedQuery = {
       'limit', 'offset',
       if (isPatients || isOrders || isPatientReports) 'search',
-      if (isPatientReports) ...{'laboratory', 'exam', 'period', 'facets'},
+      if (isPatientReports) ...{'laboratory', 'exam', 'period', 'facets', 'site'},
       if (isOrders) ...{'status', 'patientId', 'siteId'},
     };
     if(candidate==null||candidate.hasScheme||candidate.hasAuthority||

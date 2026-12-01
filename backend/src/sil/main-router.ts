@@ -780,6 +780,7 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
     const options=z.object({
       search:z.string().trim().min(1).max(150).optional(),
       laboratory:z.string().trim().min(1).max(150).optional(),
+      site:z.string().trim().min(1).max(150).optional(),
       exam:z.string().regex(/^[a-z0-9_]{1,64}$/).optional(),
       period:z.enum(['30d','90d','12m']).optional(),
       limit:z.coerce.number().int().min(1).max(50).optional(),

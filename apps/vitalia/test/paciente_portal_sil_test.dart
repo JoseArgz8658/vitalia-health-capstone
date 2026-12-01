@@ -243,7 +243,7 @@ void main() {
     await _tap(tester, 'Mis informes');
     expect(find.textContaining('Dra. Elisa Muñoz'), findsNothing);
     expect(find.text('Descargar PDF'), findsOneWidget);
-    await _tap(tester, 'Detalles y orientación');
+    await _tap(tester, 'Ver detalles');
     expect(find.textContaining('Dra. Elisa Muñoz'), findsOneWidget);
     expect(find.text('Descargar PDF'), findsOneWidget);
     await _tap(tester, 'Ocultar detalles');
@@ -261,8 +261,9 @@ void main() {
     expect(find.text('«Control de seguimiento.»'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await _tap(tester, 'Detalles y orientación');
-    await _tap(tester, 'Orientación educativa');
+    await _tap(tester, 'Inicio');
+    await _tap(tester, 'Preguntar sobre mi último informe');
+    expect(find.text('Preguntas sobre este informe'), findsOneWidget);
     await _tap(tester, 'Lectura fácil');
     await _tap(tester, 'Rango de referencia');
     await _tap(tester, 'Preguntar al asistente');

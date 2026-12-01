@@ -22,6 +22,11 @@ void main() {
     expect(find.text('Recepción'), findsOneWidget);
     expect(find.text('Publicación'), findsOneWidget);
     expect(find.textContaining('No representa el estado'), findsOneWidget);
+    expect(find.textContaining('Si el archivo está dañado'), findsOneWidget);
+    await tester.ensureVisible(find.text('Publicación'));
+    await tester.tap(find.text('Publicación'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('antes de reintentar'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

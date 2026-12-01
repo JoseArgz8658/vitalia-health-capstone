@@ -289,6 +289,8 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
     final result = _details?['results'] as Map?;
     final status = result?['status'];
     final open = _details?['status'] == 'registered';
+    final hasLocalSamples = containers.any((row) => row['barcode'] != null);
+    final readOnlyWithoutRecords = !open && !hasLocalSamples && result == null;
     final sampled =
         containers.isNotEmpty &&
         containers.every((row) => row['barcode'] != null);
@@ -354,8 +356,13 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
               'Puedes descargar la solicitud desde Vitalia en el navegador.',
             ),
           const SizedBox(height: 12),
-          const Text('Contenedores requeridos'),
-          for (final row in containers)
+          if (readOnlyWithoutRecords)
+            const Text(
+              'La orden tiene un informe adjunto y no registra recepción de muestras '
+              'ni resultados por analito en Vitalia. Consulta el historial de la orden.',
+            ),
+          if (open || hasLocalSamples) const Text('Contenedores requeridos'),
+          for (final row in containers.where((row) => open || row['barcode'] != null))
             ListTile(
               title: Text(row['label'] as String),
               subtitle: Text(

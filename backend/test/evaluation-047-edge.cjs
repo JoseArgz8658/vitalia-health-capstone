@@ -139,6 +139,12 @@ async function verifyReportHistory(root, sessions, credentials, fixtures, newPat
   assert.deepEqual(found.reports.map(row=>row.id),[older.id]);
   const combined = await fetchReports({period:'30d',exam:'glicemia',laboratory:lab.displayName});
   assert.deepEqual(combined.reports.map(row=>row.id),[report.id]);
+  const bySite = await fetchReports({site:sites[0].name,laboratory:lab.displayName});
+  assert.deepEqual(bySite.reports.map(row=>row.id),[report.id]);
+  const profile = (await (await ask(patient,prefix+'/patient/profile',200)).json()).profile;
+  assert.deepEqual(new Set(profile.associations.map(item=>item.laboratory)),
+    new Set(first.filters.laboratories));
+  assert.ok(profile.associations.every(item=>Number.isFinite(Date.parse(item.linkedAt))));
   const excluded = await fetchReports({period:'30d',exam:'hba1c',laboratory:lab.displayName});
   assert.equal(excluded.total,0);
   const pastEnd = await fetchReports({offset:100,limit:10});
@@ -146,7 +152,7 @@ async function verifyReportHistory(root, sessions, credentials, fixtures, newPat
   assert.deepEqual(pastEnd.reports,[]);
   const empty = await fetchReports({facets:1},newPatient.token);
   assert.equal(empty.total,0);
-  assert.deepEqual(empty.filters,{laboratories:[],exams:[]});
+  assert.deepEqual(empty.filters,{laboratories:[],sites:[],exams:[]});
   await ask(newPatient.token,reportsPath+'/'+report.id+'/file',404);
   console.log('Evaluación 047: Sofía revisó y publicó en Bahía Arrayán. Historial del paciente: 56+ informes, dos laboratorios, filtros combinados, paginación y privacidad verificados.');
 }
