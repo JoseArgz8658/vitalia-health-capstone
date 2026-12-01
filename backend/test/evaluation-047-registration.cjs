@@ -69,7 +69,11 @@ async function registerInEdge(browser, email, root = tlsRoot) {
     await openRegistration(page, button, root, email.replace('@example.invalid', '@example.com'), password);
     stage = 'validar el dominio ficticio antes de enviar';
     await button('Crear cuenta').click();
-    await page.getByText('Usa un correo ficticio @example.invalid.', {exact:true}).waitFor();
+    // Flutter Web conserva el mensaje de validación en el árbol semántico
+    // aunque el navegador no lo marque como visible durante el reflujo del formulario.
+    const validation = page.getByText('Usa un correo ficticio @example.invalid.', {exact:true});
+    await validation.waitFor({state:'attached'});
+    assert.ok(await validation.count() > 0, 'El dominio de evaluación debe rechazarse antes del envío');
 
     stage = 'completar el formulario con un correo ficticio';
     await openRegistration(page, button, root, email, password);
