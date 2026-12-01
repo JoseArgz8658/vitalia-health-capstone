@@ -3,6 +3,7 @@ import '../../core/mensaje_vista.dart';
 import 'procesamiento_panel.dart';
 
 import 'package:flutter/material.dart';
+import '../../core/tema_vitalia.dart';
 
 import '../../core/auth_api.dart';
 import 'documento.dart';
@@ -144,11 +145,7 @@ class _PacienteDocumentosPageState extends State<PacienteDocumentosPage> {
                     children: [
                       Row(
                         children: [
-                          Image.asset(
-                            'assets/branding/vitalia-simbolo.png',
-                            height: 48,
-                            semanticLabel: 'Vitalia Health',
-                          ),
+                          const VitaliaBrandMark(height: 48),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
