@@ -92,9 +92,9 @@ class SilWorkspaceSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: ColoresVitalia.blanco,
+    color: ColoresVitalia.superficie,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.all(Radius.circular(12)),
+      borderRadius: BorderRadius.all(Radius.circular(14)),
       side: BorderSide(color: ColoresVitalia.borde),
     ),
     clipBehavior: Clip.antiAlias,
@@ -144,7 +144,7 @@ class SilWorkspaceStatus extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      color: positive ? ColoresVitalia.verdeSuave : ColoresVitalia.fondoAzul,
+      color: positive ? ColoresVitalia.verdeSuave : ColoresVitalia.pendienteSuave,
       borderRadius: BorderRadius.circular(6),
     ),
     child: Padding(
