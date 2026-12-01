@@ -435,6 +435,7 @@ void main() {
     expect(find.text('2 informes listos'), findsOneWidget);
     expect(find.text('Cambiar informes'), findsOneWidget);
     expect(find.text('Leer informes'), findsOneWidget);
+    expect(find.text('Glucosa · mg/dL'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
