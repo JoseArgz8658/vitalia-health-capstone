@@ -113,4 +113,36 @@ $legacyReadOnly = "$legacyMount,readonly"
 $sentinel = Invoke-CheckDocker @('run','--rm','--mount',$legacyReadOnly,'postgres:16.15-bookworm',
     'cat','/legacy/test-sentinel')
 if ($sentinel -cne 'certificado-046') { throw 'Cambió el contenido del volumen anterior simulado.' }
+# Personalizar las mismas tres identidades, sin alterar roles, pacientes ni informes.
+$custom = @{
+    administrador = @{email='admin-ci@example.invalid';password='AccesoAdministradorCI047'}
+    operador = @{email='operador-ci@example.invalid';password='AccesoOperadorCI047'}
+    paciente = @{email='paciente-ci-acceso@example.invalid';password='AccesoPacienteCI047'}
+}
+$customJson = ConvertTo-Json -InputObject $custom -Compress -Depth 4
+$encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($customJson))
+$changedJson = $encoded | & docker @($prepare + @('--custom-credentials')) | Out-String
+if ($LASTEXITCODE -ne 0) { throw 'No se pudieron cambiar las credenciales de evaluación.' }
+$changed = $changedJson | ConvertFrom-Json
+if ($changed.personalized -ne $true -or $changed.accounts -ne 3) {
+    throw 'La personalización no comprobó las tres cuentas.'
+}
+$afterAccess = Invoke-CheckDocker ($prepare + @('--status')) | Out-String | ConvertFrom-Json
+if ($afterAccess.schema -ne 47 -or !$afterAccess.originVerified -or
+    @($afterAccess.inventory | Where-Object { $_.expected -ne $_.matched }).Count -gt 0) {
+    throw 'La personalización alteró el inventario o historial de evaluación.'
+}
+$customCredentials = $credentialsJson | ConvertFrom-Json
+foreach ($role in @('administrador','operador','paciente')) {
+    $customCredentials.$role.email = $custom[$role].email
+    $customCredentials.$role.password = $custom[$role].password
+}
+Test-VitaliaEvaluationAccess $customCredentials
+$nextFixtures = Invoke-CheckDocker ($prepare + @('--fixtures')) | Out-String | ConvertFrom-Json
+$fixtureBody = [Text.Encoding]::ASCII.GetString(
+    [Convert]::FromBase64String($nextFixtures.'solicitud-evaluacion.pdf'))
+if (!$fixtureBody.Contains($custom.paciente.email)) {
+    throw 'El PDF ficticio no usa el correo actual del paciente.'
+}
+Write-Host 'Accesos personalizados: tres roles verificados, historial preservado y PDF coherente.'
 Write-Host 'Compose 047: volumen 046 separado, carga repetible, 132 pacientes, PDF y sesiones verificados.'
