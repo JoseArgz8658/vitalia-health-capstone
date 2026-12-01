@@ -31,10 +31,60 @@ enum _Section { results, comparison, referral }
 class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
   static const _mainSil =
       bool.fromEnvironment('VITALIA_SIL_MAIN_MODE', defaultValue: false);
-  late final _selected = <String>{
-    if (widget.initialReportId case final String id) id,
-  };
+  late final Set<String> _selected = _recommendInitialReports();
+  final TextEditingController _reportSearchController = TextEditingController();
+  bool _showAllReports = false;
   Map<String, dynamic>? _overview;
+
+  List<Map<String, dynamic>> _recentReports() {
+    final ordered = [...widget.reports];
+    String dateOf(Map<String, dynamic> item) =>
+        '${item['publishedAt'] ?? item['externallyAuthorizedAt'] ?? ''}';
+    ordered.sort((a, b) => dateOf(b).compareTo(dateOf(a)));
+    return ordered;
+  }
+
+  Set<String> _recommendInitialReports() {
+    final initial = widget.initialReportId;
+    if (initial != null) return {initial};
+    final reports = _recentReports();
+    if (reports.isEmpty) return {};
+    final mostRecent = reports.first;
+    final firstId = mostRecent['id'] as String?;
+    if (firstId == null) return {};
+    final selected = <String>{firstId};
+    // No proponer una comparación entre laboratorios o pruebas sin relación.
+    final firstExams = (mostRecent['examNames'] as List?)
+            ?.whereType<String>().toSet() ?? <String>{};
+    for (final other in reports.skip(1)) {
+      if (other['issuingLaboratory'] != mostRecent['issuingLaboratory']) continue;
+      final exams = (other['examNames'] as List?)
+              ?.whereType<String>().toSet() ?? <String>{};
+      if (firstExams.intersection(exams).isEmpty) continue;
+      if (other['id'] case final String id) {
+        selected.add(id);
+        break;
+      }
+    }
+    return selected;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialReportId != null && _selected.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _analyze();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _reportSearchController.dispose();
+    super.dispose();
+  }
+
   _Section _section = _Section.results;
   bool _loading = false;
   String? _error;
