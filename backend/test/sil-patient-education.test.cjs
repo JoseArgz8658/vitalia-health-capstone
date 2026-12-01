@@ -97,6 +97,39 @@ test.each([
     .resolves.toMatchObject({answer:expect.stringMatching(expected),source});
 });
 
+test.each([
+  ['¿Cómo descargo el PDF de mi informe?', /Descargar PDF/],
+  ['No puedo guardar el PDF del informe', /Android.*guardar/s],
+  ['¿Dónde busco un informe antiguo por fecha?', /Mis informes.*filtros/s],
+  ['¿Cómo corrijo mi fecha de nacimiento?', /Ayuda con mis datos/],
+  ['¿Qué significa que mi informe esté publicado?', /disponible/],
+  ['¿Dónde encuentro la orientación educativa?', /Inicio.*Mis informes/s],
+])('ayuda del portal sin modelo ni acceso a datos ajenos: %s', async(question, expected)=>{
+  const db=reportRows();
+  const model=jest.fn(async()=>{throw new Error('No debe invocar el modelo para navegación del portal');});
+  const response=await createSilPatientEducation(db,model).ask(patient,report,question);
+  expect(response).toMatchObject({source:'informe',approved:false,answer:expect.stringMatching(expected)});
+  expect(db.query).toHaveBeenCalledTimes(1);
+  expect(model).not.toHaveBeenCalled();
+});
+
+test('ayuda del portal sigue exigiendo propiedad y publicación del informe',async()=>{
+  const model=jest.fn();
+  const service=createSilPatientEducation(reportRows(false),model);
+  await expect(service.ask(patient,report,'¿Cómo descargo el PDF de mi informe?'))
+    .rejects.toBeInstanceOf(SilEducationNotFound);
+  expect(model).not.toHaveBeenCalled();
+});
+
+test('ayuda del portal no responde a preguntas sobre documentos ajenos',async()=>{
+  const model=jest.fn();
+  const response=await createSilPatientEducation(reportRows(),model)
+    .ask(patient,report,'¿Cómo descargo el informe de otro paciente?');
+  expect(response.source).toBe('politica');
+  expect(response.answer).not.toContain('Descargar PDF');
+  expect(model).not.toHaveBeenCalled();
+});
+
 test('acepta una pregunta abierta compuesta y valida la salida del modelo', async()=>{
   const question='Explícame para qué sirven estas dos pruebas y en qué se distinguen';
   const safe={kind:'education',answer:'Una mide glucosa en sangre y la otra describe la exposición a glucosa a lo largo del tiempo.',indices:[0,1],definitions:[]};
