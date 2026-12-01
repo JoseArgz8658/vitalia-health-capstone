@@ -4,6 +4,7 @@ import {type Extraction} from '../ai/contract';
 import {educationalEvidence,questionIndices} from '../exam-assistant/knowledge';
 import {gate,normalize,validateReply} from '../exam-assistant/contract';
 import {createExamAssistant,type ExamAssistant} from '../exam-assistant/local-model';
+import {patientPortalGuidance} from './patient-portal-guidance';
 
 /**
  * Asistente educativo exclusivo del SIL local de prueba.
@@ -93,6 +94,10 @@ export function createSilPatientEducation(
       if(/[^\s@]+@[^\s@]+|\b\d{1,2}\.?\d{3}\.?\d{3}-[\dk]\b|\b\d{8,}\b/.test(normalized)){
         return result('Reformula tu pregunta sin correos, identificadores ni otros datos personales.','politica');
       }
+      // La ayuda de navegación no requiere llamar a un modelo. Se sirve
+      // únicamente tras comprobar la propiedad del informe publicado.
+      const portalGuidance=patientPortalGuidance(normalized);
+      if(portalGuidance) return result(portalGuidance,'informe');
       const blocked=gate(normalized,extraction,[]);
       if(blocked?.kind==='restricted'){
         return result(blocked.answer,'politica');
