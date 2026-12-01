@@ -21,6 +21,21 @@ class _ClinicalApi extends AuthApi {
 }
 
 void main() {
+  testWidgets('símbolo y foco utilizan la identidad verde y turquesa de Vitalia',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: temaVitalia(),
+      home: const Scaffold(body: Center(
+        child: VitaliaBrandMark(width: 64, height: 64),
+      )),
+    ));
+    final mask = tester.widget<ShaderMask>(find.byType(ShaderMask));
+    expect(mask.blendMode, BlendMode.srcIn);
+    expect(ColoresVitalia.acento, const Color(0xFF258F92));
+    expect(ColoresVitalia.foco, const Color(0xFF197C7E));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('guía del proceso se adapta a una pantalla estrecha',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
