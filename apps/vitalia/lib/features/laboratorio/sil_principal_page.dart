@@ -4138,8 +4138,10 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, viewport) {
+      final showProfileLabel = viewport.maxWidth >= 760;
+      return Scaffold(
       backgroundColor: ColoresVitalia.fondoAzul,
       appBar: AppBar(
         backgroundColor: ColoresVitalia.superficie,
@@ -4147,7 +4149,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         title: const SilWorkspaceBrand(),
         actions: [
           if (_operator)
-            MediaQuery.sizeOf(context).width >= 760
+            showProfileLabel
                 ? TextButton.icon(
                     onPressed: _busy ? null : _openOperatorProfile,
                     icon: const Icon(Icons.account_circle_outlined),
@@ -4263,5 +4265,6 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         }),
       ),
     );
-  }
+    },
+  );
 }
