@@ -30,6 +30,11 @@ function email(role:string,index:number){
   return slug(first.slice(0,4)+(24+index%60)+last)+'@correo.example.invalid';
 }
 
+export const evaluationAccountIds = {
+  reviewer:operatorId(3),
+  longitudinalPatient:patientId(1),
+};
+
 export const evaluationEmails = {
   reviewer: email('operador',3),
   secondaryReviewer: email('operador',9),
