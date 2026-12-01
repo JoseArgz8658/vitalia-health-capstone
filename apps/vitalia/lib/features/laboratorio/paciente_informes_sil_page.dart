@@ -1,11 +1,11 @@
 import 'dart:async';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/auth_api.dart';
 import '../../core/tema_vitalia.dart';
+import '../documentos_reales/guardar_documento.dart';
 import 'clave_recuperacion_sil_dialog.dart';
 import 'resumen_informes_sil_page.dart';
 import 'sil_workspace.dart';
@@ -150,20 +150,13 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
       final bytes = await widget.api.silDownloadReport(report['id'] as String);
       if (!mounted || !widget.api.hasSession) return;
       final name = report['fileName'] as String;
-      final pdf =
-          XFile.fromData(bytes, name: name, mimeType: 'application/pdf');
-      if (kIsWeb) {
-        await pdf.saveTo(name);
-      } else {
-        final target = await getSaveLocation(suggestedName: name);
-        if (target == null) return;
-        await pdf.saveTo(target.path);
-      }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('Descarga solicitada. Revisa tus archivos.')),
-        );
+      final saved = await guardarArchivo(bytes, nombre: name, mime: 'application/pdf');
+      if (mounted && saved) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(kIsWeb
+              ? 'Descarga solicitada. Revisa tus archivos.'
+              : 'Informe PDF guardado.'),
+        ));
       }
     } on AuthFailure catch (error) {
       if (!mounted) return;
@@ -493,7 +486,7 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
     final visible = _mainSil
         ? (_historyPage ?? _reports.take(_historyPageSize))
         : _reports;
-    final needsSearch = !visible.any((row) => row['id'] == id) ||
+    final needsSearch = _historyLoading || !visible.any((row) => row['id'] == id) ||
         (!_mainSil && _hasHistoryFilters);
     setState(() {
       _reportsTabSelected = true;

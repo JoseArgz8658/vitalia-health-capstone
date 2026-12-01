@@ -57,3 +57,22 @@ desarrollo y pruebas, que conviene revisar en el siguiente mantenimiento.
 - Los ensayos de Edge y PostgreSQL comprueban descarga directa, comparación,
   filtros combinados, publicaciones de Bahía Arrayán y acceso denegado a
   informes ajenos. Las capturas de Edge se adjuntan al workflow de integración.
+
+
+## Ensayo de defensa
+
+- En **Recibir solicitud → Ver guía**, cada etapa abre instrucciones y
+  respuestas ante discrepancias, archivos ilegibles, falta de permiso o cortes
+  de conexión. El paso inicial corresponde al avance del formulario.
+- El perfil del paciente distingue vínculos activos con laboratorios, fecha del
+  vínculo y publicaciones. **Mis informes** incluye sede de origen cuando existe,
+  filtro por sede y acceso directo a **Entender mis resultados**. El historial
+  conserva filtros y descargas auditadas.
+- En Android, **Descargar PDF** solicita guardar en el selector del sistema
+  después de recibir el informe autorizado. Cancelar permite volver al informe y
+  reintentar. La prueba de Flutter verifica la comunicación con el canal nativo,
+  incluidos éxito y cancelación. La instalación física requiere un Android con
+  acceso al servidor HTTPS configurado en el APK.
+- En **Muestras y resultados**, una orden con informe adjunto sin recepción
+  registrada se explica como consulta histórica. La interfaz reserva la
+  indicación «Pendiente de recepción» para órdenes abiertas.

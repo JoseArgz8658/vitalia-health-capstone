@@ -336,6 +336,11 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
     assert.equal(await pdfReader.count(),0,'La lectura aparece al seleccionar un PDF');
     assert.equal(await button('Buscar paciente activado').count(),0);
     if(captures)await page.screenshot({path:resolve(captures,'recepcion-movil.png')});
+    await button('Ver guía').click();
+    await page.getByText('Guía postanalítica',{exact:true}).waitFor();
+    await page.getByText(/Si el archivo está dañado/).waitFor();
+    if(captures)await page.screenshot({path:resolve(captures,'guia-postanalitica-movil.png')});
+    await button('Cerrar').click();
     await page.setViewportSize({width:1440,height:1150});
     const requestChooser = page.waitForEvent('filechooser');
     await click(pdfPicker, 'Seleccionar solicitud PDF');
@@ -759,7 +764,22 @@ async function browserJourney(order, base, sampleOrder, samplePdf, site) {
             'paciente-movil.png'),
         });
       }
-      console.log('Microsoft Edge: paciente consultó ayuda, perfil y descargó informe publicado.');
+      const education = page.getByRole('button',{name:'Entender mis resultados',exact:true}).first();
+      await education.click();
+      await page.getByText('Preguntas sobre este informe',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'Rango de referencia',exact:true}).click();
+      const chatReply = page.waitForResponse(reply=>reply.request().method()==='POST' &&
+        reply.url().endsWith('/patient/reports/'+publishedId+'/chat'));
+      await page.getByRole('button',{name:'Preguntar al asistente',exact:true}).click();
+      const chatHttp = await chatReply;
+      assert.equal(chatHttp.status(),200);
+      const {response: answer} = await chatHttp.json();
+      assert.equal(answer.approved,false);
+      assert.ok(answer.answer.length>0);
+      if(process.env.VITALIA_JOURNEY_SCREENSHOTS)
+        await page.screenshot({path:resolve(process.env.VITALIA_JOURNEY_SCREENSHOTS,
+          'paciente-orientacion-movil.png')});
+      console.log('Microsoft Edge: paciente consultó ayuda, perfil, orientación educativa y descargó informe publicado.');
     } finally {
       await page.close();
     }

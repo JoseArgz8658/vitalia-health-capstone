@@ -1,4 +1,7 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vitalia_health/core/auth_api.dart';
 import 'package:vitalia_health/core/tema_vitalia.dart';
@@ -15,6 +18,12 @@ final _key = List.filled(43, 'a').join();
 
 class _PatientApi extends AuthApi {
   final calls = <String>[];
+
+  @override
+  Future<Uint8List> silDownloadReport(String id) async {
+    expect(id, _id);
+    return Uint8List.fromList([37, 80, 68, 70]);
+  }
 
   @override
   bool get hasSession => true;
@@ -169,6 +178,35 @@ Future<void> _type(WidgetTester tester, Finder field, String value) async {
 }
 
 void main() {
+  testWidgets('el PDF del SIL pasa al selector Android, con éxito y cancelación',
+      (tester) async {
+    _phone(tester);
+    const channel = MethodChannel('cl.vitalia/documents');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    var saves = 0;
+    messenger.setMockMethodCallHandler(channel, (request) async {
+      expect(request.method, 'saveDocument');
+      final data = request.arguments as Map;
+      expect(data['name'], 'prueba.pdf');
+      expect(data['mime'], 'application/pdf');
+      expect(data['bytes'], [37, 80, 68, 70]);
+      return ++saves == 2;
+    });
+    final api = _PatientApi();
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: PacienteInformesSilPage(
+      api: api, email: _email, onExpired: () {}, onLogout: () {},
+    )));
+    await _tap(tester, 'Mis informes');
+    await _tap(tester, 'Descargar PDF');
+    expect(find.text('Informe PDF guardado.'), findsNothing);
+    await _tap(tester, 'Descargar PDF');
+    expect(find.text('Informe PDF guardado.'), findsOneWidget);
+    expect(saves, 2);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+
   testWidgets('registro en celular devuelve el correo al login de paciente',
       (tester) async {
     _phone(tester);
