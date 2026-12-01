@@ -3331,8 +3331,7 @@ class _OperadorLaboratorioPageState extends State<OperadorLaboratorioPage> {
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Image.asset('assets/branding/vitalia-simbolo.png',
-                width: 31, height: 31, excludeFromSemantics: true),
+            const VitaliaBrandMark(width: 31, height: 31, excludeFromSemantics: true),
             const SizedBox(width: 8),
             const Flexible(
               child: Text(
