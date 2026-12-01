@@ -82,7 +82,7 @@ export function createSilPatientEducation(
       const normalized=normalize(question).trim()
         .replace(/^([¿¡]?\s*)q\s+/,'$1que ')
         .replace(/\bxq\b/g,'por que').replace(/\bpa q\b/g,'para que');
-      const result=(answer:string,source:'catalogo'|'modelo_local'|'politica'|'informe')=>({
+      const result=(answer:string,source:'catalogo'|'modelo_local'|'politica'|'informe'|'ayuda')=>({
         answer,source,notice:educationNotice,approved:false,
       });
       const extraction:Extraction={
@@ -102,7 +102,7 @@ export function createSilPatientEducation(
       // La ayuda de navegación no necesita un modelo y se sirve solo después
       // de comprobar la propiedad del informe publicado y las restricciones.
       const portalGuidance=patientPortalGuidance(normalized);
-      if(portalGuidance) return result(portalGuidance,'informe');
+      if(portalGuidance) return result(portalGuidance,'ayuda');
       if(/\b(?:otr[oa]s? (?:pacientes?|informes?|examenes?|personas?|documentos?|pruebas?)|historial completo)\b/.test(normalized)){
         return result('Puedo ayudarte con el informe que tienes abierto.','politica');
       }
