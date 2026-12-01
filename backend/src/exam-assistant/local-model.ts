@@ -17,7 +17,7 @@ Ejemplo chat g/dL: {"kind":"education","answer":"Significa gramos por decilitro.
 Ejemplo chat rango de referencia: {"kind":"education","answer":"Es un intervalo que el laboratorio utiliza como referencia para una medición. Su significado depende del examen y del método utilizado.","indices":[0],"definitions":[]}. No añadas calificativos ni comparación con los valores del paciente.
 Ejemplo explanation con dos filas, hemoglobina e Indicador Alfa: {"kind":"education","answer":"Estos son los conceptos presentes en el examen.","indices":[0,1],"definitions":[{"index":0,"text":"La hemoglobina transporta oxígeno en la sangre.","known":true},{"index":1,"text":"No se identifica con certeza el significado de este indicador.","known":false}]}.
 Los índices de los ejemplos son ilustrativos: usa los índices reales de las filas suministradas. Mantén todas las restricciones anteriores; no añadas cifras, interpretación clínica ni recomendaciones.`;
-export function createExamAssistant(options:{model?:string;fetchImpl?:typeof fetch}={}){
+export function createExamAssistant(options:{model?:string;fetchImpl?:typeof fetch;allowLocalModel?:boolean}={}){
  const model=options.model??'qwen3:4b-instruct';
  if(!/^[a-zA-Z0-9_.:-]{1,100}$/.test(model)||model.toLowerCase().includes('cloud'))throw new AssistantModelError('configuration');
  const fetchImpl=options.fetchImpl??fetch;
@@ -54,6 +54,7 @@ export function createExamAssistant(options:{model?:string;fetchImpl?:typeof fet
     return {reply,model:'knowledge-fast-path',promptVersion:ASSISTANT_VERSION,elapsedMs:Math.round(performance.now()-started),verifiedNoteIndices:evidence.map(item=>item.index),knowledgeVersion:KNOWLEDGE_VERSION};
    }
   }
+  if(options.allowLocalModel===false)throw new AssistantModelError('configuration');
   const history=input.history.filter(x=>x.response.indices.length>0).map(x=>({question:x.question,answer:x.response.answer,indices:x.response.indices}));
   while(history.length&&Buffer.byteLength(JSON.stringify({review:extraction,history}))>20000)history.shift();
   const remaining=deadline-performance.now();if(remaining<=0)throw new AssistantModelError('timeout');

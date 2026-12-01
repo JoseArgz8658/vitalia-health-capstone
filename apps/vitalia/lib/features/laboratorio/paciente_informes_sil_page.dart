@@ -567,10 +567,14 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
         if (_chatError != null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 9),
-            child: Text(_chatError!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(_chatError!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            ),
           ),
-        if (working) const LinearProgressIndicator(),
+        if (working)
+          const LinearProgressIndicator(semanticsLabel: 'Consultando el informe'),
         TextField(
           controller: _question,
           onChanged: (_) => setState(() {}),

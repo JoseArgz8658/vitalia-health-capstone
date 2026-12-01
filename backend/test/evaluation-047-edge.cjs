@@ -61,12 +61,48 @@ async function postanalyticalJourney(root, sessions, credentials, fixtures, newS
   assert.ok(Buffer.from(await downloaded.arrayBuffer()).equals(pdf),'PDF publicado y descargado sin alteraciones');
   const audit=await (await call(operator,'GET',order+'/clinical/audit',200)).json();
   assert.ok(audit.events.some(event=>event.action==='report_published'),'Publicación auditada');
+  const chat = sil+'/patient/reports/'+report.report.id+'/chat';
+  const question = JSON.stringify({question:'¿Qué mide la glicemia?'});
+  await call(newSession.token,'POST',chat,404,question,json);
+  const {response} = await (await call(patient,'POST',chat,200,question,json)).json();
+  assert.equal(response.source,'catalogo');
+  assert.equal(response.approved,false);
+  assert.match(response.answer,/glucosa|azúcar/i);
   console.log('Evaluación 047: registro, vinculación, recepción, publicación, descarga y auditoría verificadas.');
+  return { order, file };
+}
+
+async function verifyPersistedReport(credentials, fixtures, receipt) {
+  const login = async account => {
+    const response = await fetch(dockerRoot+'/api/auth/login',{
+      method:'POST',signal:AbortSignal.timeout(15000),
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(account),
+    });
+    assert.equal(response.status,200,'Nuevo inicio de sesión después de reanudar');
+    return (await response.json()).token;
+  };
+  const get = (path,token) => fetch(dockerRoot+path,{
+    signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+token},
+  });
+  const file = await get(receipt.file,await login(credentials.paciente));
+  assert.equal(file.status,200,'El informe publicado sigue disponible');
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()),
+    Buffer.from(fixtures['informe-evaluacion.pdf'],'base64'));
+  const audit = await get(receipt.order+'/clinical/audit',await login(credentials.operador));
+  assert.equal(audit.status,200);
+  const {events} = await audit.json();
+  assert.ok(events.some(event=>event.action==='report_published'),'La publicación permanece en la auditoría');
+  console.log('Reinicio Compose 047: se conservan el PDF publicado y la auditoría.');
+
 }
 
 async function main(){
+  const {credentials, fixtures, registrationEmail, nativeRoot, receipt} = JSON.parse(readFileSync(0, 'utf8').trim());
+  if (process.argv[2] === '--verify-restart') {
+    await verifyPersistedReport(credentials,fixtures,receipt);
+    return;
+  }
   const {chromium} = require(process.env.VITALIA_JOURNEY_PLAYWRIGHT);
-  const {credentials, fixtures, registrationEmail, nativeRoot} = JSON.parse(readFileSync(0, 'utf8').trim());
   if (nativeRoot && !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(nativeRoot)) {
     throw new Error('El ensayo nativo exige un origen local explícito.');
   }
@@ -110,7 +146,7 @@ async function main(){
         await page.getByRole('button',{name:expected,exact:true}).first().waitFor({timeout:15000});
         assert.deepEqual([...foreign],[],'La aplicación solicitó un origen ajeno a localhost.');
         console.log('Edge 047: panel verificado para '+account.mode+'.');
-        if (nativeRoot && account.mode === 'administrador') {
+        if (account.mode === 'administrador') {
           await page.getByRole('button',{name:'Registrar laboratorio',exact:true}).click();
           const input = page.locator('input:focus');
           await input.waitFor();
@@ -137,8 +173,9 @@ async function main(){
       }
     }
     const registered=await registerInEdge(browser,registrationEmail,nativeRoot);
-    await postanalyticalJourney(root,sessions,credentials,fixtures,registered);
-    if (nativeRoot) await require('./evaluation-047-native-journey.cjs').verifyAdministration(root, sessions, createdLab);
+    const published = await postanalyticalJourney(root,sessions,credentials,fixtures,registered);
+    await require('./evaluation-047-native-journey.cjs').verifyAdministration(root, sessions, createdLab);
+    if (!nativeRoot) console.log(JSON.stringify(published));
   } finally {
     await browser.close();
   }

@@ -139,3 +139,13 @@ function Assert-VitaliaEvaluationPort {
         throw 'El puerto 5173 está ocupado. Detén explícitamente el servicio web anterior y repite el preflight.'
     }
 }
+
+function Assert-VitaliaEvaluationResume {
+    param([bool]$HasVolume, [string]$WebPath)
+    if (!$HasVolume) { throw 'Falta el volumen de evaluación. Ejecuta Preparar.' }
+    foreach ($name in @('index.html', 'main.dart.js')) {
+        if (!(Test-Path -LiteralPath (Join-Path $WebPath $name) -PathType Leaf)) {
+            throw 'Falta la compilación Flutter Web de evaluación. Ejecuta Preparar.'
+        }
+    }
+}

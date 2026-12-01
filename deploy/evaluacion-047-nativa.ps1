@@ -6,10 +6,12 @@
     [string]$FlutterCommand = 'flutter',
     [string]$PsqlCommand = 'psql',
     [pscredential]$CredencialPostgres,
-    [switch]$NoAbrir
+    [switch]$NoAbrir,
+    [switch]$NuevaSerie
 )
 
 $ErrorActionPreference = 'Stop'
+if ($NuevaSerie -and $Accion -ne 'Documentos') { throw '-NuevaSerie requiere -Accion Documentos.' }
 if ($env:OS -ne 'Windows_NT' -or !$env:LOCALAPPDATA) { throw 'Se requiere Windows y una sesión de usuario local.' }
 . (Join-Path $PSScriptRoot 'verificar-evaluacion-047.ps1')
 $root = Split-Path $PSScriptRoot -Parent
@@ -292,6 +294,7 @@ try {
     if ($Accion -eq 'Documentos') {
         $fixtures = Invoke-EvaluationNative '--fixtures'
         $directory = Join-Path $state 'documentos'
+        if ($NuevaSerie) { $directory = Join-Path $directory ([guid]::NewGuid().ToString('N')) }
         $null = New-Item -ItemType Directory -Path $directory -Force
         foreach ($name in @('solicitud-evaluacion.pdf','informe-evaluacion.pdf')) {
             $path = Join-Path $directory $name

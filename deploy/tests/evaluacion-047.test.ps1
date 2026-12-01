@@ -46,3 +46,16 @@ $null = [System.Management.Automation.Language.Parser]::ParseFile(
     (Join-Path $PSScriptRoot '..\evaluacion-047.ps1'),[ref]$tokens,[ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }
 Write-Host 'Preflight: rechaza el volumen anterior, alias bind, identidades ajenas y montajes incorrectos.'
+
+$web = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+try {
+    $null = New-Item -ItemType Directory -Path $web
+    Expect-Rejected { Assert-VitaliaEvaluationResume $false $web }
+    Expect-Rejected { Assert-VitaliaEvaluationResume $true $web }
+    foreach ($file in @('index.html','main.dart.js')) {
+        Set-Content -LiteralPath (Join-Path $web $file) -Value 'fixture'
+    }
+    Assert-VitaliaEvaluationResume $true $web
+} finally {
+    Remove-Item -LiteralPath $web -Recurse
+}

@@ -146,7 +146,7 @@ async function main(): Promise<void> {
       find: (token:string) => findSessionAccount(database, token),
       revoke: (token:string) => revokeSession(database, token),
     };
-    const silMain = createSilMainService(database);
+    const silMain = createSilMainService(database,{allowLocalModel:!evaluation});
     if (evaluation && !native) {
       if (process.env.VITALIA_RUNTIME !== 'container' ||
           process.env.VITALIA_SIL_MAIN_MODE !== 'YES') {

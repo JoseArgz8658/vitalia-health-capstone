@@ -129,7 +129,9 @@ class AuthApi {
           404 => 'No existe la orden o el paciente indicado.',
           409 => 'La orden cambió de estado. Consulta su estado antes de continuar.',
           429 => 'El asistente recibió demasiadas consultas. Intenta más tarde.',
-          503 => 'El modelo educativo local no está disponible. Comprueba el servicio de IA.',
+          503 when target.path.endsWith('/chat') =>
+            'No hay una explicación para esa pregunta en este momento. Prueba con uno de los ejemplos o consulta el PDF.',
+          503 => 'El servicio está temporalmente ocupado. Intenta nuevamente.',
           _ => 'No se pudo completar la operación de laboratorio.',
         }, response.statusCode);
       }

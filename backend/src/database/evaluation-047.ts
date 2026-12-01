@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { PoolClient } from 'pg';
@@ -125,9 +125,11 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv) {
       await tx.query('COMMIT');
       if (command === '--fixtures') {
         const date = new Date().toISOString().slice(0,10);
+        const series = randomBytes(8).toString('hex');
         return {
           'solicitud-evaluacion.pdf':pdf([
             'Solicitud ficticia para uso academico',
+            'Serie academica: '+series,
             'Paciente: Francisca Valenzuela',
             'Correo: '+evaluationEmails.longitudinalPatient,
             'Profesional solicitante: Profesionista Ficticia',
@@ -136,6 +138,7 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv) {
           ]).toString('base64'),
           'informe-evaluacion.pdf':pdf([
             'Informe ficticio para uso academico',
+            'Serie academica: '+series,
             'Paciente: Francisca Valenzuela',
             'Fecha: '+date,
             'Glucosa: 98.4 mg/dL',

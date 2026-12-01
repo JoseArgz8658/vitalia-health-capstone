@@ -7,13 +7,13 @@ de observación.
 ## Arranque local
 
 Usa una instalación de evaluación de Vitalia principal con Docker y Flutter.
-La sección **Datos ficticios en Vitalia principal** del README describe la
-preparación de la base y el acceso en el puerto 5173. La carga requiere un
-administrador activo y entrega las credenciales de las cuentas ficticias.
+La [guía de evaluación 047](PRESENTACION_WINDOWS_047.md) describe la instalación,
+los PDF sintéticos y cómo consultar las credenciales en el mismo equipo.
 
 Para evaluar el diseño móvil desde el computador, usa la vista adaptable
-del navegador. Para usar un teléfono físico, conecta el dispositivo a la
-red privada de evaluación y abre la URL HTTPS compartida. Usa sesiones
+del navegador. Para un ensayo aparte con teléfono físico, usa un entorno
+de evaluación accesible desde ese equipo. La presentación funciona en Edge
+en el computador que ejecuta Docker. Usa sesiones
 separadas por rol y registra el identificador del participante por separado.
 
 ## Preparar las tareas

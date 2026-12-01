@@ -8,6 +8,7 @@ import {suggestMedicalRequestFields} from './medical-request-intake';
 import {suggestReferralIdentity} from './main-referral-identity';
 import {identifyDocument} from '../documents/file-validation';
 import {createSilPatientReportOverview} from './patient-report-overview';
+import {createExamAssistant} from '../exam-assistant/local-model';
 import {createSilPatientEducation} from './patient-education';
 
 export class SilMainAccessDenied extends Error {}
@@ -35,11 +36,11 @@ const siteFields='id,name,address,commune,region,phone,email,active,created_at A
 
 type Queryable=Pick<Pool,'query'>;
 
-export function createSilMainService(db:Pool) {
+export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
   // Reutilizar la lógica educativa validada, pero con consultas SQL propias
   // del SIL principal. No se lee ninguna tabla *_demo.
   const mainOverview=createSilPatientReportOverview(db,undefined,'main');
-  const mainEducation=createSilPatientEducation(db,undefined,mainOverview,'main');
+  const mainEducation=createSilPatientEducation(db,createExamAssistant({allowLocalModel}),mainOverview,'main');
   async function audit(tx:Pick<PoolClient,'query'>,labId:string,actorId:string,
     action:'laboratory_created'|'operator_invited'|'operator_activated'|
       'staff_granted'|'operator_review_permission_changed'|'patient_identity_linked'|

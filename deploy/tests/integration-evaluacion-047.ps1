@@ -45,6 +45,11 @@ Invoke-CheckDocker ($compose + @('up','-d','--wait','--wait-timeout','120','api'
 $credentialsJson = Invoke-CheckDocker ($prepare + @('--credentials')) | Out-String
 Test-VitaliaEvaluationAccess ($credentialsJson | ConvertFrom-Json) -InitialDataset
 $fixtures = Invoke-CheckDocker ($prepare + @('--fixtures')) | Out-String | ConvertFrom-Json
+$freshFixtures = Invoke-CheckDocker ($prepare + @('--fixtures')) | Out-String | ConvertFrom-Json
+if ($fixtures.'solicitud-evaluacion.pdf' -ceq $freshFixtures.'solicitud-evaluacion.pdf' -or
+    $fixtures.'informe-evaluacion.pdf' -ceq $freshFixtures.'informe-evaluacion.pdf') {
+    throw 'Los PDF de ensayo repiten el contenido de la serie anterior.'
+}
 $registrationEmail = 'paciente-ci-' + [guid]::NewGuid().ToString('N') + '@example.invalid'
 $registrationQuery = "SELECT role_code FROM public.vitalia_accounts WHERE email = '$registrationEmail'"
 $query = $compose + @('exec','-T','postgres','psql','-U','vitalia_eval047','-d',
@@ -77,9 +82,14 @@ try {
         Start-Sleep -Seconds 1
     }
     if (!$healthy) { throw 'El proxy HTTPS de CI no está disponible.' }
-    @{ credentials = ($credentialsJson | ConvertFrom-Json); fixtures = $fixtures; registrationEmail = $registrationEmail } |
-        ConvertTo-Json -Depth 6 -Compress | node backend/test/evaluation-047-edge.cjs
-    if ($LASTEXITCODE -ne 0) { throw 'Falló el recorrido Edge de la instalación 047.' }
+    $journey = @{ credentials = ($credentialsJson | ConvertFrom-Json); fixtures = $fixtures; registrationEmail = $registrationEmail }
+    $result = @($journey | ConvertTo-Json -Depth 6 -Compress | node backend/test/evaluation-047-edge.cjs)
+    if ($LASTEXITCODE -ne 0) {
+        $result | Write-Host
+        throw 'Falló el recorrido Edge de la instalación 047.'
+    }
+    $journey.receipt = $result[-1] | ConvertFrom-Json
+    $result | Select-Object -SkipLast 1 | Write-Host
     $roles = @(Invoke-CheckDocker $query)
     if ($roles.Count -ne 1 -or $roles[0] -cne 'paciente') {
         throw 'PostgreSQL no tiene exactamente una cuenta nueva con rol paciente.'
@@ -88,6 +98,14 @@ try {
 } finally {
     & docker stop $tlsContainer 2>$null | Out-Null
 }
+Assert-VitaliaEvaluationResume $true $env:VITALIA_047_WEB
+Invoke-CheckDocker ($compose + @('stop','web','api','postgres'))
+Invoke-CheckDocker ($compose + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','postgres'))
+$afterRestart = Invoke-CheckDocker ($prepare + @('--status')) | Out-String | ConvertFrom-Json
+if ($afterRestart.schema -ne 47 -or !$afterRestart.originVerified) { throw 'Se perdió el escenario 047 al reiniciar.' }
+Invoke-CheckDocker ($compose + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','api','web'))
+$journey | ConvertTo-Json -Depth 8 -Compress | node backend/test/evaluation-047-edge.cjs --verify-restart
+if ($LASTEXITCODE -ne 0) { throw 'Falló la comprobación de persistencia tras reiniciar.' }
 if ($old -cne (Invoke-CheckDocker @('volume','inspect','vitalia_postgres_data') | Out-String)) {
     throw 'Cambió la identidad del volumen anterior simulado.'
 }

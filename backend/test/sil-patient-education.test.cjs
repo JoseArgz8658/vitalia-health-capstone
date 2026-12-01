@@ -210,3 +210,21 @@ describe('asistente SIL principal: alcance de los analitos del informe publicado
       .rejects.toBeInstanceOf(SilEducationNotFound);
   });
 });
+
+test('evaluación sin modelo conserva las definiciones sin realizar peticiones',async()=>{
+  const {createExamAssistant}=require('../dist/exam-assistant/local-model');
+  const fetchImpl=jest.fn();
+  const model=createExamAssistant({allowLocalModel:false,fetchImpl});
+  const service=createSilPatientEducation(reportRows(),model);
+  const explanation=await service.ask(patient,report,'¿Qué es la glicemia?');
+  expect(explanation.source).toBe('catalogo');
+  expect(explanation.answer).toMatch(/azúcar|glucosa/i);
+  await expect(model({
+    extraction:{examen:'Glicemia',fecha:null,resultados:[
+      {nombre:'Glicemia',valor:null,unidad:null,rango_referencia:null},
+    ]},
+    question:'¿En qué se relaciona la prueba con sus diferentes unidades?',
+    mode:'chat',history:[],
+  })).rejects.toBeInstanceOf(AssistantModelError);
+  expect(fetchImpl).not.toHaveBeenCalled();
+});

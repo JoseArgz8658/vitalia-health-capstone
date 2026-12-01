@@ -13,6 +13,17 @@ Usa Windows, Docker Desktop con contenedores Linux, Docker Compose v2,
 Flutter disponible en PowerShell y Microsoft Edge. Prepara con conexión para
 descargar imágenes y paquetes de compilación. Usa un checkout del commit
 aprobado en una carpeta de trabajo separada de la instalación vigente.
+Desde la raíz del repositorio puedes crearla sin cambiar tu rama local:
+
+```powershell
+git fetch origin feat/sil-integracion-entrega
+git worktree add --detach ..\vitalia-presentacion FETCH_HEAD
+Set-Location ..\vitalia-presentacion
+git rev-parse --short HEAD
+```
+
+Compara el commit mostrado con el aprobado en el
+[PR #63](https://github.com/JoseArgz8658/vitalia-health-capstone/pull/63).
 La web compilada y la clave del escenario se guardan en
 `%LOCALAPPDATA%\Vitalia\Evaluacion047`; el `.env` original queda fuera de la
 configuración de evaluación.
@@ -58,6 +69,21 @@ descarga de PDF y comparación descriptiva. Si falla, conserva el volumen y el
 archivo DPAPI para diagnosticar el estado. Las acciones comparten la misma
 cuenta de Windows y deben ejecutarse de una en una.
 
+### Reanudar para presentar
+
+Con Docker Desktop abierto, desde el mismo checkout y la misma cuenta Windows:
+
+```powershell
+.\deploy\evaluacion-047.ps1 -Accion Iniciar
+.\deploy\evaluacion-047.ps1 -Accion Verificar
+.\deploy\evaluacion-047.ps1 -Accion Documentos -NuevaSerie
+```
+
+**Iniciar** usa las imágenes y el frontend preparados y verifica el historial
+del esquema antes de iniciar web y API. Usa la ruta nueva que imprime **Documentos**:
+cada juego de PDF contiene una referencia sintética distinta, por lo que puedes
+ensayar varias veces conservando los archivos y las órdenes anteriores.
+
 ## 2. Accesos de evaluación
 
 ```powershell
@@ -93,8 +119,8 @@ La auditoría e indicadores se consultan desde PostgreSQL.
 3. **Publicación.** Abre la orden recién creada, adjunta
    `informe-evaluacion.pdf`, confirma la autorización externa ficticia
    `AUT-EVAL-047`, revisa el informe y publica con el operador autorizado.
-   Como alternativa para repetir la presentación, abre un informe pendiente
-   sembrado o crea una orden nueva con el procedimiento de recepción.
+   Si necesitas repetir el guion en la misma base, genera otra serie de PDF
+   antes de recibir la siguiente solicitud.
 4. **Paciente.** En la raíz, inicia sesión con la cuenta longitudinal. En
    **Mis informes**, busca la orden recién publicada, abre y descarga el PDF.
    Para seguimiento elige dos informes históricos que incluyan Glicemia y
@@ -111,8 +137,9 @@ La auditoría e indicadores se consultan desde PostgreSQL.
    evento. Busca también los eventos de revisión y publicación en la orden.
 
 Usa sesiones distintas de Edge o cierra sesión al cambiar de rol. Los filtros
-de búsqueda aceptan correo, nombre o folio según la sección. La comparación
-descriptiva del PDF es local. Este escenario no incluye servicios de IA,
+de búsqueda aceptan correo, nombre o folio según la sección. La comparación descriptiva usa los resultados históricos. En un informe de
+Glicemia puedes usar la pregunta «¿Qué es la glicemia?» para mostrar la
+orientación educativa del catálogo local. La evaluación funciona sin Ollama,
 validación cartográfica ni almacenamiento remoto para flujos legados.
 
 ## 4. Retomar la instalación anterior y retirar el escenario
@@ -142,6 +169,8 @@ de instalación y retorno no incluye borrados ni desactiva la auditoría.
 
 La integración usa PostgreSQL 16, Compose, la compilación Flutter y Edge en
 un runner descartable. El ensayo Windows comprueba la sintaxis del script y
-los bloqueos de volúmenes, identidades y montajes. La ejecución integral de
+los bloqueos de volúmenes, identidades y montajes. Compose también verifica
+que el informe publicado se pueda volver a descargar después de reiniciar y
+que el evento de publicación permanezca en la auditoría. La ejecución integral de
 Docker Desktop con DPAPI, las pruebas en el equipo de la presentación y la
 validación manual de los teléfonos se realizan en la preparación autorizada.

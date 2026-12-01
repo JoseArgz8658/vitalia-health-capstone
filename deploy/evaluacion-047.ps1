@@ -1,10 +1,12 @@
 param(
-    [ValidateSet('Preflight','Preparar','Verificar','Credenciales','Documentos','Detener')]
+    [ValidateSet('Preflight','Preparar','Iniciar','Verificar','Credenciales','Documentos','Detener')]
     [string]$Accion = 'Preflight',
-    [string]$FlutterCommand = 'flutter'
+    [string]$FlutterCommand = 'flutter',
+    [switch]$NuevaSerie
 )
 
 $ErrorActionPreference = 'Stop'
+if ($NuevaSerie -and $Accion -ne 'Documentos') { throw '-NuevaSerie requiere -Accion Documentos.' }
 . (Join-Path $PSScriptRoot 'verificar-evaluacion-047.ps1')
 if ($env:OS -ne 'Windows_NT' -or !$env:LOCALAPPDATA) { throw 'El instalador usa Windows y DPAPI.' }
 if ($env:DOCKER_HOST -or $env:DOCKER_CONTEXT) { throw 'Quita DOCKER_HOST y DOCKER_CONTEXT para usar Docker Desktop local.' }
@@ -107,10 +109,10 @@ try {
     if ($Accion -in @('Preflight','Preparar')) {
         # En Windows, Get-Command flutter puede devolver flutter.bat y flutter
         # (script Unix). Seleccionar un único ejecutable, preferentemente .bat.
-        $flutterCandidates = @(Get-Command $FlutterCommand -CommandType Application -ErrorAction Stop)
+        $flutterCandidates = @(Get-Command $FlutterCommand -CommandType Application -ErrorAction SilentlyContinue)
         $flutter = $flutterCandidates | Where-Object { $_.Source -like '*.bat' } | Select-Object -First 1
         if (-not $flutter) { $flutter = $flutterCandidates | Select-Object -First 1 }
-        if (-not $flutter) { throw 'Flutter no está disponible como aplicación ejecutable.' }
+        if (-not $flutter) { throw 'Flutter no está disponible. Agrégalo al PATH o indica -FlutterCommand con la ruta completa a flutter.bat.' }
         $flutterPath = [string]$flutter.Source
     }
     if ($Accion -eq 'Preflight') {
@@ -158,9 +160,19 @@ try {
         Invoke-VitaliaDocker ($compose + @('up','-d','--wait','--wait-timeout','120','api','web'))
     }
 
+    if ($Accion -eq 'Iniciar') {
+        Assert-VitaliaEvaluationResume $hasVolume $web
+        Invoke-VitaliaDocker ($compose + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','postgres'))
+        $null = Invoke-VitaliaPrepare '--status'
+        Invoke-VitaliaDocker ($compose + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','api','web'))
+        Write-Host 'Vitalia disponible en http://127.0.0.1:5173.'
+        return
+    }
+
     if ($Accion -eq 'Documentos') {
         $fixtures = Invoke-VitaliaPrepare '--fixtures' | Out-String | ConvertFrom-Json
         $directory = Join-Path $state 'documentos'
+        if ($NuevaSerie) { $directory = Join-Path $directory ([guid]::NewGuid().ToString('N')) }
         $null = New-Item -ItemType Directory -Path $directory -Force
         foreach ($name in @('solicitud-evaluacion.pdf','informe-evaluacion.pdf')) {
             $path = Join-Path $directory $name

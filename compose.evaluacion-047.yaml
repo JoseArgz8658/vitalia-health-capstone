@@ -52,6 +52,9 @@ services:
       interval: 3s
       timeout: 5s
       retries: 25
+    depends_on:
+      postgres:
+        condition: service_healthy
   web:
     image: nginx:1.28-alpine
     labels: *evaluation
