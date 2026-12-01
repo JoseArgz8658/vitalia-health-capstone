@@ -49,8 +49,8 @@ export async function inspectSyntheticSeed(
   const seededAccounts=rules.get('vitalia_accounts')!;
   rules.set('vitalia_accounts',{
     sql:(a,n=0)=>`(${seededAccounts.sql(a,n)} OR
-      (${a}."id"=ANY(${n+2}::uuid[]) AND ${a}."role_code"='operador_laboratorio')
-      OR (${a}."id"=ANY(${n+3}::uuid[]) AND ${a}."role_code"='paciente'))`,
+      (${a}."id"=ANY($${n+2}::uuid[]) AND ${a}."role_code"='operador_laboratorio')
+      OR (${a}."id"=ANY($${n+3}::uuid[]) AND ${a}."role_code"='paciente'))`,
     params:[...seededAccounts.params,[id('operator:3')],[id('patient:1')]],
   });
   add('account_roles',['account_id','role_code'],accounts.map((account,i)=>
