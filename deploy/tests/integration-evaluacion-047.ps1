@@ -121,7 +121,8 @@ $custom = @{
 }
 $customJson = ConvertTo-Json -InputObject $custom -Compress -Depth 4
 $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($customJson))
-$changedJson = $encoded | & docker @($prepare + @('--custom-credentials')) | Out-String
+$changeArgs = $prepare + @('--custom-credentials')
+$changedJson = $encoded | & docker @changeArgs | Out-String
 if ($LASTEXITCODE -ne 0) { throw 'No se pudieron cambiar las credenciales de evaluación.' }
 $changed = $changedJson | ConvertFrom-Json
 if ($changed.personalized -ne $true -or $changed.accounts -ne 3) {
