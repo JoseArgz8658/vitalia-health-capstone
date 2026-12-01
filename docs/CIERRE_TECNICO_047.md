@@ -35,3 +35,10 @@ El guion local de presentación funciona en HTTP de loopback.
   cotejar los datos y registrarlos manualmente. La evaluación usa orientación
   determinista. Los ensayos del modelo local, de entrega real de correos y
   de instalación física del APK quedan fuera del guion.
+
+## Dependencias de Node
+
+Se actualizaron las dependencias directas y transitivas que reportó npm audit
+para el backend. `npm audit --omit=dev` quedó sin alertas al verificar este
+lockfile. El árbol completo conserva 18 alertas moderadas en herramientas de
+desarrollo y pruebas, que conviene revisar en el siguiente mantenimiento.
