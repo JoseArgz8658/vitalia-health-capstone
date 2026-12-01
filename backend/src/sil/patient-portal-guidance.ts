@@ -16,7 +16,7 @@ export function patientPortalGuidance(question: string): string | null {
   if (/\b(?:busc\w*|encontr\w*|filtr\w*|orden\w*)\b.{0,85}\b(?:informe|historial|fecha|periodo|examen|laboratorio|sede)\b|\b(?:informe antiguo|informes anteriores|historial)\b.{0,55}\b(?:donde|como|busc\w*|encontr\w*)\b/.test(q)) {
     return 'Abre «Mis informes». Utiliza la búsqueda o los filtros por período, examen, laboratorio y sede; los resultados incluyen todo tu historial autorizado. Usa «Limpiar filtros» para volver a mostrarlo completo.';
   }
-  if (/\b(?:correg\w*|cambi\w*|actualiz\w*|modific\w*)\b.{0,65}\b(?:nombre|apellido|fecha de nacimiento|correo|datos personales|mis datos)\b/.test(q)) {
+  if (/\b(?:correg\w*|corrij\w*|cambi\w*|actualiz\w*|modific\w*)\b.{0,65}\b(?:nombre|apellido|fecha de nacimiento|correo|datos personales|mis datos)\b/.test(q)) {
     return 'Puedes consultar tu información en «Mi perfil». Para corregir datos personales administrados por el laboratorio, utiliza «Ayuda con mis datos» y solicita la revisión por su canal oficial. Este asistente no modifica tu identidad ni tus informes.';
   }
   if (/\b(?:que (?:significa|quiere decir)|cuando|por que)\b.{0,70}\b(?:informe publicado|publicado|publicacion)\b/.test(q)) {
