@@ -175,6 +175,14 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv, inp
           if(changed.rowCount!==1) throw new Error('No se pudo actualizar la cuenta de evaluación.');
         }
       }
+      const currentFixturePatientEmail = command==='--fixtures'
+        ? (await tx.query<{email:string}>(
+            'SELECT email FROM public.vitalia_accounts WHERE id=$1',
+            [evaluationAccountIds.longitudinalPatient])).rows[0]?.email
+        : null;
+      if(command==='--fixtures' && !currentFixturePatientEmail) {
+        throw new Error('No existe el paciente longitudinal de evaluación.');
+      }
       await tx.query('SET CONSTRAINTS ALL IMMEDIATE');
       await tx.query('COMMIT');
       if (command === '--fixtures') {
@@ -185,7 +193,7 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv, inp
             'Solicitud ficticia para uso academico',
             'Serie academica: '+series,
             'Paciente: Francisca Valenzuela',
-            'Correo: '+evaluationEmails.longitudinalPatient,
+            'Correo: '+currentFixturePatientEmail,
             'Profesional solicitante: Profesionista Ficticia',
             'Fecha de solicitud: '+date,
             'Glicemia',
