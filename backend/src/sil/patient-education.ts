@@ -94,14 +94,15 @@ export function createSilPatientEducation(
       if(/[^\s@]+@[^\s@]+|\b\d{1,2}\.?\d{3}\.?\d{3}-[\dk]\b|\b\d{8,}\b/.test(normalized)){
         return result('Reformula tu pregunta sin correos, identificadores ni otros datos personales.','politica');
       }
-      // La ayuda de navegación no requiere llamar a un modelo. Se sirve
-      // únicamente tras comprobar la propiedad del informe publicado.
-      const portalGuidance=patientPortalGuidance(normalized);
-      if(portalGuidance) return result(portalGuidance,'informe');
+      // La política de seguridad precede siempre a las ayudas contextuales.
       const blocked=gate(normalized,extraction,[]);
       if(blocked?.kind==='restricted'){
         return result(blocked.answer,'politica');
       }
+      // La ayuda de navegación no necesita un modelo y se sirve solo después
+      // de comprobar la propiedad del informe publicado y las restricciones.
+      const portalGuidance=patientPortalGuidance(normalized);
+      if(portalGuidance) return result(portalGuidance,'informe');
       if(/\b(?:otr[oa]s? (?:pacientes?|informes?|examenes?|personas?|documentos?|pruebas?)|historial completo)\b/.test(normalized)){
         return result('Puedo ayudarte con el informe que tienes abierto.','politica');
       }
