@@ -545,12 +545,54 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
   Widget _contentArea() {
     final overview = _overview;
     if (overview == null) {
-      return const SilWorkspaceSurface(
-        padding: EdgeInsets.all(28),
-        child: SilWorkspaceHeading(
-          section: true,
-          title: 'Resultados',
-          description: 'Elige un informe y pulsa «Leer informes».',
+      return SilWorkspaceSurface(
+        padding: const EdgeInsets.all(25),
+        child: Semantics(
+          liveRegion: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                _loading ? Icons.hourglass_top_outlined
+                    : _error != null ? Icons.error_outline
+                    : Icons.insights_outlined,
+                color: _error != null
+                    ? Theme.of(context).colorScheme.error
+                    : ColoresVitalia.acento,
+                size: 32,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _loading ? 'Preparando tus resultados…'
+                    : _error != null ? 'No pudimos abrir los resultados'
+                    : _selected.length > 1
+                        ? 'Tus informes están preparados para comparar'
+                        : 'Tu informe está preparado para consultar',
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  color: ColoresVitalia.azulActivo,
+                  fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              Text(_loading
+                  ? 'Estamos leyendo exclusivamente los documentos seleccionados.'
+                  : _error ??
+                      'Pulsa «Leer informes» en la tarjeta de la izquierda. '
+                      'Los resultados aparecerán aquí y podrás alternar '
+                      'entre mediciones, comparación y datos de la solicitud.'),
+              if (_loading) ...[
+                const SizedBox(height: 14),
+                const LinearProgressIndicator(),
+              ],
+              if (_error != null && _selected.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: _loading ? null : _analyze,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Reintentar lectura'),
+                ),
+              ],
+            ],
+          ),
         ),
       );
     }
