@@ -31,12 +31,22 @@ function Test-VitaliaEvaluationAccess {
                         throw 'Faltan informes históricos para el paciente de evaluación.'
                     }
                     if ($InitialDataset -and $reports.total -ne 54) { throw 'El historial semilla debe tener 54 informes.' }
-                    $ids = @($reports.reports | Select-Object -First 2 | ForEach-Object { $_.id })
-                    $comparisonBody = @{ reportIds = $ids } | ConvertTo-Json -Compress
-                    $comparison = Invoke-RestMethod "$sil/patient/reports/overview" -Method Post `
-                        -Headers $headers -ContentType 'application/json' -Body $comparisonBody -TimeoutSec 45
-                    if (!@($comparison.statistics | Where-Object { $_.count -ge 2 }).Count) {
-                        throw 'Los informes semilla deben tener al menos una medición comparable.'
+                    # Un informe recién publicado puede no incluir cifras extraíbles.
+                    # No asumir que los dos más recientes sirven para comparación.
+                    $ids = @($reports.reports | Select-Object -First 12 | ForEach-Object { $_.id })
+                    $comparable = $false
+                    for ($index = 0; $index -lt $ids.Count - 1; $index++) {
+                        $comparisonBody = @{ reportIds = @($ids[$index], $ids[$index + 1]) } |
+                            ConvertTo-Json -Compress
+                        $comparison = Invoke-RestMethod "$sil/patient/reports/overview" -Method Post `
+                            -Headers $headers -ContentType 'application/json' -Body $comparisonBody -TimeoutSec 45
+                        if (@($comparison.statistics | Where-Object { $_.count -ge 2 }).Count -gt 0) {
+                            $comparable = $true
+                            break
+                        }
+                    }
+                    if (!$comparable) {
+                        throw 'No se encontró un par de informes con mediciones comparables en el historial.'
                     }
                     $id = $reports.reports[0].id
                     $download = Invoke-WebRequest "$sil/patient/reports/$id/file" -Headers $headers -UseBasicParsing -TimeoutSec 10
