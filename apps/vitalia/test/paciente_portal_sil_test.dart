@@ -393,6 +393,11 @@ void main() {
     await tester.tap(find.text('Comparar informes'));
     await tester.pumpAndSettle();
     expect(find.text('Elige hasta cuatro informes'), findsOneWidget);
+    // La comparación propone dos informes relacionados; las decenas de
+    // casillas quedan detrás de un selector que se abre solo si se necesita.
+    expect(find.text('2 informes listos'), findsOneWidget);
+    expect(find.text('Cambiar informes'), findsOneWidget);
+    expect(find.text('Leer informes'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
