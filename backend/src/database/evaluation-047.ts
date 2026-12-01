@@ -1,11 +1,12 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { z } from 'zod';
 import { readdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { PoolClient } from 'pg';
 import { hashPassword } from '../auth/password';
 import { readDatabaseConfig } from './config';
 import { createDatabasePool } from './pool';
-import { inventoryForSeed, seed, evaluationEmails, pdf } from './seed-sil-demo';
+import { inventoryForSeed, seed, evaluationEmails, evaluationAccountIds, pdf } from './seed-sil-demo';
 import { evaluationDatabase as database, evaluationSecrets, grantNativeAppAccess,
   isEvaluationInstance, nativeOwner, nativeRuntime, verifyNativeIdentity } from './evaluation-047-native';
 
@@ -51,7 +52,25 @@ export async function verifyEvaluationSchema(tx: PoolClient, instance: string) {
   await verifyHistory(tx, await readPlan());
 }
 
-export async function runEvaluation(command: string, env: NodeJS.ProcessEnv) {
+const accessRecord = z.object({
+  email:z.email().max(254).transform(email=>email.trim().toLowerCase()),
+  password:z.string().min(12).max(128),
+}).strict();
+const customAccessSchema = z.object({
+  administrador:accessRecord,
+  operador:accessRecord,
+  paciente:accessRecord,
+}).strict().refine(value=>new Set([
+  value.administrador.email,value.operador.email,value.paciente.email,
+]).size===3);
+
+export function validateEvaluationAccess(input:unknown){
+  const parsed=customAccessSchema.safeParse(input);
+  if(!parsed.success) throw new Error('Indica tres correos distintos y contraseñas de al menos 12 caracteres.');
+  return parsed.data;
+}
+
+export async function runEvaluation(command: string, env: NodeJS.ProcessEnv, input?: unknown) {
   const config = readDatabaseConfig(env);
   const key = env.VITALIA_047_KEY ?? '';
   const instance = env.VITALIA_047_INSTANCE ?? '';
@@ -59,7 +78,8 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv) {
   const expectedRole = native ? nativeOwner : owner;
   const validTarget = native ? config.host === '127.0.0.1'
     : env.VITALIA_RUNTIME === 'container' && config.host === 'postgres' && config.port === 5432;
-  if (!['--prepare', '--status', '--credentials', '--fixtures'].includes(command) ||
+  if (!['--prepare', '--status', '--credentials', '--fixtures', '--custom-credentials'].includes(command) ||
+      (command==='--custom-credentials' && native) ||
       env.VITALIA_SIL_MAIN_MODE !== 'YES' || !validTarget ||
       config.database !== database || config.user !== expectedRole || !isEvaluationInstance(instance)) {
     throw new Error('Se requiere la configuración dedicada de Vitalia evaluación 047.');
@@ -74,12 +94,13 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv) {
   const passwords = {
     administrator:derive('administrator'), operator:derive('operator'), patient:derive('patient'),
   };
+  const customAccess=command==='--custom-credentials' ? validateEvaluationAccess(input) : null;
   const plan = await readPlan();
   const pool = createDatabasePool(config);
   try {
     const tx = await pool.connect();
     try {
-      await tx.query(command === '--prepare' ? 'BEGIN' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      await tx.query(['--prepare','--custom-credentials'].includes(command) ? 'BEGIN' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
       await tx.query("SET LOCAL lock_timeout = '5s'");
       await tx.query("SELECT pg_advisory_xact_lock(hashtext('vitalia-evaluacion-047'))");
       if (native) await verifyNativeIdentity(tx, instance, nativeOwner);
@@ -121,6 +142,39 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv) {
         throw new Error('Faltan registros originales de evaluación. Revisa el inventario: '+
           missing.map(item=>item.table).join(', '));
       }
+      if (customAccess) {
+        const targets=[
+          {id:administratorId,role:'administrador',...customAccess.administrador},
+          {id:evaluationAccountIds.reviewer,role:'operador_laboratorio',...customAccess.operador},
+          {id:evaluationAccountIds.longitudinalPatient,role:'paciente',...customAccess.paciente},
+        ];
+        const ids=targets.map(item=>item.id);
+        const actual=await tx.query<{id:string;role_code:string;active:boolean}>(`
+          SELECT a.id,a.role_code,EXISTS(
+            SELECT 1 FROM public.vitalia_account_roles r
+            WHERE r.account_id=a.id AND r.role_code=a.role_code AND r.active
+          ) AS active
+          FROM public.vitalia_accounts a WHERE a.id=ANY($1::uuid[])
+          FOR UPDATE OF a`,[ids]);
+        if (actual.rows.length!==3 || targets.some(item=>!actual.rows.some(
+          row=>row.id===item.id && row.role_code===item.role && row.active))) {
+          throw new Error('No coinciden las tres identidades y roles originales de evaluación.');
+        }
+        const duplicates=await tx.query(
+          `SELECT 1 FROM public.vitalia_accounts
+           WHERE email=ANY($1::text[]) AND id<>ALL($2::uuid[]) LIMIT 1`,
+          [targets.map(item=>item.email),ids]);
+        if(duplicates.rows.length) throw new Error('Un correo ya pertenece a otra cuenta. No se modificó ningún usuario.');
+        for (const item of targets) {
+          const hash=await hashPassword(item.password);
+          const changed=await tx.query(
+            `UPDATE public.vitalia_accounts
+             SET email=$1,password_hash=$2
+             WHERE id=$3 AND role_code=$4 RETURNING id`,
+            [item.email,hash,item.id,item.role]);
+          if(changed.rowCount!==1) throw new Error('No se pudo actualizar la cuenta de evaluación.');
+        }
+      }
       await tx.query('SET CONSTRAINTS ALL IMMEDIATE');
       await tx.query('COMMIT');
       if (command === '--fixtures') {
@@ -146,7 +200,7 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv) {
           ]).toString('base64'),
         };
       }
-      return command === '--credentials' 
+      return command === '--custom-credentials' ? {personalized:true,accounts:3} : command === '--credentials' 
         ? {
             administrador:{email:administratorEmail,password:passwords.administrator,mode:'administrador'},
             operador:{email:evaluationEmails.reviewer,password:passwords.operator,mode:'operador_laboratorio'},
@@ -165,8 +219,25 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv) {
   }
 }
 
+async function readPersonalizationFromStdin() {
+  let encoded='';
+  for await (const chunk of process.stdin) {
+    encoded+=String(chunk);
+    if(encoded.length>16000) throw new Error('Entrada de credenciales demasiado extensa.');
+  }
+  try {
+    return JSON.parse(Buffer.from(encoded.trim(),'base64').toString('utf8')) as unknown;
+  } catch {
+    throw new Error('No se pudo interpretar la configuración local de accesos.');
+  }
+}
+
 if (require.main === module) {
-  runEvaluation(process.argv[2],process.env).then(result=>console.info(JSON.stringify(result,null,2)))
+  const command=process.argv[2];
+  void (async()=>{
+    const input=command==='--custom-credentials' ? await readPersonalizationFromStdin() : undefined;
+    return runEvaluation(command,process.env,input);
+  })().then(result=>console.info(JSON.stringify(result,null,2)))
     .catch(error=>{
       console.error(error instanceof Error ? error.message : 'Falló la verificación de evaluación 047.');
       process.exitCode=1;
