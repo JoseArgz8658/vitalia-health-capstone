@@ -1,12 +1,19 @@
 param(
-    [ValidateSet('Preflight','Preparar','Iniciar','Verificar','Credenciales','Documentos','Detener')]
+    [ValidateSet('Preflight','Preparar','Iniciar','Verificar','Credenciales','PersonalizarCredenciales','Documentos','Detener')]
     [string]$Accion = 'Preflight',
     [string]$FlutterCommand = 'flutter',
+    [string]$CorreoAdministrador,
+    [string]$CorreoOperador,
+    [string]$CorreoPaciente,
     [switch]$NuevaSerie
 )
 
 $ErrorActionPreference = 'Stop'
 if ($NuevaSerie -and $Accion -ne 'Documentos') { throw '-NuevaSerie requiere -Accion Documentos.' }
+if ($Accion -eq 'PersonalizarCredenciales' -and
+    (!$CorreoAdministrador -or !$CorreoOperador -or !$CorreoPaciente)) {
+    throw 'Indica -CorreoAdministrador, -CorreoOperador y -CorreoPaciente.'
+}
 . (Join-Path $PSScriptRoot 'verificar-evaluacion-047.ps1')
 if ($env:OS -ne 'Windows_NT' -or !$env:LOCALAPPDATA) { throw 'El instalador usa Windows y DPAPI.' }
 if ($env:DOCKER_HOST -or $env:DOCKER_CONTEXT) { throw 'Quita DOCKER_HOST y DOCKER_CONTEXT para usar Docker Desktop local.' }
@@ -15,16 +22,37 @@ $project = 'vitalia-evaluacion-047'
 $volume = 'vitalia-evaluacion-047-postgres-data'
 $state = Join-Path $env:LOCALAPPDATA 'Vitalia\Evaluacion047'
 $vault = Join-Path $state 'clave.dpapi'
+$accessVault = Join-Path $state 'accesos.dpapi'
 $web = Join-Path $state 'web'
 $compose = @('compose','--project-directory',$root,'--project-name',$project,
     '--env-file',(Join-Path $PSScriptRoot 'evaluacion-047.env'),
     '-f',(Join-Path $root 'compose.evaluacion-047.yaml'))
 
 function Invoke-VitaliaDocker {
-    param([Parameter(Mandatory)][string[]]$Arguments)
-    $output = if ($script:dockerContext) { & docker --context $script:dockerContext @Arguments } else { & docker @Arguments }
+    param([Parameter(Mandatory)][string[]]$Arguments, [string]$StandardInput)
+    if ($PSBoundParameters.ContainsKey('StandardInput')) {
+        $output = if ($script:dockerContext) {
+            $StandardInput | & docker --context $script:dockerContext @Arguments
+        } else { $StandardInput | & docker @Arguments }
+    } else {
+        $output = if ($script:dockerContext) {
+            & docker --context $script:dockerContext @Arguments
+        } else { & docker @Arguments }
+    }
     if ($LASTEXITCODE -ne 0) { throw 'Falló Docker. Revisa el mensaje anterior.' }
     $output
+}
+
+function Convert-VitaliaSecureString([Security.SecureString]$Secure) {
+    $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure)
+    try { [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
+}
+
+function Get-VitaliaPersonalizedAccess {
+    if (!(Test-Path -LiteralPath $accessVault -PathType Leaf)) { return $null }
+    $secure = Get-Content -LiteralPath $accessVault -Raw | ConvertTo-SecureString
+    Convert-VitaliaSecureString $secure | ConvertFrom-Json
 }
 function Get-VitaliaHex([byte[]]$Bytes) {
     ([BitConverter]::ToString($Bytes)).Replace('-','').ToLowerInvariant()
@@ -120,13 +148,19 @@ try {
         return
     }
 
-    function Invoke-VitaliaPrepare([string]$Command) {
+    function Invoke-VitaliaPrepare([string]$Command, [string]$Payload = '') {
         # El contenedor efímero recibe la clave solo para inicializar o verificar.
         $old = $env:VITALIA_047_KEY
         try {
             $env:VITALIA_047_KEY = $key
-            Invoke-VitaliaDocker ($compose + @('run','--rm','--no-deps','-T','-e','VITALIA_047_KEY',
-                '-e','VITALIA_047_INSTANCE','prepare',$Command))
+            $arguments = $compose + @('run','--rm','--no-deps','-T','-e','VITALIA_047_KEY',
+                '-e','VITALIA_047_INSTANCE','prepare',$Command)
+            if ($Command -eq '--custom-credentials') {
+                $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Payload))
+                Invoke-VitaliaDocker $arguments -StandardInput $encoded
+            } else {
+                Invoke-VitaliaDocker $arguments
+            }
         } finally {
             [Environment]::SetEnvironmentVariable('VITALIA_047_KEY',$old,'Process')
         }
@@ -169,6 +203,50 @@ try {
         return
     }
 
+    if ($Accion -eq 'PersonalizarCredenciales') {
+        if (!$hasVolume -or !$hasKey) {
+            throw 'Prepara primero PostgreSQL 047. No se modificarán otras bases.'
+        }
+        $emails = @{
+            administrador = $CorreoAdministrador.Trim().ToLowerInvariant()
+            operador = $CorreoOperador.Trim().ToLowerInvariant()
+            paciente = $CorreoPaciente.Trim().ToLowerInvariant()
+        }
+        $access = Get-VitaliaPersonalizedAccess
+        if ($null -ne $access) {
+            foreach ($role in @('administrador','operador','paciente')) {
+                if ($access.$role.email -cne $emails[$role]) {
+                    throw 'Existe una configuración cifrada con correos distintos. No se modificaron las cuentas.'
+                }
+            }
+        } else {
+            $access = @{}
+            foreach ($role in @('administrador','operador','paciente')) {
+                $secure = Read-Host "Contraseña de evaluacion para $role" -AsSecureString
+                $plain = Convert-VitaliaSecureString $secure
+                if ($plain.Length -lt 12 -or $plain.Length -gt 128) {
+                    throw 'La contraseña debe tener entre 12 y 128 caracteres. No se modificó la base.'
+                }
+                $access[$role] = @{email=$emails[$role];password=$plain}
+            }
+            $serialized = ConvertTo-Json -InputObject $access -Depth 4 -Compress
+            $protected = ConvertTo-SecureString $serialized -AsPlainText -Force | ConvertFrom-SecureString
+            $file = [IO.File]::Open($accessVault,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
+            try {
+                $data = [Text.Encoding]::UTF8.GetBytes($protected)
+                $file.Write($data,0,$data.Length)
+            } finally { $file.Dispose() }
+        }
+        $payload = ConvertTo-Json -InputObject $access -Depth 4 -Compress
+        $result = Invoke-VitaliaPrepare '--custom-credentials' $payload |
+            Out-String | ConvertFrom-Json
+        if ($result.personalized -ne $true -or $result.accounts -ne 3) {
+            throw 'No se pudo comprobar la personalización de las tres cuentas.'
+        }
+        Write-Host 'Credenciales de evaluación actualizadas. Ejecuta -Accion Verificar.'
+        return
+    }
+
     if ($Accion -eq 'Documentos') {
         $fixtures = Invoke-VitaliaPrepare '--fixtures' | Out-String | ConvertFrom-Json
         $directory = Join-Path $state 'documentos'
@@ -188,6 +266,13 @@ try {
         return
     }
     $credentials = Invoke-VitaliaPrepare '--credentials' | Out-String | ConvertFrom-Json
+    $personalized = Get-VitaliaPersonalizedAccess
+    if ($null -ne $personalized) {
+        foreach ($role in @('administrador','operador','paciente')) {
+            $credentials.$role.email = $personalized.$role.email
+            $credentials.$role.password = $personalized.$role.password
+        }
+    }
     if ($Accion -eq 'Credenciales') {
         $credentials | ConvertTo-Json -Depth 4
         return
