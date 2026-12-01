@@ -4148,13 +4148,10 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         actions: [
           if (_operator)
             MediaQuery.sizeOf(context).width >= 760
-                ? Tooltip(
-                    message: 'Mi perfil y permisos',
-                    child: TextButton.icon(
-                      onPressed: _busy ? null : _openOperatorProfile,
-                      icon: const Icon(Icons.account_circle_outlined),
-                      label: const Text('Mi perfil'),
-                    ),
+                ? TextButton.icon(
+                    onPressed: _busy ? null : _openOperatorProfile,
+                    icon: const Icon(Icons.account_circle_outlined),
+                    label: const Text('Mi perfil y permisos'),
                   )
                 : IconButton(
                     onPressed: _busy ? null : _openOperatorProfile,
