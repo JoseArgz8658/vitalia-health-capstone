@@ -433,8 +433,10 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
                     ],
                     if (_overview != null) ...[
                       const SizedBox(height: 6),
-                      const Text('Análisis actualizado y visible a la derecha.',
-                        style: TextStyle(color: ColoresVitalia.verde,
+                      Text(MediaQuery.sizeOf(context).width < 900
+                          ? 'Análisis actualizado debajo del selector.'
+                          : 'Análisis actualizado a la derecha.',
+                        style: const TextStyle(color: ColoresVitalia.verde,
                           fontWeight: FontWeight.w600)),
                     ],
                   ],
