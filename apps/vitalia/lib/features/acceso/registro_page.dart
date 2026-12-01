@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/tema_vitalia.dart';
 import '../../core/auth_api.dart';
 import 'credenciales_paciente.dart';
 
@@ -89,9 +90,7 @@ class _RegistroPageState extends State<RegistroPage> {
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Image.asset('assets/branding/vitalia-simbolo.png',
-                                height: 88,
-                                semanticLabel: 'Símbolo de Vitalia Health'),
+                            const VitaliaBrandMark(height: 88),
                             const SizedBox(height: 16),
                             Text('Comienza con Vitalia',
                                 textAlign: TextAlign.center,
