@@ -270,9 +270,12 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                           const Text('Consulta de pacientes, recepción de solicitudes y gestión de órdenes en el alcance autorizado.'),
                         Align(
                           alignment: AlignmentDirectional.centerStart,
-                          child: SilWorkspaceStatus(label: canReview
-                              ? 'Revisión y publicación habilitadas'
-                              : 'Revisión y publicación sin permiso'),
+                          child: SilWorkspaceStatus(
+                            label: canReview
+                                ? 'Revisión y publicación habilitadas'
+                                : 'Revisión y publicación sin permiso',
+                            positive: canReview,
+                          ),
                         ),
                         if (!canReview && lab != null)
                           const Text('Solicita autorización al administrador de este laboratorio.'),
