@@ -639,6 +639,7 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
                             'modelo_local' => 'Modelo de IA local',
                             'politica' => 'Alcance de la consulta',
                             'informe' => 'Datos de este informe',
+                            'ayuda' => 'Ayuda de Vitalia',
                             _ => 'Biblioteca educativa de Vitalia',
                           },
                           style: Theme.of(context).textTheme.labelSmall,
