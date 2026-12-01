@@ -247,7 +247,8 @@ async function signIn(page, account, route='') {
 
 async function reach(page, locator, description) {
   // Flutter desplaza su propia vista y crea nodos accesibles al entrar en pantalla.
-  await page.mouse.move(455,550);
+  const viewport = page.viewportSize();
+  await page.mouse.move(Math.min(455, viewport.width - 25), Math.min(550, viewport.height - 80));
   for(let attempt=0;attempt<14;attempt++){
     const rect=await locator.boundingBox({timeout:400}).catch(()=>null);
     if(rect && rect.y>=50 && rect.y+rect.height<=page.viewportSize().height-5)return locator;
@@ -769,10 +770,13 @@ async function browserJourney(order, base, sampleOrder, samplePdf, site) {
       const education = page.getByRole('button',{name:'Entender mis resultados',exact:true}).first();
       await education.click();
       await page.getByText('Preguntas sobre este informe',{exact:true}).waitFor();
-      await page.getByRole('button',{name:'Rango de referencia',exact:true}).click();
+      const reference = page.locator('[flt-semantics-identifier="sil-education-reference"]');
+      await (await reach(page,reference,'pregunta sobre rango de referencia')).click();
+      const askEducation = page.getByRole('button',{name:'Preguntar al asistente',exact:true});
+      await reach(page,askEducation,'enviar pregunta educativa');
       const chatReply = page.waitForResponse(reply=>reply.request().method()==='POST' &&
         reply.url().endsWith('/patient/reports/'+publishedId+'/chat'));
-      await page.getByRole('button',{name:'Preguntar al asistente',exact:true}).click();
+      await askEducation.click();
       const chatHttp = await chatReply;
       assert.equal(chatHttp.status(),200);
       const {response: answer} = await chatHttp.json();

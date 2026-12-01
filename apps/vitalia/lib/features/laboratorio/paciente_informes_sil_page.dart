@@ -602,15 +602,18 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
           runSpacing: 4,
           children: [
             for (final (label, prompt) in prompts)
-              ActionChip(
-                label: Text(label),
-                onPressed: working
-                    ? null
-                    : () => setState(() {
-                          _question.text = prompt;
-                          _question.selection =
-                              TextSelection.collapsed(offset: prompt.length);
-                        }),
+              Semantics(
+                identifier: label == 'Rango de referencia' ? 'sil-education-reference' : null,
+                child: ActionChip(
+                  label: Text(label),
+                  onPressed: working
+                      ? null
+                      : () => setState(() {
+                            _question.text = prompt;
+                            _question.selection =
+                                TextSelection.collapsed(offset: prompt.length);
+                          }),
+                ),
               ),
           ],
         ),
