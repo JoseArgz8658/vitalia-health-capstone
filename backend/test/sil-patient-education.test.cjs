@@ -108,7 +108,7 @@ test.each([
   const db=reportRows();
   const model=jest.fn(async()=>{throw new Error('No debe invocar el modelo para navegación del portal');});
   const response=await createSilPatientEducation(db,model).ask(patient,report,question);
-  expect(response).toMatchObject({source:'informe',approved:false,answer:expect.stringMatching(expected)});
+  expect(response).toMatchObject({source:'ayuda',approved:false,answer:expect.stringMatching(expected)});
   expect(db.query).toHaveBeenCalledTimes(1);
   expect(model).not.toHaveBeenCalled();
 });
