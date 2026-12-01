@@ -4194,8 +4194,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                             const SizedBox(height: 18),
                           ],
                           if (_busy)
-                            const Padding(
-                              padding: EdgeInsets.only(bottom: 18),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 18),
                               child: Semantics(
                                 liveRegion: true,
                                 child: Column(
