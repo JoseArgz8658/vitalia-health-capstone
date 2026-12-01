@@ -306,7 +306,7 @@ class SilWorkspaceBottomNavigation extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: const BoxDecoration(
-      color: Colors.white,
+      color: ColoresVitalia.superficie,
       border: Border(top: BorderSide(color: ColoresVitalia.borde)),
     ),
     child: SafeArea(
@@ -328,10 +328,10 @@ class SilWorkspaceBottomNavigation extends StatelessWidget {
                         minimumSize: const Size.fromHeight(56),
                         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
                         foregroundColor: tab.selected
-                            ? ColoresVitalia.azulActivo
+                            ? ColoresVitalia.blanco
                             : ColoresVitalia.textoSecundario,
                         backgroundColor: tab.selected
-                            ? ColoresVitalia.azulSuave : Colors.transparent,
+                            ? ColoresVitalia.azulActivo : Colors.transparent,
                       ),
                       onPressed: tab.onPressed,
                       child: Column(
@@ -581,10 +581,10 @@ class _SilWorkspaceTopNavigationState
                               style: TextButton.styleFrom(
                                 minimumSize: const Size(48, 48),
                                 foregroundColor: widget.tabs[i].selected
-                                    ? ColoresVitalia.azulActivo
+                                    ? ColoresVitalia.blanco
                                     : ColoresVitalia.textoSecundario,
                                 backgroundColor: widget.tabs[i].selected
-                                    ? ColoresVitalia.azulSuave
+                                    ? ColoresVitalia.azulActivo
                                     : Colors.transparent,
                                 textStyle: TextStyle(
                                   fontWeight: widget.tabs[i].selected
