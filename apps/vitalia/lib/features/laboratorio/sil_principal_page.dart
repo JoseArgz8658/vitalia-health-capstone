@@ -4147,11 +4147,20 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         title: const SilWorkspaceBrand(),
         actions: [
           if (_operator)
-            IconButton(
-              onPressed: _busy ? null : _openOperatorProfile,
-              tooltip: 'Mi perfil y permisos',
-              icon: const Icon(Icons.account_circle_outlined),
-            ),
+            MediaQuery.sizeOf(context).width >= 760
+                ? Tooltip(
+                    message: 'Mi perfil y permisos',
+                    child: TextButton.icon(
+                      onPressed: _busy ? null : _openOperatorProfile,
+                      icon: const Icon(Icons.account_circle_outlined),
+                      label: const Text('Mi perfil'),
+                    ),
+                  )
+                : IconButton(
+                    onPressed: _busy ? null : _openOperatorProfile,
+                    tooltip: 'Mi perfil y permisos',
+                    icon: const Icon(Icons.account_circle_outlined),
+                  ),
           if (_admin && MediaQuery.sizeOf(context).width >= 700)
             Padding(
               padding: const EdgeInsets.only(right: 12),
