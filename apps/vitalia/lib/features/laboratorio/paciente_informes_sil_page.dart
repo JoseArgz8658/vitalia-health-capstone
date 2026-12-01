@@ -486,7 +486,7 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
     final visible = _mainSil
         ? (_historyPage ?? _reports.take(_historyPageSize))
         : _reports;
-    final needsSearch = _historyLoading || !visible.any((row) => row['id'] == id) ||
+    final needsSearch = _historyLoading || _historyError != null || !visible.any((row) => row['id'] == id) ||
         (!_mainSil && _hasHistoryFilters);
     setState(() {
       _reportsTabSelected = true;
@@ -580,6 +580,7 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
       children: [
         const Divider(height: 30),
         Text('Preguntas sobre este informe',
+            key: _educationAnchor,
             style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 6),
         Text('Orden ${report['orderNumber']} · ${report['issuingLaboratory']}'),
@@ -937,7 +938,7 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
               const SizedBox(height: 10),
             ],
           ],
-          if (chatOpen) KeyedSubtree(key: _educationAnchor, child: _chatPanel(report)),
+          if (chatOpen) _chatPanel(report),
         ],
       ),
     );

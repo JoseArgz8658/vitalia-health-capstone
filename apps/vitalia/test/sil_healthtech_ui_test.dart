@@ -1,8 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vitalia_health/core/auth_api.dart';
 import 'package:vitalia_health/core/tema_vitalia.dart';
 import 'package:vitalia_health/features/laboratorio/portal_visual_sil.dart';
 import 'package:vitalia_health/features/laboratorio/sil_workspace.dart';
+import 'package:vitalia_health/features/laboratorio/sil_main_clinical_panel.dart';
+
+class _ClinicalApi extends AuthApi {
+  _ClinicalApi(this.status);
+  final String status;
+
+  @override
+  Future<Map<String, dynamic>> silMainRequest(String path,
+      {Map<String, dynamic>? body}) async => {
+    'status': status,
+    'containers': [
+      {'code': 'edta', 'label': 'Tubo EDTA'},
+    ],
+  };
+}
 
 void main() {
   testWidgets('guía del proceso se adapta a una pantalla estrecha',
@@ -29,6 +45,27 @@ void main() {
     expect(find.textContaining('antes de reintentar'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  for (final status in ['registered', 'report_published']) {
+    testWidgets('muestras distingue una orden $status sin recepción', (tester) async {
+      final api = _ClinicalApi(status);
+      addTearDown(api.close);
+      await tester.pumpWidget(MaterialApp(home: Scaffold(
+        body: SingleChildScrollView(child: SilMainClinicalPanel(
+          api: api, labId: 'lab', initialOrderId: 'order',
+          orders: const [{'id':'order','orderNumber':1}],
+          canReview: true, onExpired: () {}, onOrderChanged: (_) {},
+        )),
+      )));
+      await tester.pumpAndSettle();
+      final open = status == 'registered';
+      expect(find.text('Pendiente de recepción'), open ? findsOneWidget : findsNothing);
+      expect(find.text('Recibir'), open ? findsOneWidget : findsNothing);
+      expect(find.textContaining('no registra recepción de muestras'),
+        open ? findsNothing : findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('administración conserva contexto y cifras legibles',
       (tester) async {

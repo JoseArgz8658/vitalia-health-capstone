@@ -737,10 +737,12 @@ async function browserJourney(order, base, sampleOrder, samplePdf, site) {
       const closeProfile=page.getByRole('button',{name:'Cerrar',exact:true});
       await closeProfile.waitFor({timeout:10000});
       await closeProfile.click();
+      await closeProfile.waitFor({state:'hidden'});
 
-      assert.equal(await page.getByText('Informes publicados',{exact:true}).count(),0);
+      const historyHeading = page.getByText('Historial de informes',{exact:true});
+      assert.equal(await historyHeading.count(),0,'Inicio no muestra las herramientas del historial.');
       await patientNav.getByRole('button',{name:'Mis informes',exact:true}).click();
-      await page.getByText('Informes publicados',{exact:true}).waitFor();
+      await historyHeading.waitFor();
       const downloadButton=page.getByRole('button',{name:'Descargar PDF',exact:true}).first();
       await page.getByText('Último informe',{exact:true}).waitFor({timeout:20000});
       await downloadButton.waitFor({timeout:20000});
