@@ -8,7 +8,9 @@ abstract final class ColoresVitalia {
   static const azulSuave = Color(0xFFE7EFE8);
   static const verde = Color(0xFF2A6950);
   static const verdeSuave = Color(0xFFE8F2EB);
-  static const fondoAzul = Color(0xFFF5F5EE);
+  static const fondoAzul = Color(0xFFEBF3EF);
+  static const superficie = Color(0xFFF7FBF8);
+  static const acento = Color(0xFF258F92);
   static const blanco = Color(0xFFFFFFFF);
   static const texto = Color(0xFF19342A);
   static const textoSecundario = Color(0xFF4D6256);
@@ -56,7 +58,7 @@ ThemeData temaVitalia() {
     visualDensity: VisualDensity.standard,
     scaffoldBackgroundColor: ColoresVitalia.fondoAzul,
     appBarTheme: const AppBarTheme(
-      backgroundColor: ColoresVitalia.blanco,
+      backgroundColor: ColoresVitalia.superficie,
       foregroundColor: ColoresVitalia.texto,
       elevation: 0,
       surfaceTintColor: Colors.transparent,
@@ -67,7 +69,7 @@ ThemeData temaVitalia() {
       ),
     ),
     cardTheme: const CardThemeData(
-      color: ColoresVitalia.blanco,
+      color: ColoresVitalia.superficie,
       elevation: 0,
       margin: EdgeInsets.zero,
       surfaceTintColor: Colors.transparent,
@@ -157,3 +159,32 @@ BorderSide? _keyboardFocusBorder(Set<WidgetState> states) =>
     states.contains(WidgetState.focused)
         ? const BorderSide(color: ColoresVitalia.foco, width: 2)
         : null;
+
+/// Marca visual compartida: conserva el dibujo original y aplica la identidad
+/// verde/teal de Vitalia en web, tablet y móvil. La transparencia se mantiene.
+class VitaliaBrandMark extends StatelessWidget {
+  const VitaliaBrandMark({super.key, this.width, this.height,
+    this.excludeFromSemantics = false});
+
+  final double? width;
+  final double? height;
+  final bool excludeFromSemantics;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: excludeFromSemantics ? null : 'Símbolo de Vitalia Health',
+    excludeSemantics: excludeFromSemantics,
+    child: ShaderMask(
+      blendMode: BlendMode.srcIn,
+      shaderCallback: (bounds) => const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [ColoresVitalia.azulActivo, ColoresVitalia.verde,
+          ColoresVitalia.acento],
+        stops: [0, 0.57, 1],
+      ).createShader(bounds),
+      child: Image.asset('assets/branding/vitalia-simbolo.png',
+        width: width, height: height, excludeFromSemantics: true),
+    ),
+  );
+}
