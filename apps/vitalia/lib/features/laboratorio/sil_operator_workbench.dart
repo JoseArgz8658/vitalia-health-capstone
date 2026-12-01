@@ -30,7 +30,7 @@ class SilWorkbenchRow extends StatelessWidget {
       if (action != null) action!,
     ];
     return Material(
-      color: selected ? ColoresVitalia.verdeSuave : ColoresVitalia.blanco,
+      color: selected ? ColoresVitalia.verdeSuave : ColoresVitalia.superficie,
       child: InkWell(
         onTap: onOpen,
         child: DecoratedBox(
