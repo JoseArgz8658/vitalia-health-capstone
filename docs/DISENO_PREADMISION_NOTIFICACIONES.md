@@ -181,3 +181,18 @@ misma transacción; no acredita cuentas antiguas por su mera existencia. No
 se puede cambiar el correo ni consultar credenciales desde la API. El OTP
 vence a los diez minutos, con límites de solicitud e intentos. Las pruebas
 usan correo sintético y callback controlado, no SMTP real.
+
+## I. Separación de privilegios candidata
+
+El módulo evaluation-048-access define el conjunto de permisos de dos roles
+no propietarios: vitalia_eval048_api y vitalia_eval048_worker. La API reutiliza
+los permisos limitados de la instalación nativa y agrega acceso a las tablas
+048; no puede modificar el historial de migraciones ni borrar auditorías.
+El worker no puede leer PDF, hash de contraseñas ni fichas pendientes: solo
+columnas de elegibilidad y los estados de su cola. La API no reclama avisos.
+Al activar las extensiones 048, el arranque Docker exige la cuenta API restringida
+ y una credencial diferente para el pool del worker. El esquema 047 conserva
+su configuración. Los GRANT se ensayan bajo SET LOCAL ROLE y se revierten con
+el candidato. Todavía no hay aprovisionamiento de roles en Docker ni cambio
+del script de actualización del usuario. Se exige probar los recorridos completos
+con conexiones reales de cada rol antes de aprobar la migración.

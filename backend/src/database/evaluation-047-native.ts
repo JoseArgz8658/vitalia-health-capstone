@@ -46,7 +46,8 @@ export async function verifyNativeIdentity(tx: Pick<PoolClient, 'query'>, instan
 }
 
 // Solo el propietario de la base aplica este conjunto de permisos en la transacción de instalación.
-export async function grantNativeAppAccess(tx: PoolClient) {
+export async function grantNativeAppAccess(tx: PoolClient, role: typeof nativeApp|'vitalia_eval048_api'=nativeApp) {
+  if(![nativeApp,'vitalia_eval048_api'].includes(role))throw new Error('Rol de ejecución inválido.');
   const writeTables = [
     'people', 'person_identifiers',
     'sil_main_laboratories', 'sil_main_staff', 'sil_main_operator_invites', 'sil_main_sites',
@@ -60,22 +61,23 @@ export async function grantNativeAppAccess(tx: PoolClient) {
   ];
   const replaceTables = ['sessions', 'sil_main_staff_sites'];
   const readTables = [
-    'regions', 'provinces', 'communes', 'schema_migrations', 'evaluation_047',
+    'regions', 'provinces', 'communes', 'schema_migrations',
+    ...(role===nativeApp?['evaluation_047']:[]),
     'sil_exam_catalog', 'sil_exam_analytes', 'sil_exam_containers', 'sil_containers',
   ];
   const grant = (privileges: string, names: string[]) => tx.query(
-    `GRANT ${privileges} ON ${names.map(name => 'public.vitalia_' + name).join(', ')} TO ${nativeApp}`);
-  await tx.query(`GRANT USAGE ON SCHEMA public TO ${nativeApp}`);
+    `GRANT ${privileges} ON ${names.map(name => 'public.vitalia_' + name).join(', ')} TO ${role}`);
+  await tx.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
   await grant('SELECT', readTables);
   await grant('SELECT, INSERT, UPDATE', writeTables);
   await grant('SELECT, INSERT', appendTables);
   await grant('SELECT, INSERT, DELETE', replaceTables);
   // PostgreSQL requiere UPDATE en alguna columna de las tablas bloqueadas con FOR SHARE.
-  await tx.query(`GRANT UPDATE (password_hash) ON public.vitalia_accounts TO ${nativeApp}`);
-  await tx.query(`GRANT UPDATE (created_at) ON public.vitalia_account_roles TO ${nativeApp}`);
-  await tx.query(`GRANT UPDATE (identity_checked_at) ON public.vitalia_sil_main_patients TO ${nativeApp}`);
-  await tx.query(`GRANT DELETE ON public.vitalia_sil_main_patient_recovery TO ${nativeApp}`);
-  await tx.query(`GRANT USAGE ON SEQUENCE public.vitalia_sil_main_order_seq TO ${nativeApp}`);
+  await tx.query(`GRANT UPDATE (password_hash) ON public.vitalia_accounts TO ${role}`);
+  await tx.query(`GRANT UPDATE (created_at) ON public.vitalia_account_roles TO ${role}`);
+  await tx.query(`GRANT UPDATE (identity_checked_at,verified_by,identity_evidence_reference) ON public.vitalia_sil_main_patients TO ${role}`);
+  await tx.query(`GRANT DELETE ON public.vitalia_sil_main_patient_recovery TO ${role}`);
+  await tx.query(`GRANT USAGE ON SEQUENCE public.vitalia_sil_main_order_seq TO ${role}`);
 }
 
 function postgresVerifier(password: string) {

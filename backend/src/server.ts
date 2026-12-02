@@ -1,6 +1,7 @@
 import {createSilService} from './sil/service';
 import {createSilMainService} from './sil/main-service';
 import {createPublicationNoticeProcessor,verifyPublicationNoticeSchema} from './sil/publication-worker';
+import {evaluationApi048,evaluationWorker048,verifyEvaluation048Role} from './database/evaluation-048-access';
 import {createCareHistoryService} from './care/history';
 import {createCareInboxService} from './care/inbox';
 import {createCareUploadService} from './care/upload';
@@ -43,6 +44,7 @@ import { evaluationDatabase, isEvaluationInstance, nativeApp, nativeRuntime,
 
 async function main(): Promise<void> {
   let pool: Pool | undefined;
+  let publicationPool: Pool | undefined;
   let storage: S3Client | undefined;
   let server: Server | undefined;
   let closing: Promise<void> | undefined;
@@ -62,6 +64,9 @@ async function main(): Promise<void> {
       await stopPublicationNotices?.();
       await stopPreadmissionMaintenance?.();
       storage?.destroy();
+      if(publicationPool){
+        try{await publicationPool.end();}catch{process.exitCode=1;}
+      }
       if (pool) {
         try { await pool.end(); }
         catch { console.error('No se pudo cerrar PostgreSQL.'); process.exitCode = 1; }
@@ -150,7 +155,20 @@ async function main(): Promise<void> {
     const publicationOutbox=mainRegistration&&process.env.VITALIA_SIL_PUBLICATION_OUTBOX==='YES';
     const preadmissionEnabled=mainRegistration&&process.env.VITALIA_SIL_PREADMISSION==='YES';
     // Las extensiones no se activan por mera presencia accidental de tablas.
-    if(publicationOutbox||preadmissionEnabled)await verifyPublicationNoticeSchema(database);
+    if(publicationOutbox||preadmissionEnabled){
+      // El candidato 048 para Docker exige roles separados. 047 no cambia.
+      if(!evaluation||native||process.env.VITALIA_RUNTIME!=='container'||
+        dbConfig.user!==evaluationApi048)throw new Error('048 requiere identidad Docker restringida.');
+      await verifyPublicationNoticeSchema(database);
+      await verifyEvaluation048Role(database,evaluationApi048);
+      if(publicationOutbox){
+        const password=process.env.VITALIA_048_WORKER_PASSWORD;
+        if(!password||password===dbConfig.password)throw new Error('Falta credencial separada del worker.');
+        publicationPool=createDatabasePool({...dbConfig,user:evaluationWorker048,password});
+        await checkDatabaseAvailability(publicationPool);
+        await verifyEvaluation048Role(publicationPool,evaluationWorker048);
+      }
+    }
     const register = createPatientRegistrar(database,{demoOnly:evaluation,
       persistVerifiedEmail:publicationOutbox,
       emailVerifier:mainRegistration?createRegistrationEmailVerifier(mailConfig):undefined,
@@ -176,11 +194,12 @@ async function main(): Promise<void> {
         throw new Error('La evaluación local solo admite el SIL principal en contenedor.');
       }
       const identity = await database.query<{dedicated:boolean}>(`SELECT
-        current_database()='vitalia_evaluacion_047' AND current_user='vitalia_eval047'
+        current_database()='vitalia_evaluacion_047' AND current_user=$1
         AND to_regclass('public.vitalia_evaluation_047') IS NOT NULL
         AND to_regclass('public.vitalia_sil_main_staff_sites') IS NOT NULL
         AND EXISTS (SELECT FROM public.vitalia_schema_migrations
-          WHERE version='047_sil_main_staff_sites') AS dedicated`);
+          WHERE version='047_sil_main_staff_sites') AS dedicated`,
+        [publicationOutbox||preadmissionEnabled?evaluationApi048:'vitalia_eval047']);
       if (identity.rows[0]?.dedicated !== true) {
         throw new Error('La evaluación requiere la base dedicada con esquema 047.');
       }
@@ -210,7 +229,7 @@ async function main(): Promise<void> {
     server.on('listening', () => {
       console.info('Vitalia API iniciada en el entorno local.');
       if(publicationOutbox){
-        const processor=createPublicationNoticeProcessor(database);
+        const processor=createPublicationNoticeProcessor(publicationPool!);
         stopPublicationNotices=processor.start();
       }
       if(preadmissionEnabled){

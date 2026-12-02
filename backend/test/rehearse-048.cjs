@@ -132,6 +132,27 @@ async function main(){
         if(table==='vitalia_sil_main_patient_invites')continue;
         assert.deepEqual(afterExercise[table],value,'El ensayo alteró una tabla histórica: '+table);
       }
+      // Roles descartables dentro de la misma transacción; no crear usuarios reales.
+      const {grantEvaluation048Access,verifyEvaluation048Role}=require('../dist/database/evaluation-048-access');
+      await tx.query('CREATE ROLE vitalia_eval048_api LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS');
+      await tx.query('CREATE ROLE vitalia_eval048_worker LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS');
+      await grantEvaluation048Access(tx);
+      await tx.query('SET LOCAL ROLE vitalia_eval048_worker');
+      await verifyEvaluation048Role(tx,'vitalia_eval048_worker');
+      await tx.query('SELECT id,email FROM public.vitalia_accounts LIMIT 1');
+      await rejected('SELECT password_hash FROM public.vitalia_accounts LIMIT 1',[],'42501');
+      await rejected('SELECT pdf_data FROM public.vitalia_sil_main_reports LIMIT 1',[],'42501');
+      await rejected('SELECT * FROM public.vitalia_sil_main_pending_admissions',[],'42501');
+      assert.deepEqual((await tx.query('SELECT * FROM public.vitalia_sil_main_claim_notices(1)')).rows,[]);
+      await tx.query('RESET ROLE');
+      await tx.query('SET LOCAL ROLE vitalia_eval048_api');
+      await verifyEvaluation048Role(tx,'vitalia_eval048_api');
+      await tx.query('SELECT * FROM public.vitalia_sil_main_pending_admissions LIMIT 1');
+      await rejected('DELETE FROM public.vitalia_sil_main_audit WHERE false',[],'42501');
+      await rejected("UPDATE public.vitalia_schema_migrations SET checksum='no' WHERE false",[],'42501');
+      await rejected('CREATE TABLE public.forbidden_048(id int)',[],'42501');
+      await rejected('SELECT * FROM public.vitalia_sil_main_claim_notices(1)',[],'42501');
+      await tx.query('RESET ROLE');
       // Ensayar el servicio real sobre las tablas candidatas dentro de la
       // transacción exterior. Cada transacción del servicio es un savepoint.
       const {createSilMainService,SilMainConflict,SilMainNotFound}=require('../dist/sil/main-service');
