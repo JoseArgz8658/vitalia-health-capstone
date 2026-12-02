@@ -585,3 +585,29 @@ test('vinculación presencial sin folio manual exige confirmación y genera evid
   expect(linked.body.identityReference).toMatch(/^VIN-PRESENCIAL-[a-f0-9-]{36}$/);
   expect(service.redeemPatientLinkCode).toHaveBeenCalledWith(lab,operator,body.code,linked.body.identityReference);
 });
+
+test('la invitación distingue aceptación SMTP y rechazo sin perder el código de respaldo',async()=>{
+  const mail=require('../dist/sil/patient-email-recovery');
+  const config=jest.spyOn(mail,'readEmailRecoveryConfig').mockReturnValue({
+    provider:'gmail',signingKey:Buffer.alloc(32,1),from:'notificaciones@gmail.com',appPassword:'synthetic-only',
+  });
+  const send=jest.spyOn(mail,'sendPatientEmail').mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  try{
+    const {application,service}=demo();
+    const path='/api/sil/main/labs/'+lab+'/patient-invitations';
+    const body={email:'persona@laboratorio.cl',identityMethod:'in_person_document',identityConfirmed:true};
+    const accepted=await request(application).post(path).set(bearer).send(body).expect(201);
+    expect(accepted.body.delivery).toBe('accepted');
+    expect(send.mock.calls[0][1]).toBe(body.email);
+    expect(send.mock.calls[0][3]).toContain(accepted.body.code);
+    const failed=await request(application).post(path).set(bearer).send(body).expect(201);
+    expect(failed.body.delivery).toBe('failed');
+    expect(failed.body.code).toHaveLength(43);
+    const reserved=await request(application).post(path).set(bearer).send({...body,email:'persona@example.invalid'}).expect(201);
+    expect(reserved.body.delivery).toBe('manual');
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(service.invitePatient).toHaveBeenCalledTimes(3);
+  }finally{
+    config.mockRestore();send.mockRestore();
+  }
+});
