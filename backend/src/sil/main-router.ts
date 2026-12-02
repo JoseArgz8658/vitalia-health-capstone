@@ -1,4 +1,3 @@
-import {verifySiteAddress} from './site-address-validation';
 import {randomUUID} from 'node:crypto';
 import {readEmailRecoveryConfig,deliverableRecoveryAddress,sendPatientEmail} from './patient-email-recovery';
 
@@ -187,19 +186,6 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
     return catalog.communes.some(item=>item.name===fields.commune &&
       provinceCodes.has(item.provinceCode));
   };
-  const allowAddressCheck=createLoginAttemptLimiter();
-  router.post(sitePath+'/verify-address',administrator,labPath,async(req,res)=>{
-    const data=siteInput.pick({address:true,commune:true,region:true}).strict().safeParse(req.body);
-    if(!data.success||!await hasSelectedTerritory(data.data)){
-      res.status(400).json({error:{code:'INVALID_SITE_TERRITORY'}});return;
-    }
-    const {id,role}=res.locals.account;
-    await main.listSites(req.params.labId as string,id,role);
-    if(!allowAddressCheck(id)){
-      res.status(429).json({error:{code:'RATE_LIMITED'}});return;
-    }
-    res.json(await verifySiteAddress(data.data,process.env.GOOGLE_MAPS_ADDRESS_VALIDATION_KEY));
-  });
   router.post(sitePath,administrator,labPath,async(req,res)=>{
     const data=siteInput.extend({siteId:uuid.optional()}).strict().safeParse(req.body);
     if(!data.success){res.status(400).json({error:{code:'INVALID_SITE'}});return;}
@@ -208,20 +194,6 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
       res.status(400).json({error:{code:'INVALID_SITE_TERRITORY'}});return;
     }
 
-    const key=process.env.GOOGLE_MAPS_ADDRESS_VALIDATION_KEY;
-    if(key?.trim()){
-      const {id,role}=res.locals.account;
-      await main.listSites(req.params.labId as string,id,role);
-      if(!allowAddressCheck(id)){
-        res.status(429).json({error:{code:'RATE_LIMITED'}});return;
-      }
-      const verification=await verifySiteAddress(fields,key);
-      if(verification.status!=='verified'){
-        res.status(verification.status==='needs_review'?422:503).json({error:{
-          code:verification.status==='needs_review'?'SITE_ADDRESS_NEEDS_REVIEW':'SITE_ADDRESS_UNAVAILABLE',
-        }});return;
-      }
-    }
     res.status(siteId?200:201).json(await main.saveSite(
       req.params.labId as string,res.locals.account.id,fields,siteId));
   });
