@@ -29,6 +29,24 @@ void main() {
     expect(find.textContaining('no entrega diagnósticos'), findsOneWidget);
   });
 
+  testWidgets('resultados caben en móvil con texto ampliado sin perder cifras', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: MediaQuery(
+      data: const MediaQueryData(size: Size(320,700), textScaler: TextScaler.linear(2)),
+      child: Scaffold(body: SingleChildScrollView(child: SilPatientReportValues(
+        overview: Future.value({'reports':[{'measurements':[
+          {'analyte':'Hemoglobina glicosilada', 'value':5.4, 'unit':'%'},
+          {'analyte':'Glucosa', 'value':102.5, 'unit':'mg/dL'},
+        ]}]}),
+      ))),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('5,4 %'), findsOneWidget);
+    expect(find.text('102,5 mg/dL'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('no inventa valores cuando el PDF no es legible', (tester) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
