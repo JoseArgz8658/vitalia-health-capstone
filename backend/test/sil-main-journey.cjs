@@ -391,10 +391,52 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
     assert.equal(await id('sil-upload-order').count(),0);
     await click(page.getByText('Cargar informe para revisión',{exact:true}), 'Cargar informe para revisión');
     await select('sil-upload-order');
-    const choose=page.waitForEvent('filechooser');
-    await click(button('Elegir archivo PDF (máx. 2 MiB)'),'Elegir archivo PDF');
-    await (await choose).setFiles({name:'informe-operador.pdf',mimeType:'application/pdf',buffer:pdf});
-    await button('informe-operador.pdf').waitFor({timeout:10000});
+    const pickReport=async ()=>{
+      const choose=page.waitForEvent('filechooser');
+      await click(button('Elegir archivo PDF (máx. 2 MiB)'),'Elegir archivo PDF');
+      await (await choose).setFiles({name:'informe-operador.pdf',mimeType:'application/pdf',buffer:pdf});
+      await button('informe-operador.pdf').waitFor({timeout:10000});
+    };
+    await pickReport();
+    // Una búsqueda de otra orden debe descartar el documento del paciente anterior.
+    const searchUpload=async folio=>{
+      const input=id('sil-upload-order-search').locator('input[data-semantics-role="text-field"]');
+      await reach(page,input,'Buscar orden de carga');
+      await input.focus();
+      const focused=input.and(page.locator(':focus'));
+      await focused.waitFor({timeout:7000});
+      await focused.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+      await focused.press('Control+a');
+      await focused.pressSequentially(folio,{delay:18});
+      assert.equal(await focused.inputValue(),folio);
+      const [searched]=await Promise.all([
+        page.waitForResponse(r=>{
+          const url=new URL(r.url());
+          return url.pathname===('/api/sil/main'+base+'/orders') &&
+            url.searchParams.get('status')==='registered' &&
+            url.searchParams.get('search')===folio && r.request().method()==='GET';
+        }),
+        click(button('Buscar órdenes disponibles'),'Buscar órdenes disponibles'),
+      ]);
+      assert.equal(searched.status(),200);
+      const result=await searched.json();
+      assert.deepEqual(result.orders.map(item=>'VH-'+String(item.orderNumber).padStart(6,'0')),[folio],
+        'La búsqueda debe devolver exclusivamente la orden registrada indicada.');
+      // El texto de conteo puede quedar fuera de la ventana semántica Flutter al
+      // desplazarse. La selección y el estado del archivo se comprueban a continuación.
+      await reach(page,id('sil-upload-order'),'Orden disponible tras búsqueda');
+    };
+    await searchUpload(sampleFolio);
+    await button('informe-operador.pdf').waitFor({state:'hidden'});
+    await select('sil-upload-order',sampleFolio);
+    await reach(page,button('Elegir archivo PDF (máx. 2 MiB)'),'Selector de PDF de la nueva orden');
+    assert.equal(await button('informe-operador.pdf').count(),0,'El PDF anterior debe desaparecer');
+    assert.equal(await button('Adjuntar para revisión').count(),0,
+      'Cambiar de orden no debe conservar el PDF ni habilitar la carga.');
+    await searchUpload(name);
+    await select('sil-upload-order');
+    await pickReport();
+    console.log('Microsoft Edge: cambiar de orden descartó el documento anterior.');
     console.log('Microsoft Edge: orden y archivo seleccionados.');
     for(const [key,value] of [
       ['sil-report-professional','Profesional Ficticio'],
