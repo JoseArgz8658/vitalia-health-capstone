@@ -970,7 +970,14 @@ async function main() {
     await call('reviewer','POST',linkPath,400,{json:{...verify,code:validCode,identityConfirmed:false}});
     await call('uploader','POST',linkPath,403,{json:{...verify,code:validCode}});
     await call('admin','POST',linkPath,403,{json:{...verify,code:validCode}});
-    await call('reviewer','POST',linkPath,200,{json:{...verify,code:validCode}});
+    const autoLink=await (await call('reviewer','POST',linkPath,200,{json:{
+      code:validCode,identityMethod:'in_person_document',identityConfirmed:true,
+    }})).json();
+    assert.match(autoLink.identityReference,/^VIN-PRESENCIAL-[a-f0-9-]{36}$/);
+    const linkEvidence=await db.query(
+      'SELECT identity_evidence_reference FROM public.vitalia_sil_main_patients WHERE lab_id=$1 AND patient_id=(SELECT id FROM public.vitalia_accounts WHERE email=$2)',
+      [otherLab.slice(6),selfRegistered.email]);
+    assert.equal(linkEvidence.rows[0].identity_evidence_reference,autoLink.identityReference);
     await call('reviewer','POST',base+'/patient-link-code',404,{json:{...verify,code:validCode}});
     const selfDirectory=await (await call('reviewer','GET',
       otherLab+'/patients?search='+encodeURIComponent(selfRegistered.email),200)).json();
@@ -1246,11 +1253,24 @@ async function main() {
 
     const inviteEmail='patient-invited@example.invalid';
     const inviteInput={email:inviteEmail,identityReference:'verificacion-ficticia-invitacion',identityConfirmed:true};
-    const oldInvite=await (await call('uploader','POST',base+'/patient-invitations',201,{json:inviteInput})).json();
+    const statusPath=base+'/patient-invitations/status?email='+encodeURIComponent(inviteEmail);
+    assert.equal((await (await call('uploader','GET',statusPath,200)).json()).status,'not_found');
+    await call('admin','GET',statusPath,403);
+    const oldInvite=await (await call('uploader','POST',base+'/patient-invitations',201,{json:{
+      email:inviteEmail,identityMethod:'in_person_document',identityConfirmed:true,
+    }})).json();
+    assert.match(oldInvite.identityReference,/^ADM-PRESENCIAL-[a-f0-9-]{36}$/);
+    assert.equal(oldInvite.delivery,'manual');
+    assert.equal((await (await call('uploader','GET',statusPath,200)).json()).status,'pending');
+    const evidence=await db.query(
+      'SELECT identity_reference FROM public.vitalia_sil_main_patient_invites WHERE lab_id=$1 AND email=$2',
+      [base.slice(6),inviteEmail]);
+    assert.equal(evidence.rows[0].identity_reference,oldInvite.identityReference);
     const invite=await (await call('uploader','POST',base+'/patient-invitations',201,{json:inviteInput})).json();
     await api('POST','/api/sil/main/patients/activate',403,{json:{email:inviteEmail,code:oldInvite.code,password}});
     const activation={email:inviteEmail,code:invite.code,password};
     await api('POST','/api/sil/main/patients/activate',201,{json:activation});
+    assert.equal((await (await call('uploader','GET',statusPath,200)).json()).status,'active');
     await call('uploader','POST',base+'/patient-invitations',409,{json:inviteInput});
     await api('POST','/api/sil/main/patients/activate',403,{json:activation});
     const invited=await (await api('POST','/api/auth/login',200,{json:{

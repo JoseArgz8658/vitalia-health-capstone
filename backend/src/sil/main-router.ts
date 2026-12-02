@@ -1,4 +1,7 @@
 import {verifySiteAddress} from './site-address-validation';
+import {randomUUID} from 'node:crypto';
+import {readEmailRecoveryConfig,deliverableRecoveryAddress,sendPatientEmail} from './patient-email-recovery';
+
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {validateTerritorialCatalog} from '../database/territorial-catalog';
@@ -14,6 +17,14 @@ import {SilEducationNotFound,SilEducationBusy,SilEducationUnavailable}
 import {
   SilMainAccessDenied,SilMainNotFound,SilMainConflict,type SilMainServices
 } from './main-service';
+
+const identityEvidence=z.union([
+  z.object({identityConfirmed:z.literal(true),identityMethod:z.literal('in_person_document')}).strict(),
+  z.object({identityConfirmed:z.literal(true),identityReference:z.string().trim().min(6).max(150)}).strict(),
+]);
+function admissionReference(evidence:z.infer<typeof identityEvidence>,prefix:string):string{
+  return 'identityReference' in evidence?evidence.identityReference:prefix+'-PRESENCIAL-'+randomUUID();
+}
 
 let siteTerritories: ReturnType<typeof readSiteTerritories>|undefined;
 async function readSiteTerritories(){
@@ -387,6 +398,16 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
   });
 
   const allowPatientInvite=createLoginAttemptLimiter();
+  router.get('/labs/:labId/patient-invitations/status',staff,labPath,async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    if(res.locals.account.role!=='operador_laboratorio'){
+      res.status(403).json({error:{code:'FORBIDDEN'}});return;
+    }
+    const data=z.object({email:z.string().trim().toLowerCase().pipe(z.email().max(254))}).strict().safeParse(req.query);
+    if(!data.success){res.status(400).json({error:{code:'INVALID_INVITATION'}});return;}
+    res.json(await main.patientInvitationStatus(req.params.labId as string,
+      res.locals.account.id,data.data.email));
+  });
   router.post('/labs/:labId/patient-invitations',staff,labPath,async(req,res)=>{
     if(res.locals.account.role!=='operador_laboratorio'){
       res.status(403).json({error:{code:'FORBIDDEN'}});return;
@@ -394,14 +415,25 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
     if(!allowPatientInvite(res.locals.account.id)){
       res.status(429).json({error:{code:'RATE_LIMITED'}});return;
     }
-    const data=z.object({
-      email:z.string().trim().toLowerCase().pipe(z.email().max(254)),
-      identityReference:z.string().trim().min(6).max(150),
-      identityConfirmed:z.literal(true),
-    }).strict().safeParse(req.body);
-    if(!data.success){res.status(400).json({error:{code:'INVALID_INVITATION'}});return;}
-    res.status(201).json(await main.invitePatient(req.params.labId as string,res.locals.account.id,
-      data.data.email,data.data.identityReference));
+    res.set('Cache-Control','private, no-store');
+    const {email,...evidence}=req.body??{};
+    const address=z.string().trim().toLowerCase().pipe(z.email().max(254)).safeParse(email);
+    const data=identityEvidence.safeParse(evidence);
+    if(!data.success||!address.success){res.status(400).json({error:{code:'INVALID_INVITATION'}});return;}
+    const reference=admissionReference(data.data,'ADM');
+    const invite=await main.invitePatient(req.params.labId as string,res.locals.account.id,
+      address.data,reference);
+    const config=readEmailRecoveryConfig(process.env);
+    let delivery:'accepted'|'failed'|'manual'='manual';
+    if(config&&deliverableRecoveryAddress(address.data)){
+      const sent=await sendPatientEmail(config,address.data,'Activa tu cuenta - Vitalia Health',
+        'El laboratorio ha generado una invitación para tu cuenta de Vitalia Health.\n'+
+        'Abre Vitalia Health, selecciona Activar acceso con invitación e ingresa tu correo y este código:\n\n'+
+        invite.code+'\n\nVence en 24 horas. Si no solicitaste el acceso, ignora este correo. No compartas el código.');
+      delivery=sent?'accepted':'failed';
+    }
+    // El código de respaldo solo se entrega al operador autorizado.
+    res.status(201).json({...invite,identityReference:reference,delivery});
   });
 
   const allowPatientLinkAttempt=createLoginAttemptLimiter();
@@ -422,16 +454,16 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
     if(!allowPatientLinkAttempt(account.id)){
       res.status(429).json({error:{code:'RATE_LIMITED'}});return;
     }
-    const data=z.object({
-      code:z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-      identityReference:z.string().trim().min(6).max(150),
-      identityConfirmed:z.literal(true),
-    }).strict().safeParse(req.body);
-    if(!data.success){
+    const {code,...evidence}=req.body??{};
+    const token=z.string().regex(/^[A-Za-z0-9_-]{43}$/).safeParse(code);
+    const data=identityEvidence.safeParse(evidence);
+    if(!data.success||!token.success){
       res.status(400).json({error:{code:'INVALID_LINK_REQUEST'}});return;
     }
-    res.json(await main.redeemPatientLinkCode(req.params.labId as string,
-      account.id,data.data.code,data.data.identityReference));
+    const reference=admissionReference(data.data,'VIN');
+    const result=await main.redeemPatientLinkCode(req.params.labId as string,
+      account.id,token.data,reference);
+    res.json('identityMethod' in data.data?{...result,identityReference:reference}:result);
   });
 
   // Derivaciones pendientes: sin cuenta ni orden hasta que un operador
