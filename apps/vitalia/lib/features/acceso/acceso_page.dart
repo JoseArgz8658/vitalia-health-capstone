@@ -295,7 +295,7 @@ class _AccesoPageState extends State<AccesoPage> {
                                           : () => _openPatientAccess(
                                               RegistroPage(api: widget.api!)),
                                       child: const Text(
-                                          'Crear cuenta de paciente'),
+                                          'Crear cuenta'),
                                     ),
                                     if (silPatientDemo || _silMainMode)
                                       TextButton(
