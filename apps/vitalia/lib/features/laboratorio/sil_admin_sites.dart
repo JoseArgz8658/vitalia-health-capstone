@@ -99,17 +99,14 @@ class _SilAdminSitesState extends State<SilAdminSites> {
         field: site?[field] as String? ?? '',
     };
     final key = GlobalKey<FormState>();
-    var checkingAddress = false;
     var saving = false;
     String? saveError;
-    String? addressStatus;
-    String addressDraft = values['address']!;
     final accepted = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (dialog) => StatefulBuilder(
         builder: (context, update) => PopScope(
-          canPop: !saving && !checkingAddress,
+          canPop: !saving,
           child: AlertDialog(
           title: Text(site == null ? 'Nueva sede' : 'Editar sede'),
           scrollable: true,
@@ -155,8 +152,6 @@ class _SilAdminSitesState extends State<SilAdminSites> {
                       region = value;
                       commune = null;
                       values['address'] = '';
-                      addressDraft = '';
-                      addressStatus = null;
                     }),
                     validator: (value) => value == null ? 'Selecciona la región.' : null,
                   ),
@@ -176,8 +171,6 @@ class _SilAdminSitesState extends State<SilAdminSites> {
                     onChanged: region == null ? null : (value) => update(() {
                       commune = value;
                       values['address'] = '';
-                      addressDraft = '';
-                      addressStatus = null;
                     }),
                     validator: (value) => value == null ? 'Selecciona la comuna.' : null,
                   ),
@@ -199,10 +192,6 @@ class _SilAdminSitesState extends State<SilAdminSites> {
                               ? (commune == null ? 'Primero selecciona la comuna.' : 'Dirección dentro de ${commune!['name']}.')
                               : null,
                         ),
-                        onChanged: field == 'address' ? (value) => update(() {
-                          addressDraft = value.trim();
-                          addressStatus = null;
-                        }) : null,
                         onSaved: (value) => values[field] = (value ?? '').trim(),
                         validator: (value) {
                           final text = (value ?? '').trim();
@@ -228,55 +217,9 @@ class _SilAdminSitesState extends State<SilAdminSites> {
                         },
                       ),
                     ),
-                  if (commune != null)
-                    OutlinedButton.icon(
-                      onPressed: checkingAddress || addressDraft.length < 3
-                          ? null
-                          : () async {
-                              final payload = {
-                                'address': addressDraft,
-                                'region': region!['name'],
-                                'commune': commune!['name'],
-                              };
-                              update(() {
-                                checkingAddress = true;
-                                addressStatus = null;
-                              });
-                              String status;
-                              try {
-                                final result = await widget.api.silMainRequest(
-                                  '$_path/verify-address', body: payload,
-                                );
-                                status = switch (result['status']) {
-                                  'verified' => 'Google Maps confirmó la calle y el número en la comuna seleccionada.',
-                                  'needs_review' => 'Google Maps no pudo confirmar la dirección exacta. Revisa la calle, el número y la comuna.',
-                                  'not_configured' => 'La verificación con Google Maps aún no está configurada.',
-                                  _ => 'La verificación no está disponible. Intenta nuevamente.',
-                                };
-                              } on AuthFailure catch (error) {
-                                if (context.mounted && error.status == 401) widget.onExpired();
-                                status = error.status == 429
-                                    ? 'Alcanzaste el límite de consultas. Intenta más tarde.'
-                                    : 'No se pudo consultar la dirección.';
-                              }
-                              if (!context.mounted) return;
-                              update(() {
-                                checkingAddress = false;
-                                if (addressDraft == payload['address'] &&
-                                    region?['name'] == payload['region'] &&
-                                    commune?['name'] == payload['commune']) {
-                                  addressStatus = status;
-                                }
-                              });
-                            },
-                      icon: const Icon(Icons.location_searching),
-                      label: Text(checkingAddress ? 'Verificando…' : 'Verificar con Google Maps'),
-                    ),
-                  if (addressStatus != null)
-                    Semantics(liveRegion: true, child: Text(addressStatus!)),
                   const Padding(
-                    padding: EdgeInsets.only(top: 8),
-                    child: Text('La región y comuna se validan siempre. La dirección exacta se verifica cuando Google Maps está configurado.'),
+                    padding: EdgeInsets.only(top: 4),
+                    child: Text('Comprueba que la calle y el número correspondan a la comuna seleccionada antes de guardar.'),
                   ),
                   if (saveError != null)
                     Padding(padding: const EdgeInsets.only(top: 10),
@@ -291,7 +234,7 @@ class _SilAdminSitesState extends State<SilAdminSites> {
           actions: [
             TextButton(onPressed: saving ? null : () => Navigator.pop(dialog, false), child: const Text('Cancelar')),
             FilledButton(
-              onPressed: checkingAddress || saving ? null : () async {
+              onPressed: saving ? null : () async {
                 final form = key.currentState!;
                 if (!form.validate()) return;
                 form.save();
