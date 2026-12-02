@@ -1,0 +1,9 @@
+# Registro y direcciones de correo en Vitalia 047
+
+La pantalla de registro del SIL principal acepta el formato normal de correo. En una instalación 047 el servidor admite las direcciones de ensayo preexistentes y, opcionalmente, direcciones concretas bajo control del equipo. No se elimina la restricción del servidor ni se permite registrar cuentas privilegiadas.
+
+- Para registrar una persona desde el laboratorio: usar Pacientes → Registrar acceso sin orden médica y entregar el código de activación por el canal previamente verificado. El paciente utiliza su correo y establece su propia contraseña. Este camino admite un correo válido sin depender de una orden.
+- Para comprobar el registro autónomo con una dirección real controlada: configurar VITALIA_047_REGISTRATION_EMAIL_ALLOWLIST en el entorno del proceso que inicia Compose o el servidor nativo. Es una lista de hasta 50 direcciones exactas, separadas por comas. No admite comodines. Usar solamente direcciones cuya titularidad y autorización haya comprobado el equipo. La lista vacía mantiene el comportamiento restrictivo.
+- El registro autónomo no verifica la propiedad del buzón por sí mismo ni otorga acceso a informes. Para usar información clínica real se requiere una verificación de identidad y propiedad del correo y una revisión formal de seguridad y cumplimiento.
+- Las cuentas históricas no se renombran ni se eliminan. Para personalizar las tres cuentas principales existe la acción PersonalizarCredenciales de la instalación 047, que exige indicar las tres direcciones y contraseñas. Para cambiar otras cuentas se requiere una correspondencia de identidad y direcciones verificadas; no se deben inventar dominios existentes.
+- La recuperación por correo tiene configuración independiente, descrita en SIL_RECUPERACION_CORREO.md. Un correo reservado no es entregable.
