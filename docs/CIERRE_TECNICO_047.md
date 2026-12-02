@@ -15,11 +15,11 @@ credenciales, PDF sintéticos, reanudación y guion. La
 | Persistencia y aislamiento | Dos cargas con el mismo inventario, esquema y huellas de las migraciones, descarga idéntica y auditoría tras reiniciar, volumen 046 simulado intacto |
 | Accesibilidad | Pruebas Flutter de teclado, contraste y disposición responsiva, incluido texto ampliado en pantalla estrecha |
 
-El inventario reproducible para instalaciones nuevas usa **2 laboratorios,
+El inventario reproducible de la evaluación 047 usa **2 laboratorios,
 4 sedes, 7 operadores, 20 pacientes, 100 órdenes, 12 solicitudes pendientes
 y 66 informes publicados**; el paciente longitudinal tiene 54 informes
-históricos. La carga v1 existente no se modifica automáticamente para
-proteger registros y auditoría.
+históricos. La carga v1 no se reemplaza automáticamente durante Preparar;
+requiere la acción explícita de reconstrucción.
 
 El recorrido combina pantallas reales de Edge y comprobaciones de API.
 Los resultados por commit están en
@@ -27,6 +27,31 @@ Los resultados por commit están en
 Los workflows separan backend y Flutter, compilación Android e instalación
 nativa Windows. El ensayo HTTPS comprueba flujos de acceso detrás del proxy.
 El guion local de presentación funciona en HTTP de loopback.
+
+
+## Sustitución autorizada del escenario 047
+
+La acción `ReemplazarEscenario` de los instaladores Docker y nativo exige la
+frase `REEMPLAZAR SOLO 047` y comprueba identidad de instancia, esquema 047,
+migraciones y origen del seed v1/v2. Con la aplicación detenida, elimina los
+registros **solo de la base dedicada 047** dentro de una transacción y vuelve
+a ejecutar las 42 migraciones y la carga v2. Ante error se revierte toda la
+operación. Elimina el escenario anterior de 132 pacientes y 660 órdenes y
+deja 2 laboratorios, 4 sedes, 7 operadores, 20 pacientes, 100 órdenes,
+12 solicitudes pendientes y 66 informes publicados.
+
+El volumen de la base principal 046 no se monta ni se borra. No se crean copias
+de respaldo. La clave DPAPI de 047 no cambia; el instalador Docker restablece
+los tres accesos personalizados cifrados si existen. Los registros históricos,
+auditorías y sesiones anteriores de **047** no sobreviven al reemplazo, pues
+el objetivo expresamente solicitado es mantener solo la carga nueva.
+
+La base 047 que no tenga marcas de procedencia verificables, que incorpore
+esquemas adicionales o que esté siendo utilizada por otra sesión no se puede
+reemplazar con esta acción. La validación se ejecuta en CI sobre una base
+temporal con una cuenta adicional, y confirma que esa cuenta se retira sin
+modificar el volumen/bases de prueba anteriores. La ejecución real en un PC
+requiere iniciar manualmente la acción; el merge no modifica bases locales.
 
 ## Validación en el equipo de presentación
 
