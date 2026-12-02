@@ -935,11 +935,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Directorio de pacientes'), findsOneWidget);
       expect(find.text('Ana Prueba'), findsOneWidget);
-      expect(find.text('Emitir código de activación'), findsNothing);
+      expect(find.text('Registrar y enviar invitación'), findsNothing);
       await tester.ensureVisible(find.text('Registrar acceso sin orden médica'));
       await tester.tap(find.text('Registrar acceso sin orden médica'));
       await tester.pumpAndSettle();
-      expect(find.text('Emitir código de activación'), findsOneWidget);
+      expect(find.text('Registrar y enviar invitación'), findsOneWidget);
       final requests = find.widgetWithText(TextButton, 'Recibir solicitud');
       await tester.ensureVisible(requests);
       await tester.tap(requests);
