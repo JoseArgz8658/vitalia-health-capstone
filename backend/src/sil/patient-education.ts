@@ -118,6 +118,7 @@ export function createSilPatientEducation(
         && !/\b(?:rango|referencia|normal|anormal)\b/.test(normalized)){
         return result('Abre «Resumen de informes» y elige dos o más documentos. Allí verás los valores detectados y su promedio cuando el examen, la unidad y el laboratorio coincidan.','informe');
       }
+      const referral=rows.rows[0];
       const wantsObservation=/\b(?:observaci[oó]n(?:es)?|motivo de (?:la )?derivacion)\b/.test(normalized);
       // Una lectura de cifras pedida por el paciente se obtiene únicamente del
       // PDF publicado que ya fue autorizado; nunca del modelo generativo.
@@ -151,9 +152,8 @@ export function createSilPatientEducation(
             (item.explanation?'. '+item.explanation:'.')));
         }
         lines.push('Son datos extraídos del PDF publicado, no una interpretación clínica. Comprueba las cifras en el documento original.');
-        return result(lines.join('\\n'),'informe');
+        return result(lines.join('\n'),'informe');
       }
-      const referral=rows.rows[0];
       if(/\bquien\b.{0,42}\b(?:pidio|solicito|derivo|indico|ordeno|mando)\b|\b(?:medico|profesional) (?:solicitante|derivador)\b/.test(normalized)){
         return result(referral.prescriberName
           ? 'Profesional que figura en la solicitud: '+referral.prescriberName+'.'
