@@ -583,20 +583,17 @@ Si Windows bloquea impellerc.exe, revisar la directiva de control de aplicacione
 
 Android, web compilada con Nginx, restauración de respaldos, instalación completa en otro equipo y accesos AWS del resto del equipo quedan por comprobar. Los registros de esta sesión están en CAM-078.
 
-### Verificación de direcciones de sedes
+### Validación de direcciones de sedes
 
-En Google Cloud, habilita la facturación y **Address Validation API**. Crea una clave
-restringida a esa API y define `GOOGLE_MAPS_ADDRESS_VALIDATION_KEY` en el archivo
-local `.env` de Docker Compose. Recrea la API después de cambiar la configuración.
-La clave se usa exclusivamente en el servidor.
+En Administración → Sedes, selecciona la región y la comuna del catálogo
+territorial interno de Chile e ingresa la calle y el número (o s/n cuando
+corresponda). Vitalia comprueba los campos y la pertenencia de la comuna a la
+región tanto en la interfaz como en la API. El administrador debe confirmar
+que la dirección corresponde a la sede física: el sistema no geocodifica ni
+comprueba la existencia de la dirección mediante servicios externos.
 
-En Administración → Sedes, selecciona región y comuna, escribe calle y número y
-pulsa **Verificar con Google Maps**. Se envía únicamente la dirección ingresada y
-su territorio. La consulta es orientativa y devuelve el resultado en el formulario
-sin guardar contenido del proveedor ni cambiar la dirección ingresada. Las
-coincidencias parciales, correcciones del proveedor y respuestas fuera de la
-comuna requieren revisión manual. Si Google no está configurado, se conserva el
-formulario manual. Aplica cuotas en Google Cloud para controlar el consumo.
+No se requiere configurar Google Maps, claves de API ni facturación externa
+para crear o editar sedes.
 
 ### Datos ficticios en Vitalia principal
 
