@@ -1,6 +1,6 @@
 # Vitalia Health · Cierre técnico del SIL 047
 
-La versión de evaluación se revisa en el
+La versión de evaluación con inventario compacto v2 se revisa en el
 [PR #63](https://github.com/JoseArgz8658/vitalia-health-capstone/pull/63).
 La [guía de presentación](PRESENTACION_WINDOWS_047.md) cubre instalación Docker,
 credenciales, PDF sintéticos, reanudación y guion. La
@@ -14,6 +14,12 @@ credenciales, PDF sintéticos, reanudación y guion. La
 | Portal paciente | Registro, activación, vinculación verificada, acceso al informe propio, historial, comparación, descarga y orientación desde el catálogo |
 | Persistencia y aislamiento | Dos cargas con el mismo inventario, esquema y huellas de las migraciones, descarga idéntica y auditoría tras reiniciar, volumen 046 simulado intacto |
 | Accesibilidad | Pruebas Flutter de teclado, contraste y disposición responsiva, incluido texto ampliado en pantalla estrecha |
+
+El inventario reproducible para instalaciones nuevas usa **2 laboratorios,
+4 sedes, 7 operadores, 20 pacientes, 100 órdenes, 12 solicitudes pendientes
+y 66 informes publicados**; el paciente longitudinal tiene 54 informes
+históricos. La carga v1 existente no se modifica automáticamente para
+proteger registros y auditoría.
 
 El recorrido combina pantallas reales de Edge y comprobaciones de API.
 Los resultados por commit están en
