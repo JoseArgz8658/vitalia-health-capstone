@@ -324,6 +324,11 @@ void main() {
     expect(find.text('Descargar PDF'), findsOneWidget);
     await _tap(tester, 'Ocultar detalles');
     expect(find.text('Descargar PDF'), findsOneWidget);
+    expect(find.text('Todos los laboratorios'), findsNothing);
+    await _tap(tester, 'Filtros');
+    expect(find.text('Todos los laboratorios'), findsOneWidget);
+    await _tap(tester, 'Ocultar filtros');
+    expect(find.text('Todos los laboratorios'), findsNothing);
     final search = find.widgetWithText(
         TextField, 'Buscar por orden, examen o laboratorio');
     await _type(tester, search, 'inexistente');
@@ -339,10 +344,15 @@ void main() {
     await tester.pumpAndSettle();
     await _tap(tester, 'Inicio');
     await _tap(tester, 'Preguntar sobre mi último informe');
-    expect(find.text('Preguntas sobre este informe'), findsOneWidget);
-    await _tap(tester, 'Lectura fácil');
+    expect(find.text('Entiende tus exámenes'), findsOneWidget);
+    expect(find.text('¿Quién pidió el examen?'), findsNothing);
+    await _tap(tester, 'Más preguntas');
+    expect(find.text('¿Quién pidió el examen?'), findsOneWidget);
+    await _tap(tester, 'Más preguntas');
+    expect(find.text('¿Quién pidió el examen?'), findsNothing);
+    await _tap(tester, 'Explicación sencilla');
     await _tap(tester, 'Rango de referencia');
-    await _tap(tester, 'Preguntar al asistente');
+    await _tap(tester, 'Consultar');
     expect(
         find.text('Es un intervalo que orienta la lectura.'), findsOneWidget);
     await tester.tap(find.byTooltip('Mi cuenta'));
