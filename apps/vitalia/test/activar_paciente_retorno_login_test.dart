@@ -74,6 +74,25 @@ class _RegistrationApi extends AuthApi {
   }
 }
 
+class _VerifiedRegistrationApi extends AuthApi {
+  int sent = 0;
+  int completed = 0;
+  @override
+  Future<void> register(String email, String password) async {
+    expect(email, 'registro@laboratorio.cl');
+    expect(password, _password);
+    sent++;
+    throw const RegistrationVerificationRequired();
+  }
+  @override
+  Future<void> completeRegistration(String email, String password, String code) async {
+    expect(email, 'registro@laboratorio.cl');
+    expect(password, _password);
+    if (code != '12345678') throw const AuthFailure('Código incorrecto', 422);
+    completed++;
+  }
+}
+
 void _mobile(WidgetTester t) {
   t.view.devicePixelRatio = 1;
   t.view.physicalSize = const Size(390, 760);
@@ -153,6 +172,40 @@ void main() {
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });
+
+  testWidgets('registro verifica correo antes de crear la cuenta y permite reenviar', (t) async {
+    _mobile(t);
+    final api = _VerifiedRegistrationApi();
+    addTearDown(api.close);
+    await t.pumpWidget(VitaliaMvpApp(api: api));
+    await t.pumpAndSettle();
+    await _tapMobile(t, 'Registrarse');
+    final fields = find.byType(TextFormField);
+    Future<void> enter(int i, String value) async {
+      await t.ensureVisible(fields.at(i));
+      await t.enterText(fields.at(i), value);
+    }
+    await enter(0, 'registro@laboratorio.cl');
+    await enter(1, _password);
+    await enter(2, _password);
+    await _tapMobile(t, 'Crear cuenta');
+    expect(api.sent, 1);
+    expect(api.completed, 0);
+    expect(find.text('Código de verificación'), findsOneWidget);
+    expect(t.widget<TextFormField>(fields.first).enabled, isFalse);
+    await enter(3, '00000000');
+    await _tapMobile(t, 'Verificar y crear cuenta');
+    expect(find.text('Código incorrecto'), findsOneWidget);
+    await _tapMobile(t, 'Reenviar código');
+    expect(api.sent, 2);
+    await enter(3, '12345678');
+    await _tapMobile(t, 'Verificar y crear cuenta');
+    expect(api.completed, 1);
+    await _tapMobile(t, 'Volver a iniciar sesión');
+    expect(t.widget<TextFormField>(fields.first).controller!.text, 'registro@laboratorio.cl');
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  }, skip: !mainMode);
 
   testWidgets('activación móvil anuncia confirmación incorrecta y permite corregirla', (t) async {
     _mobile(t);
