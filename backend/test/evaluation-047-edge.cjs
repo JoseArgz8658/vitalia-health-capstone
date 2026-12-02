@@ -10,7 +10,7 @@ const firstNames=['Francisca','Daniela','Martín','Valentina','Cristóbal','Cami
   'Javiera','Felipe','Sofía','Tomás','Paula','Antonia'];
 const surnames=['Valenzuela','Araya','Sepúlveda','Contreras','Rojas','Mella',
   'Fuentes','Tapia','Soto','Navarro'];
-const slug=name=>name.normalize('NFD').replace(/\\p{M}/gu,'').toLowerCase();
+const slug=name=>name.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
 const evaluationAccessAccounts={
   operators:[1,2,3,4,8,9,10].map(index=>({
     email:slug(firstNames[index-1]+'.'+surnames[index-1]+'.'+
