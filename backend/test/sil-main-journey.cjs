@@ -409,15 +409,17 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
       await focused.press('Control+a');
       await focused.pressSequentially(folio,{delay:18});
       assert.equal(await focused.inputValue(),folio);
-      const searched=page.waitForResponse(r=>{
-        const url=new URL(r.url());
-        return url.pathname===('/api/sil/main'+base+'/orders') &&
-          url.searchParams.get('status')==='registered' &&
-          url.searchParams.get('search')===folio && r.request().method()==='GET';
-      });
-      await click(button('Buscar órdenes'),'Buscar órdenes');
-      assert.equal((await searched).status(),200);
-      await page.getByText('1 órdenes disponibles en esta página',{exact:true}).waitFor();
+      const [searched]=await Promise.all([
+        page.waitForResponse(r=>{
+          const url=new URL(r.url());
+          return url.pathname===('/api/sil/main'+base+'/orders') &&
+            url.searchParams.get('status')==='registered' &&
+            url.searchParams.get('search')===folio && r.request().method()==='GET';
+        }),
+        click(button('Buscar órdenes disponibles'),'Buscar órdenes disponibles'),
+      ]);
+      assert.equal(searched.status(),200);
+      await page.getByText('1 orden disponible en esta página',{exact:true}).waitFor();
     };
     await searchUpload(sampleFolio);
     await button('informe-operador.pdf').waitFor({state:'hidden'});
