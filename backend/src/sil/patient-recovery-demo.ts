@@ -1,9 +1,13 @@
 import {createHash,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {type Pool,type PoolClient} from 'pg';
 import {hashPassword,verifyPassword} from '../auth/password';
+import {setTimeout as delay} from 'node:timers/promises';
+import {deliverableRecoveryAddress,issueEmailRecoveryCode,readEmailRecoveryConfig,
+  sendEmailRecoveryCode,verifyEmailRecoveryCode} from './patient-email-recovery';
 
 export class SilRecoveryRejected extends Error {}
 export class SilRecoveryBusy extends Error {}
+export class SilEmailRecoveryUnavailable extends Error {}
 
 const digest=(value:string)=>createHash('sha256').update(value,'utf8').digest('hex');
 const sameDigest=(left:string,right:string)=>
@@ -11,6 +15,7 @@ const sameDigest=(left:string,right:string)=>
 
 export function createSilPatientRecoveryDemo(db:Pick<Pool,'connect'>, mode:'demo'|'main'='demo'){
   const main=mode==='main';
+  const emailConfig=main?readEmailRecoveryConfig(process.env):null;
   const keys=main?'vitalia_sil_main_patient_recovery':'vitalia_sil_patient_recovery_demo';
   const events=main?'vitalia_sil_main_patient_security_audit':'vitalia_sil_patient_security_audit_demo';
   let busy=false;
@@ -63,6 +68,24 @@ export function createSilPatientRecoveryDemo(db:Pick<Pool,'connect'>, mode:'demo
   }
 
   return {
+    async requestEmail(email:string){
+      if(!emailConfig)throw new SilEmailRecoveryUnavailable();
+      const start=Date.now();
+      try {
+        const code=await transact(async client=>{
+          const patient=await lockPatient(client,email);
+          return patient && deliverableRecoveryAddress(email)
+            ? issueEmailRecoveryCode(emailConfig.signingKey,patient,email) : null;
+        });
+        if(code && !await sendEmailRecoveryCode(emailConfig,email,code)) {
+          // Nunca registrar correo, código, respuesta del proveedor ni credenciales.
+          console.warn('Vitalia: solicitud de correo de recuperación no aceptada por el proveedor.');
+        }
+      } finally {
+        // Respuesta uniforme para cuentas existentes, inexistentes y no entregables.
+        await delay(Math.max(0,5000-(Date.now()-start)));
+      }
+    },
     async generate(account:{id:string;email:string},currentPassword:string){
       return transact(async client=>{
         const patient=await lockPatient(client,account.email);
@@ -90,8 +113,11 @@ export function createSilPatientRecoveryDemo(db:Pick<Pool,'connect'>, mode:'demo
            WHERE patient_id=$1 AND expires_at>statement_timestamp()`,[patient?.id??null]);
         const current=rows[0];
         const keyMatches=sameDigest(digest(recoveryKey),current?.key_hash??'0'.repeat(64));
-        if(!patient||!current||!keyMatches||
-          !sameDigest(digest(patient.password_hash),current.credential_digest))throw new SilRecoveryRejected();
+        const backupValid=Boolean(patient && current && keyMatches &&
+          sameDigest(digest(patient.password_hash),current.credential_digest));
+        const emailValid=Boolean(patient && emailConfig && verifyEmailRecoveryCode(
+          emailConfig.signingKey,patient,email,recoveryKey));
+        if(!patient||(!backupValid&&!emailValid))throw new SilRecoveryRejected();
         const hash=await hashPassword(password);
         await client.query(
           'UPDATE public.vitalia_accounts SET password_hash=$2 WHERE id=$1',[patient.id,hash]);
