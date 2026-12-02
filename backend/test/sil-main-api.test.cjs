@@ -481,16 +481,6 @@ test('Camino B exige rol, no almacena códigos en caché y valida el canje',asyn
   expect(operatorApp.service.redeemPatientLinkCode).toHaveBeenCalledTimes(1);
 });
 
-test('la verificación de dirección se restringe a administradores y al territorio seleccionado',async()=>{
-  const path='/api/sil/main/labs/'+lab+'/sites/verify-address';
-  const body={address:'Calle Ficticia 123',commune:'Conchalí',region:'Metropolitana de Santiago'};
-  const admin=demo('administrador');
-  const operatorSession=demo();
-  expect((await request(operatorSession.application).post(path).set(bearer).send(body)).status).toBe(403);
-  expect((await request(admin.application).post(path).set(bearer)
-    .send({...body,region:'Ñuble'})).status).toBe(400);
-});
-
 test('guardar sede valida calle, numeración y territorio también desde la API',async()=>{
   const path='/api/sil/main/labs/'+lab+'/sites';
   const {application,service}=demo('administrador');
@@ -511,33 +501,22 @@ test('guardar sede valida calle, numeración y territorio también desde la API'
   expect(service.saveSite).toHaveBeenCalledTimes(2);
 });
 
-test('con Google configurado no se persiste una dirección no confirmada',async()=>{
+test('guardar y editar sedes no requiere servicios externos ni claves antiguas',async()=>{
   const path='/api/sil/main/labs/'+lab+'/sites';
   const {application,service}=demo('administrador');
   const body={name:'Sede Norte',address:'Los Aromos 123',commune:'Conchalí',
     region:'Metropolitana de Santiago'};
   const previousKey=process.env.GOOGLE_MAPS_ADDRESS_VALIDATION_KEY;
-  const fetchMock=jest.spyOn(global,'fetch');
-  process.env.GOOGLE_MAPS_ADDRESS_VALIDATION_KEY='clave-de-prueba-no-real';
-  const component=(componentType,text)=>({componentType,componentName:{text},
-    confirmationLevel:'CONFIRMED'});
-  const payload=(commune)=>({result:{
-    verdict:{validationGranularity:'PREMISE',addressComplete:true},
-    address:{addressComponents:[
-      component('route','Los Aromos'),component('street_number','123'),
-      component('locality',commune),component('administrative_area_level_1','Metropolitana de Santiago'),
-    ]},
-  }});
+  const fetchMock=jest.spyOn(global,'fetch').mockRejectedValue(new Error('network disabled'));
+  process.env.GOOGLE_MAPS_ADDRESS_VALIDATION_KEY='clave-obsoleta-de-prueba';
   try {
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(payload('Providencia')),{status:200}));
-    const wrong=await request(application).post(path).set(bearer).send(body).expect(422);
-    expect(wrong.body.error.code).toBe('SITE_ADDRESS_NEEDS_REVIEW');
-    fetchMock.mockRejectedValueOnce(new Error('network'));
-    await request(application).post(path).set(bearer).send(body).expect(503);
-    expect(service.saveSite).not.toHaveBeenCalled();
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(payload('Conchalí')),{status:200}));
     await request(application).post(path).set(bearer).send(body).expect(201);
-    expect(service.saveSite).toHaveBeenCalledTimes(1);
+    await request(application).post(path).set(bearer).send({...body,siteId:lab}).expect(200);
+    await request(demo().application).post(path).set(bearer).send(body).expect(403);
+    await request(application).post(path+'/verify-address').set(bearer)
+      .send(body).expect(404);
+    expect(service.saveSite).toHaveBeenCalledTimes(2);
+    expect(fetchMock).not.toHaveBeenCalled();
   } finally {
     fetchMock.mockRestore();
     if(previousKey===undefined)delete process.env.GOOGLE_MAPS_ADDRESS_VALIDATION_KEY;
