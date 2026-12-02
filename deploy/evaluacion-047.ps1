@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Preflight','Preparar','ActualizarAplicacion','Iniciar','PrepararIA','Verificar','Credenciales','PersonalizarCredenciales','Documentos','Detener','ReemplazarEscenario','Estado048','Iniciar048','Verificar048','Credenciales048')]
+    [ValidateSet('Preflight','Preparar','ActualizarAplicacion','Iniciar','PrepararIA','Verificar','Credenciales','PersonalizarCredenciales','Documentos','Detener','ReemplazarEscenario','Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048')]
     [string]$Accion = 'Preflight',
     [string]$FlutterCommand = 'flutter',
     [string]$CorreoAdministrador,
@@ -13,7 +13,7 @@ $ErrorActionPreference = 'Stop'
 if ($Accion -eq 'ReemplazarEscenario' -and $Confirmacion -cne 'REEMPLAZAR SOLO 047') {
     throw 'Para reemplazar todos los datos de 047 indica -Confirmacion "REEMPLAZAR SOLO 047".'
 }
-if ($NuevaSerie -and $Accion -ne 'Documentos') { throw '-NuevaSerie requiere -Accion Documentos.' }
+if ($NuevaSerie -and $Accion -notin @('Documentos','Documentos048')) { throw '-NuevaSerie requiere Documentos o Documentos048.' }
 if ($Accion -eq 'PersonalizarCredenciales' -and
     (!$CorreoAdministrador -or !$CorreoOperador -or !$CorreoPaciente)) {
     throw 'Indica -CorreoAdministrador, -CorreoOperador y -CorreoPaciente.'
@@ -101,7 +101,7 @@ $hmac = [Security.Cryptography.HMACSHA256]::new($keyBytes)
 try {
     $instance = (Get-VitaliaHex ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($key)))).Substring(0,32)
     $password = Get-VitaliaHex ($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes('vitalia-evaluacion-047:postgres')))
-    if ($Accion -eq 'Iniciar048') {
+    if ($Accion -in @('Iniciar048','PrepararIA048')) {
         $apiPassword048 = Get-VitaliaHex ($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes('vitalia-evaluacion-047:048-api')))
         $workerPassword048 = Get-VitaliaHex ($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes('vitalia-evaluacion-047:048-worker')))
     }
@@ -118,7 +118,7 @@ try {
     }
 
     $configurationProfiles = @('--profile','maintenance')
-    if ($Accion -eq 'PrepararIA' -or $env:VITALIA_047_OLLAMA -eq 'YES') {
+    if ($Accion -in @('PrepararIA','PrepararIA048') -or $env:VITALIA_047_OLLAMA -eq 'YES') {
         $configurationProfiles += @('--profile','ia')
     }
     $config = (Invoke-VitaliaDocker ($compose + $configurationProfiles + @('config','--format','json'))) -join "`n" | ConvertFrom-Json
@@ -192,7 +192,24 @@ try {
         }
     }
 
-    if ($Accion -in @('Estado048','Iniciar048','Verificar048','Credenciales048')) {
+    function Write-VitaliaFixtureDocuments($fixtures) {
+        $directory = Join-Path $state 'documentos'
+        if ($NuevaSerie) { $directory = Join-Path $directory ([guid]::NewGuid().ToString('N')) }
+        $null = New-Item -ItemType Directory -Path $directory -Force
+        foreach ($name in @('solicitud-evaluacion.pdf','informe-evaluacion.pdf')) {
+            $path = Join-Path $directory $name
+            if (!(Test-Path -LiteralPath $path)) {
+                $file = [IO.File]::Open($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
+                try {
+                    $bytes = [Convert]::FromBase64String($fixtures.$name)
+                    $file.Write($bytes,0,$bytes.Length)
+                } finally { $file.Dispose() }
+            }
+        }
+        Write-Host "PDF ficticios disponibles en: $directory"
+    }
+
+    if ($Accion -in @('Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048')) {
         if (!$hasVolume -or !$hasKey) { throw 'No existe una instalación identificada de Vitalia.' }
         if ($Accion -eq 'Iniciar048') {
             Assert-VitaliaEvaluationResume $hasVolume $web
@@ -222,6 +239,19 @@ try {
         }
         if ($status048.schema -ne 48 -or !$status048.verified -or $status048.changed) {
             throw 'Esta acción requiere una migración 048 ya aplicada y verificada. No se migró la base.'
+        }
+        if ($Accion -eq 'Documentos048') {
+            $oldKey = $env:VITALIA_047_KEY
+            try {
+                $env:VITALIA_047_KEY = $key
+                $fixtures = Invoke-VitaliaDocker ($compose + @('run','--rm','--no-deps','-T',
+                    '-e','VITALIA_047_KEY','-e','VITALIA_047_INSTANCE','--entrypoint','node','prepare',
+                    'dist/database/evaluation-048-upgrade.js','--fixtures')) | Out-String | ConvertFrom-Json
+            } finally {
+                [Environment]::SetEnvironmentVariable('VITALIA_047_KEY',$oldKey,'Process')
+            }
+            Write-VitaliaFixtureDocuments $fixtures
+            return
         }
         if ($Accion -in @('Verificar048','Credenciales048')) {
             $oldKey = $env:VITALIA_047_KEY
@@ -281,6 +311,17 @@ try {
             $config048.services.api.environment.VITALIA_SIL_PREADMISSION -cne 'YES' -or
             $config048.services.api.environment.VITALIA_SIL_PUBLICATION_OUTBOX -cne 'YES') {
             throw 'Configuración restringida 048 incorrecta.'
+        }
+        if ($Accion -eq 'PrepararIA048') {
+            Assert-VitaliaEvaluationResume $hasVolume $web
+            Invoke-VitaliaDocker ($runtime048 + @('--profile','ia','up','-d','--no-deps','--wait','--wait-timeout','60','ollama'))
+            Invoke-VitaliaDocker ($runtime048 + @('--profile','ia','exec','-T','ollama','ollama','pull','qwen3:4b-instruct'))
+            $env:VITALIA_047_OLLAMA = 'YES'
+            Invoke-VitaliaDocker ($runtime048 + @('up','-d','--no-build','--pull','never',
+                '--wait','--wait-timeout','120','api','web','publication-worker'))
+            Set-Content -LiteralPath $localModelMarker -Value 'YES'
+            Write-Host 'Ollama preparado para Vitalia 048; verifica los accesos y la fuente de IA.'
+            return
         }
         if ($env:VITALIA_047_OLLAMA -eq 'YES') {
             try {
@@ -471,20 +512,7 @@ try {
 
     if ($Accion -eq 'Documentos') {
         $fixtures = Invoke-VitaliaPrepare '--fixtures' | Out-String | ConvertFrom-Json
-        $directory = Join-Path $state 'documentos'
-        if ($NuevaSerie) { $directory = Join-Path $directory ([guid]::NewGuid().ToString('N')) }
-        $null = New-Item -ItemType Directory -Path $directory -Force
-        foreach ($name in @('solicitud-evaluacion.pdf','informe-evaluacion.pdf')) {
-            $path = Join-Path $directory $name
-            if (!(Test-Path -LiteralPath $path)) {
-                $file = [IO.File]::Open($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
-                try {
-                    $bytes = [Convert]::FromBase64String($fixtures.$name)
-                    $file.Write($bytes,0,$bytes.Length)
-                } finally { $file.Dispose() }
-            }
-        }
-        Write-Host "PDF ficticios disponibles en: $directory"
+        Write-VitaliaFixtureDocuments $fixtures
         return
     }
     $credentials = Invoke-VitaliaPrepare '--credentials' | Out-String | ConvertFrom-Json
