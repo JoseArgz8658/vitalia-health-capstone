@@ -800,7 +800,7 @@ void main() {
     final older = row(_StationApi.olderReviewOrder);
     expect(older, findsOneWidget);
     await tester.ensureVisible(older);
-    await tester.tap(find.descendant(of: older, matching: find.text('Continuar revisión')));
+    await tester.tap(find.descendant(of: older, matching: find.text('Abrir revisión')));
     await tester.pumpAndSettle();
     expect(find.text('Descargar PDF para revisión'), findsOneWidget);
     expect(publish, findsNothing, reason: 'Se requiere descargar el original.');
@@ -936,8 +936,8 @@ void main() {
       expect(find.text('Directorio de pacientes'), findsOneWidget);
       expect(find.text('Ana Prueba'), findsOneWidget);
       expect(find.text('Emitir código de activación'), findsNothing);
-      await tester.ensureVisible(find.text('Invitar paciente'));
-      await tester.tap(find.text('Invitar paciente'));
+      await tester.ensureVisible(find.text('Registrar acceso sin orden médica'));
+      await tester.tap(find.text('Registrar acceso sin orden médica'));
       await tester.pumpAndSettle();
       expect(find.text('Emitir código de activación'), findsOneWidget);
       final requests = find.widgetWithText(TextButton, 'Recibir solicitud');
