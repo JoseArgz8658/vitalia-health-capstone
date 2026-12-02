@@ -160,7 +160,7 @@ class AuthApi {
     }
     final candidate=Uri.tryParse(path);
     final allowed=RegExp(
-      r'^/(?:administration-overview|site-territories|labs(?:/[a-f0-9-]{36}(?:/(?:orders(?:/[a-f0-9-]{36}/(?:report/publish|clinical(?:/(?:samples|results|review|audit))?))?|summary|sites(?:/(?:state|verify-address))?|staff(?:/(?:review-permission|membership|sites))?|patients|patient-invitations(?:/status)?|patient-link-code|operator-invitations(?:/revoke)?|administrative-audit))?)?|patient/(?:profile|sites|link-code|reports(?:/overview|/[a-f0-9-]{36}/chat)?))$',
+      r'^/(?:administration-overview|site-territories|labs(?:/[a-f0-9-]{36}(?:/(?:orders(?:/[a-f0-9-]{36}/(?:report/publish|clinical(?:/(?:samples|results|review|audit))?))?|summary|sites(?:/state)?|staff(?:/(?:review-permission|membership|sites))?|patients|patient-invitations(?:/status)?|patient-link-code|operator-invitations(?:/revoke)?|administrative-audit))?)?|patient/(?:profile|sites|link-code|reports(?:/overview|/[a-f0-9-]{36}/chat)?))$',
     );
     final pendingPath=RegExp(
       r'^/labs/[a-f0-9-]{36}/medical-requests/pending(?:/[a-f0-9-]{36}/(?:complete|cancel))?$',
@@ -212,11 +212,8 @@ class AuthApi {
         String? code;
         try { code = (jsonDecode(response.body) as Map)['error']?['code'] as String?; }
         catch (_) { /* conservar respuesta genérica */ }
-        if (code == 'SITE_ADDRESS_NEEDS_REVIEW') {
-          throw AuthFailure('Google Maps no confirmó la dirección. Revisa la calle, número y comuna.', response.statusCode);
-        }
-        if (code == 'SITE_ADDRESS_UNAVAILABLE') {
-          throw AuthFailure('No se pudo verificar la dirección. Intenta nuevamente antes de guardar.', response.statusCode);
+        if (code == 'INVALID_SITE_TERRITORY') {
+          throw AuthFailure('Selecciona una comuna que pertenezca a la región indicada.', response.statusCode);
         }
         throw AuthFailure(switch(response.statusCode){
           400=>'Revisa los datos del formulario.',
