@@ -25,6 +25,8 @@ Windows, la clave DPAPI y el volumen PostgreSQL 047.
 
 El commit `5b43c93` aprobó [la integración SIL](https://github.com/JoseArgz8658/vitalia-health-capstone/actions/runs/46836586873), Windows y Android. Los registros de CI verifican 1.053 pruebas Jest en 84 suites, la actualización de un PostgreSQL sintético 047 a 048, cuatro accesos (tres roles), PDF, permisos de conexiones reales y persistencia tras reinicio. La prueba no constituye aceptación de una instalación del equipo.
 
+El commit `4922eff` aprobó [integración SIL](https://github.com/JoseArgz8658/vitalia-health-capstone/actions/runs/46840470540), [Windows](https://github.com/JoseArgz8658/vitalia-health-capstone/actions/runs/46840470356) y [Android](https://github.com/JoseArgz8658/vitalia-health-capstone/actions/runs/46840470387). Los registros muestran 1.054 pruebas Jest en 84 suites, auditoría de autoservicio sin valores ni duplicados, conexiones en contenedores separados, continuidad del portal sin worker y persistencia tras reinicio. Estas evidencias corresponden al candidato ensayado, no a la instalación local.
+
 La 048 conserva el volumen dedicado y añade preadmisiones, evidencia de correo
 verificado, auditoría de admisión y autoservicio, y cola persistente de avisos.
 En el candidato posterior a `8b441e3`, el procesador SMTP se ejecuta en un
@@ -38,17 +40,24 @@ expone una interfaz de consulta ni se generan eventos retroactivos.
 Estos cambios modifican la huella del candidato 048 aún no liberado; una 048
 instalada desde un candidato anterior se bloqueará y requerirá un procedimiento
 aditivo explícito, no una modificación manual de su historial. La superposición `compose.evaluacion-048.yaml` no migra
-ni crea datos. El instalador incorpora dos acciones explícitas:
+ni crea datos. El instalador incorpora acciones explícitas:
 
 ```powershell
 .\deploy\evaluacion-047.ps1 -Accion Estado048
 .\deploy\evaluacion-047.ps1 -Accion Iniciar048
+.\deploy\evaluacion-047.ps1 -Accion Verificar048
 ```
 
 La primera requiere PostgreSQL iniciado y la imagen candidata ya construida.
 La segunda requiere una 048 previamente aplicada y verificada, además de la
 compilación web existente. No ejecutar Iniciar048 como sustituto de una
-migración. Las acciones de preparación y reconstrucción 047 no son procedimientos
+migración. `Verificar048` comprueba los cuatro accesos, los roles de los servicios
+activos y el estado saludable del worker; la entrega Gmail requiere comprobación
+independiente. `Credenciales048` permite consultar los accesos de evaluación
+solo después de verificar el historial exacto, conservando la personalización
+DPAPI existente. No compartir esa salida ni registrarla en evidencias.
+Estas acciones no aplican migraciones ni reconstruyen datos. Las acciones de
+preparación y reconstrucción 047 no son procedimientos
 de actualización a 048.
 
 El actualizador de mantenimiento conserva la autorización explícita, la
@@ -65,7 +74,7 @@ contienen exclusivamente datos sintéticos y se retiran al finalizar.
 Mientras la actualización local no esté autorizada y verificada, conserva la
 instalación 047. No uses procedimientos de reconstrucción o eliminación de
 volúmenes. El ensayo Gmail con una bandeja autorizada, la aceptación local y
-el resultado CI de los cambios posteriores a `5b43c93` siguen pendientes.
+el resultado CI de los cambios posteriores a `4922eff` siguen pendientes.
 
 ## Ensayo por rol
 
@@ -136,14 +145,23 @@ se limita al laboratorio. En 047 no se crea una ficha antes de activar la cuenta
 preadmisión con invitación, rectificación, cancelación, vencimiento y auditoría
 asociada; su uso local requiere la actualización autorizada. La auditoría de
 cambios autónomos del paciente está incorporada en el nuevo candidato 048,
-pendiente de evidencia CI.
+ensayada en CI `4922eff`; no se ha comprobado en el equipo local.
 Confirmar la asociación al laboratorio y verificar un RUT son acciones distintas.
 
 En 047 la API Docker todavía usa el propietario. En 048 la configuración candidata
 usa roles restringidos separados, ensayados con conexiones reales en CI; el
-nuevo candidato separa el proceso SMTP en un contenedor, pendiente de CI. El aviso por correo aún requiere un ensayo Gmail de extremo a
+candidato `4922eff` separa el proceso SMTP en un contenedor y supera la prueba de continuidad del portal sin worker. El aviso por correo aún requiere un ensayo Gmail de extremo a
 extremo con una bandeja autorizada. Quedan por comprobar la inferencia en
 Docker Desktop, el rendimiento bajo carga y el uso con dispositivos físicos.
+
+## Criterios de aceptación antes de presentar
+
+- Registrar el commit realmente ejecutado y el esquema existente. No confundir CI con aceptación local.
+- Mantener la base actual si la migración 048 no está autorizada o no cuenta con evidencia de recuperación. No sustituir el volumen ni ejecutar reconstrucción.
+- Comprobar los accesos de los tres roles, órdenes, publicación, descarga, historial y auditoría con datos sintéticos en la instalación existente.
+- Verificar el envío Gmail exclusivamente a una bandeja autorizada; no afirmar entrega a partir de una respuesta SMTP o de la salud del worker.
+- Registrar fuente y tiempo de respuesta del asistente; si Ollama no está disponible, demostrar la orientación de catálogo y declarar el límite.
+- Registrar las limitaciones de F20–F22 por separado; la firma electrónica, una prueba remota Tailscale y una evaluación integral de carga/accesibilidad/seguridad no quedan acreditadas por los resultados funcionales.
 
 La autorización de un informe se coteja externamente. Firma criptográfica,
 Google Maps, Tailscale como requisito de presentación, campañas, rol Validador
