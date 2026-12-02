@@ -20,6 +20,7 @@
     "@tesseract.js-data/spa": "1.0.0",
     "express": "5.1.0",
     "multer": "2.5.0",
+    "nodemailer": "10.6.2",
     "pdf-parse": "2.4.5",
     "pg": "8.23.1",
     "tesseract.js": "7.0.0",
