@@ -27,6 +27,8 @@ El commit `5b43c93` aprobó [la integración SIL](https://github.com/JoseArgz865
 
 El commit `4922eff` aprobó [integración SIL](https://github.com/JoseArgz8658/vitalia-health-capstone/actions/runs/46840470540), [Windows](https://github.com/JoseArgz8658/vitalia-health-capstone/actions/runs/46840470356) y [Android](https://github.com/JoseArgz8658/vitalia-health-capstone/actions/runs/46840470387). Los registros muestran 1.054 pruebas Jest en 84 suites, auditoría de autoservicio sin valores ni duplicados, conexiones en contenedores separados, continuidad del portal sin worker y persistencia tras reinicio. Estas evidencias corresponden al candidato ensayado, no a la instalación local.
 
+El commit `47096f4` también aprobó [SIL](https://github.com/JoseArgz8658/vitalia-health-capstone/actions/runs/46842680278), [Windows](https://github.com/JoseArgz8658/vitalia-health-capstone/actions/runs/46842680436) y [Android](https://github.com/JoseArgz8658/vitalia-health-capstone/actions/runs/46842680261): 1.054/1.054 pruebas Jest, 84/84 suites y continuidad de accesos al migrar de 047 a 048, con consultas bloqueadas antes de verificar el historial.
+
 La 048 conserva el volumen dedicado y añade preadmisiones, evidencia de correo
 verificado, auditoría de admisión y autoservicio, y cola persistente de avisos.
 En el candidato posterior a `8b441e3`, el procesador SMTP se ejecuta en un
@@ -56,6 +58,7 @@ activos y el estado saludable del worker; la entrega Gmail requiere comprobació
 independiente. `Credenciales048` permite consultar los accesos de evaluación
 solo después de verificar el historial exacto, conservando la personalización
 DPAPI existente. No compartir esa salida ni registrarla en evidencias.
+`Documentos048 -NuevaSerie` genera los PDF académicos sintéticos para el mismo paciente de evaluación, sin modificar la base. `PrepararIA048` descarga el modelo en su volumen Ollama y habilita la IA con los roles restringidos 048, sin ejecutar migraciones. Ambos requieren una 048 ya verificada y PostgreSQL iniciado; estas dos acciones nuevas requieren confirmar su CI posterior a `47096f4`.
 Estas acciones no aplican migraciones ni reconstruyen datos. Las acciones de
 preparación y reconstrucción 047 no son procedimientos
 de actualización a 048.
@@ -74,7 +77,21 @@ contienen exclusivamente datos sintéticos y se retiran al finalizar.
 Mientras la actualización local no esté autorizada y verificada, conserva la
 instalación 047. No uses procedimientos de reconstrucción o eliminación de
 volúmenes. El ensayo Gmail con una bandeja autorizada, la aceptación local y
-el resultado CI de los cambios posteriores a `4922eff` siguen pendientes.
+el resultado CI de los cambios posteriores a `47096f4` siguen pendientes.
+
+## Preparación de la presentación
+
+Elige el procedimiento que corresponda al esquema real de la instalación existente. No cambies de esquema en el ensayo sin autorización y evidencia de recuperación. Los siguientes comandos solo corresponden a instalaciones dedicadas 047/048 identificadas con su clave DPAPI; no se aplican a una base 046 ni al proyecto Docker principal anterior.
+
+| Tarea | Instalación 047 | Instalación 048 ya migrada |
+|---|---|---|
+| Iniciar | `Iniciar` | `Iniciar048` |
+| Comprobar | `Verificar` | `Verificar048` |
+| Consultar accesos localmente | `Credenciales` | `Credenciales048` |
+| Generar PDF de ensayo | `Documentos -NuevaSerie` | `Documentos048 -NuevaSerie` |
+| Preparar modelo (opcional) | `PrepararIA` | `PrepararIA048` |
+
+Usa cada acción con `.\deploy\evaluacion-047.ps1 -Accion <acción>` desde la raíz del repositorio. El resultado de `Credenciales` o `Credenciales048` es privado; no incluirlo en capturas, logs o diapositivas. La aplicación se abre en `http://127.0.0.1:5173`.
 
 ## Ensayo por rol
 
@@ -105,7 +122,7 @@ el resultado CI de los cambios posteriores a `4922eff` siguen pendientes.
   El fallo SMTP se informa al operador sin revertir la publicación. El
   intento es único por publicación y carece de cola duradera y reintento.
   [Registro verificado](SIL_REGISTRO_VERIFICADO.md).
-- Con Vitalia ya iniciada, ejecuta **PrepararIA** desde el instalador 047.
+- Con Vitalia ya iniciada, ejecuta **PrepararIA** en 047 o **PrepararIA048** en 048 (tras confirmar el CI de esta última acción).
   Descarga `qwen3:4b-instruct` en un volumen propio de Ollama y reinicia los
   servicios web/API para habilitarlo. La API de Ollama queda en la red de
   Compose. Usa «Explícame qué se mide aquí como si fuera mi primer examen»
