@@ -2,11 +2,14 @@ import { type Pool } from 'pg';
 import { z } from 'zod';
 import { DuplicateEmailError, insertPatientAccount } from '../accounts/repository';
 import { hashPassword } from './password';
+import {deliverableRecoveryAddress} from '../sil/patient-email-recovery';
+import type {RegistrationEmailVerifier} from './registration-email-verifier';
 
 const schema = z.object({
   email: z.string().trim().toLowerCase().pipe(z.email().max(254)),
   password: z.string().refine(value =>
     Buffer.byteLength(value, 'utf8') <= 1024 && Array.from(value).length >= 12),
+  verificationCode:z.string().regex(/^\d{8}$/).optional(),
 }).strict();
 
 export class RegistrationInputError extends Error {
@@ -33,14 +36,30 @@ export function readEvaluationRegistrationEmails(raw:string|undefined):ReadonlyS
 
 // Instanciar una vez al arrancar; nunca permite seleccionar un rol privilegiado.
 export function createPatientRegistrar(db: Pick<Pool, 'query'>,
-  options:{demoOnly?:boolean;allowedEvaluationEmails?:ReadonlySet<string>}={}) {
+  options:{demoOnly?:boolean;allowedEvaluationEmails?:ReadonlySet<string>;
+    emailVerifier?:RegistrationEmailVerifier;syntheticRegistration?:boolean}={}) {
   const allowed=new Set(options.allowedEvaluationEmails??[]);
   let registering = false;
-  return async function registerPatient(input: unknown): Promise<void> {
+  return async function registerPatient(input: unknown): Promise<void|{verificationRequired:true}> {
     const result = schema.safeParse(input);
     if (!result.success) throw new RegistrationInputError();
-    if (options.demoOnly && !result.data.email.endsWith('@example.invalid') &&
-        !allowed.has(result.data.email)) throw new RegistrationEvaluationEmailError();
+    const {email,password,verificationCode}=result.data;
+    if(options.emailVerifier){
+      const synthetic=options.syntheticRegistration===true && email.endsWith('@example.invalid');
+      if(!synthetic){
+        if(!deliverableRecoveryAddress(email))throw new RegistrationEvaluationEmailError();
+        if(!verificationCode){
+          await options.emailVerifier.issue(email,password);
+          return {verificationRequired:true};
+        }
+        if(registering)throw new RegistrationBusyError();
+        options.emailVerifier.consume(email,password,verificationCode);
+      }else if(verificationCode)throw new RegistrationInputError();
+    }else{
+      if(verificationCode)throw new RegistrationInputError();
+      if (options.demoOnly && !email.endsWith('@example.invalid') &&
+          !allowed.has(email)) throw new RegistrationEvaluationEmailError();
+    }
     if (registering) throw new RegistrationBusyError();
     registering = true;
     try {
