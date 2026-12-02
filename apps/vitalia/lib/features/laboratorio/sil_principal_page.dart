@@ -88,6 +88,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   final _uploadOrderSearch = TextEditingController();
   List<Map<String, dynamic>> _uploadOrderResults = [];
   String _uploadSearchTerm = '';
+  String _uploadSite = '';
   int _uploadOffset = 0;
   bool _uploadHasMore = false;
   bool _uploadSearchLoaded = false;
@@ -130,9 +131,11 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   }.values;
 
   Iterable<Map<String, dynamic>> get _uploadChoices {
-    if (_uploadSearchLoaded) return _uploadOrderResults;
+    if (_uploadSearchLoaded) return _uploadOrderResults
+        .where((order) => order['status'] == 'registered');
     final registered = _workflowOrders
-        .where((order) => order['status'] == 'registered')
+        .where((order) => order['status'] == 'registered' &&
+            (_uploadSite.isEmpty || order['siteId'] == _uploadSite))
         .toList();
     return {
       for (final order in registered.take(10)) order['id']: order,
@@ -439,7 +442,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     final data=await widget.api.silMainRequest('/labs/$lab/orders?limit=50&offset=0');
     final orders=(data['orders'] as List? ?? [])
       .map((v)=>Map<String,dynamic>.from(v as Map)).toList();
-    if(!mounted)return;
+    if(!mounted || _labId != lab)return;
     setState(() {
       _orders = orders;
       _validateOrderSelections();
@@ -454,14 +457,16 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     final lab = _labId;
     if (lab == null) return;
     final term = search ?? _uploadSearchTerm;
+    final site = _uploadSite;
     final query = Uri(queryParameters: {
       'limit': '30',
       'offset': '$offset',
       'status': 'registered',
       if (term.isNotEmpty) 'search': term,
+      if (site.isNotEmpty) 'siteId': site,
     }).query;
     final response = await widget.api.silMainRequest('/labs/$lab/orders?$query');
-    if (!mounted || lab != _labId) return;
+    if (!mounted || lab != _labId || site != _uploadSite) return;
     final orders = (response['orders'] as List? ?? [])
         .map((row) => Map<String, dynamic>.from(row as Map)).toList();
     setState(() {
@@ -470,18 +475,31 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _uploadSearchTerm = term;
       _uploadHasMore = response['hasMore'] == true;
       _uploadSearchLoaded = true;
-      if (!orders.any((row) => row['id'] == _uploadOrderId)) {
-        _uploadOrderId = null;
-        _confirmedMatch = false;
+      if (_uploadOrderId != null && !_uploadChoices.any((row) => row['id'] == _uploadOrderId)) {
+        _selectUploadOrder(null);
       }
     });
   }
 
+  void _clearUploadDocument() {
+    _pdf = null;
+    _externallyAuthorized = false;
+    _confirmedMatch = false;
+    _reportReference.clear();
+    _reportProfessional.clear();
+    _reportDate.clear();
+  }
+
+  void _selectUploadOrder(String? id) {
+    if (_uploadOrderId == id) return;
+    _uploadOrderId = id;
+    _clearUploadDocument();
+  }
+
   void _validateOrderSelections() {
-    if (!_workflowOrders.any((order) =>
-        order['id'] == _uploadOrderId && order['status'] == 'registered')) {
-      _uploadOrderId = null;
-      _confirmedMatch = false;
+    if (_uploadOrderId != null && !_uploadChoices.any((order) =>
+        order['id'] == _uploadOrderId)) {
+      _selectUploadOrder(null);
     }
     if (!_workflowOrders.any((order) =>
         order['id'] == _requestOrderId && order['status'] == 'registered')) {
@@ -657,6 +675,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     _uploadOrderSearch.clear();
     _uploadOrderResults = [];
     _uploadSearchTerm = '';
+    _uploadSite = '';
     _uploadOffset = 0;
     _uploadHasMore = false;
     _uploadSearchLoaded = false;
@@ -701,15 +720,21 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _operatorSites = sites;
       if (!sites.any((site) => site['id'] == _orderSite)) _orderSite = '';
       if (!sites.any((site) => site['id'] == _reviewSite)) _reviewSite = '';
+      if (_uploadSite.isNotEmpty && !sites.any((site) => site['id'] == _uploadSite)) {
+        _uploadSite = '';
+        _uploadOrderResults = [];
+        _uploadSearchLoaded = false;
+        _selectUploadOrder(null);
+      }
     });
   }
 
-  Widget _siteFilter(String selected, ValueChanged<String> update) =>
+  Widget _siteFilter(String selected, ValueChanged<String> update, {String label = 'Sede'}) =>
       DropdownButtonFormField<String>(
         key: ValueKey((_labId, selected)),
         initialValue: _operatorSites.any((site) => site['id'] == selected) ? selected : '',
         isExpanded: true,
-        decoration: const InputDecoration(labelText: 'Sede'),
+        decoration: InputDecoration(labelText: label),
         items: [
           const DropdownMenuItem(value: '', child: Text('Todas las sedes')),
           for (final site in _operatorSites)
@@ -1137,14 +1162,15 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   }
 
   Future<void> _pickPdf() async {
+    final lab = _labId, order = _uploadOrderId;
+    if (order == null) return;
     final selection=await openFile(acceptedTypeGroups:const [
       XTypeGroup(label:'Documento PDF',extensions:['pdf'],mimeTypes:['application/pdf']),
     ]);
-    if(selection==null||!mounted)return;
+    if(selection==null||!mounted||lab!=_labId||order!=_uploadOrderId)return;
     setState(() {
+      _clearUploadDocument();
       _pdf = selection;
-      _externallyAuthorized = false;
-      _confirmedMatch = false;
     });
   }
 
@@ -1486,16 +1512,15 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       authorizedProfessionalName:_reportProfessional.text,
       externallyAuthorizedAt:date,
     );
-    if(mounted)setState((){
-      _pdf=null;
-      _uploadOrderId=null;
-      _externallyAuthorized=false;
-      _confirmedMatch=false;
-      _reportReference.clear();
-      _reportProfessional.clear();
-      _reportDate.clear();
+    if(!mounted || lab != _labId) return;
+    setState((){
+      _selectUploadOrder(null);
+      _uploadOrderResults.removeWhere((order) => order['id'] == orderId);
     });
     await _loadOrders();
+    if (mounted && lab == _labId && _uploadSearchLoaded) {
+      await _searchUploadOrders(offset: _uploadOffset);
+    }
   }
 
   Future<void> _downloadReportForReview() async {
@@ -3280,6 +3305,22 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
             icon: const Icon(Icons.search),
             label: const Text('Buscar órdenes'),
           ),
+          if (_operatorSites.isNotEmpty)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 230),
+              child: _siteFilter(_uploadSite, (value) {
+                setState(() {
+                  _uploadSite = value;
+                  _uploadOrderResults = [];
+                  _uploadSearchLoaded = true;
+                  _uploadOffset = 0;
+                  _uploadHasMore = false;
+                  _selectUploadOrder(null);
+                });
+                _execute(() => _searchUploadOrders(offset: 0,
+                    search: _uploadOrderSearch.text.trim()), showNotice: false);
+              }, label: 'Sede de la orden'),
+            ),
           if (_uploadSearchLoaded)
             TextButton(
               onPressed: _busy ? null : () {
@@ -3330,17 +3371,15 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
               DropdownMenuItem<String>(
                 value: order['id'] as String,
                 child: Text(
-                  _orderLabel(order),
+                  [_orderLabel(order), order['patientName'], order['siteName']]
+                      .whereType<String>().where((value) => value.isNotEmpty).join(' · '),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
           ],
           onChanged: _busy
               ? null
-              : (v) => setState(() {
-                  _uploadOrderId = v;
-                  _confirmedMatch = false;
-                }),
+              : (v) => setState(() => _selectUploadOrder(v)),
         ),
       ),
       if (_uploadSearchLoaded && _uploadOrderResults.isEmpty)
@@ -3350,6 +3389,15 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         ),
       if (_uploadOrderId != null) ...[
         const SizedBox(height: 10),
+        for (final order in _uploadChoices.where((row) => row['id'] == _uploadOrderId))
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.assignment_turned_in_outlined),
+              title: Text('Orden seleccionada: ${_folio(order)}'),
+              subtitle: Text([order['patientName'] ?? 'Paciente no informado',
+                order['siteName']].whereType<String>().join(' · ')),
+            ),
+          ),
         OutlinedButton.icon(
           onPressed: _busy ? null : _pickPdf,
           icon: const Icon(Icons.picture_as_pdf_outlined),
