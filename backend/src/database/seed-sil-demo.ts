@@ -50,6 +50,19 @@ export const evaluationEmails = {
   longitudinalPatient: email('paciente',1),
 };
 
+// Inventario público de identidades sintéticas sin contraseñas ni tokens.
+// Las claves de evaluación permanecen en la configuración DPAPI local.
+export const evaluationAccessAccounts = {
+  operators:operatorIndices.map(index=>({
+    email:email('operador',index),
+    laboratory:labs[index<=operatorsPerLab?0:1],
+  })),
+  patients:Array.from({length:20},(_,i)=>({
+    email:email('paciente',i+1),
+    laboratory:labs[i<patientsPerFirstLab?0:1],
+  })),
+};
+
 export function pdf(lines:string[]){
   const stream='BT /F1 15 Tf 50 740 Td '+lines.map(line=>'('+line+') Tj').join(' 0 -28 Td ')+' ET';
   const objects=[
