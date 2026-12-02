@@ -29,9 +29,9 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Sesión iniciada'), findsNothing);
-    await tester.ensureVisible(find.text('Crear cuenta'));
+    await tester.ensureVisible(find.text('Registrarse'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Crear cuenta'));
+    await tester.tap(find.text('Registrarse'));
     await tester.pumpAndSettle();
     expect(find.text('Confirmar contraseña'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
