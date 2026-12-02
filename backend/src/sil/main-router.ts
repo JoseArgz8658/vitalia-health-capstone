@@ -148,7 +148,10 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
 
   const siteInput=z.object({
     name:z.string().trim().min(2).max(120),
-    address:z.string().trim().min(3).max(200),
+    // La misma regla de la interfaz se exige también ante clientes directos de la API.
+    address:z.string().trim().min(3).max(200).refine(value =>
+      /[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/.test(value) &&
+      /\b\d{1,6}[A-Za-z]?\b|\bs\s*\/?\s*n\b/i.test(value)),
     commune:z.string().trim().min(2).max(100),
     region:z.string().trim().min(2).max(100),
     phone:z.string().trim().regex(/^[+0-9 ()-]{5,32}$/).optional(),
