@@ -429,7 +429,8 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
     await searchUpload(sampleFolio);
     await button('informe-operador.pdf').waitFor({state:'hidden'});
     await select('sil-upload-order',sampleFolio);
-    await button('Elegir archivo PDF (máx. 2 MiB)').waitFor();
+    await reach(page,button('Elegir archivo PDF (máx. 2 MiB)'),'Selector de PDF de la nueva orden');
+    assert.equal(await button('informe-operador.pdf').count(),0,'El PDF anterior debe desaparecer');
     assert.equal(await button('Adjuntar para revisión').count(),0,
       'Cambiar de orden no debe conservar el PDF ni habilitar la carga.');
     await searchUpload(name);
