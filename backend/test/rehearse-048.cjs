@@ -213,6 +213,40 @@ async function main(){
         // Reutilizar el aviso de la prueba SQL, ya incierto; no debe volver a reclamarse.
         const mailEnv={VITALIA_RECOVERY_PROVIDER:'gmail',VITALIA_RECOVERY_SIGNING_KEY:'a'.repeat(64),
           VITALIA_RECOVERY_GMAIL_USER:'ensayo@gmail.com',VITALIA_RECOVERY_GMAIL_APP_PASSWORD:'a'.repeat(16)};
+        // Recuperación de cuenta independiente con evidencia real en PostgreSQL.
+        // Solo se construyen códigos firmados en CI; no se conecta a SMTP.
+        const {createSilPatientRecoveryDemo,SilRecoveryRejected}=require('../dist/sil/patient-recovery-demo');
+        const {issueEmailRecoveryCode}=require('../dist/sil/patient-email-recovery');
+        const {verifyPassword}=require('../dist/auth/password');
+        const recoveryEmail='recovery-ci@laboratorio-ci.cl';
+        const originalPassword='Original-Password-CI-048!';
+        const newPassword='Changed-Password-CI-048!';
+        const independent=await insertPatientAccount(tx,recoveryEmail,await hashPassword(originalPassword),true);
+        assert.equal((await tx.query('SELECT count(*)::int AS n FROM public.vitalia_sil_main_patients WHERE patient_id=$1',[independent.id])).rows[0].n,0);
+        const savedEnv=Object.fromEntries(Object.keys(mailEnv).map(k=>[k,process.env[k]]));
+        let recovery;
+        try{
+          Object.assign(process.env,mailEnv);
+          recovery=createSilPatientRecoveryDemo(adapter,'main',{requireVerifiedEmail:true});
+        }finally{
+          for(const [k,v] of Object.entries(savedEnv)){
+            if(v===undefined)delete process.env[k];else process.env[k]=v;
+          }
+        }
+        const credentials=async()=>(await tx.query('SELECT id,password_hash FROM public.vitalia_accounts WHERE id=$1',[independent.id])).rows[0];
+        const code=issueEmailRecoveryCode(Buffer.from(mailEnv.VITALIA_RECOVERY_SIGNING_KEY,'hex'),await credentials(),recoveryEmail);
+        await tx.query('UPDATE public.vitalia_sil_main_email_evidence SET revoked_at=clock_timestamp() WHERE account_id=$1',[independent.id]);
+        await assert.rejects(recovery.recover(recoveryEmail,code,newPassword),SilRecoveryRejected);
+        assert.equal(await verifyPassword(originalPassword,(await credentials()).password_hash),true);
+        await tx.query('UPDATE public.vitalia_sil_main_email_evidence SET revoked_at=NULL WHERE account_id=$1',[independent.id]);
+        await tx.query('SET LOCAL ROLE vitalia_eval048_api');
+        try{
+          await recovery.recover(recoveryEmail,code,newPassword);
+          await assert.rejects(recovery.recover(recoveryEmail,code,originalPassword),SilRecoveryRejected);
+        }finally{await tx.query('RESET ROLE');}
+        assert.equal(await verifyPassword(newPassword,(await credentials()).password_hash),true);
+        assert.equal((await tx.query("SELECT count(*)::int AS n FROM public.vitalia_sil_main_patient_security_audit WHERE patient_id=$1 AND action='password_recovered'",[independent.id])).rows[0].n,1);
+        assert.equal((await tx.query('SELECT count(*)::int AS n FROM public.vitalia_sil_main_patients WHERE patient_id=$1',[independent.id])).rows[0].n,0);
         let sent=0;
         const processor=createPublicationNoticeProcessor(adapter,mailEnv,async()=>{sent++;return 'accepted';});
         assert.equal(await processor.tick(),false);
