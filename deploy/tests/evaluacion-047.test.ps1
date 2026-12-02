@@ -46,8 +46,8 @@ $null = [System.Management.Automation.Language.Parser]::ParseFile(
     (Join-Path $PSScriptRoot '..\evaluacion-047.ps1'),[ref]$tokens,[ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }
 $installer = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\evaluacion-047.ps1') -Raw
-$updateStart = $installer.IndexOf("if ($Accion -eq 'ActualizarAplicacion')")
-$replaceStart = $installer.IndexOf("if ($Accion -eq 'ReemplazarEscenario')", $updateStart + 1)
+$updateStart = $installer.IndexOf('if ($Accion -eq ''ActualizarAplicacion'')')
+$replaceStart = $installer.IndexOf('if ($Accion -eq ''ReemplazarEscenario'')', $updateStart + 1)
 if ($updateStart -lt 0 -or $replaceStart -le $updateStart) {
     throw 'Falta la acción independiente de actualización no destructiva.'
 }
