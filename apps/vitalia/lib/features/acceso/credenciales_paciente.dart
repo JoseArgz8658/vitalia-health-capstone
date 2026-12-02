@@ -9,7 +9,7 @@ String? validatePatientEmail(String? value, {bool demo = silPatientDemo}) {
     return 'Escribe un correo válido.';
   }
   if (demo && !email.endsWith('@example.invalid')) {
-    return 'Usa un correo ficticio @example.invalid.';
+    return 'Usa la dirección habilitada para este acceso.';
   }
   return null;
 }
