@@ -83,6 +83,7 @@ export async function sendEmailRecoveryCode(config:EmailRecoveryConfig,email:str
         const result=await transport.sendMail({
           from:{name:'Vitalia Health',address:config.from},
           to:[{name:'',address:email}],subject,text,
+          signal:AbortSignal.timeout(4000),
         });
         return Array.isArray(result.accepted)&&result.accepted.includes(email);
       } finally { transport.close(); }
