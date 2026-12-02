@@ -107,7 +107,7 @@ class _RecuperarPortalSilPageState extends State<RecuperarPortalSilPage> {
                             keyboardType: TextInputType.emailAddress,
                             textInputAction: TextInputAction.next,
                             decoration: const InputDecoration(
-                                labelText: 'Correo ficticio'),
+                                labelText: 'Correo electrónico'),
                             validator: (value) =>
                                 validatePatientEmail(value, demo: !const bool.fromEnvironment('VITALIA_SIL_MAIN_MODE')),
                           ),

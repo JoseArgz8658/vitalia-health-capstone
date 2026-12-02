@@ -251,7 +251,7 @@ void main() {
     final api = _PatientApi();
     await tester.pumpWidget(
         MaterialApp(theme: temaVitalia(), home: AccesoPage(api: api)));
-    await _tap(tester, 'Crear cuenta de paciente');
+    await _tap(tester, 'Registrarse');
     await _type(tester,
         find.widgetWithText(TextFormField, 'Correo electrónico').last, _email);
     await _type(tester, find.widgetWithText(TextFormField, 'Contraseña').last,

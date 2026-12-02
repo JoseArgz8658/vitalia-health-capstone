@@ -352,7 +352,7 @@ class DirectorioPacientesSilState extends State<DirectorioPacientesSil> {
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('Directorio de pacientes',
                   style: text.titleLarge?.copyWith(color: _ink)),
-                Text('Cuentas ficticias · $_total resultados',
+                Text('$_total pacientes registrados',
                   style: text.bodySmall),
               ]),
               Wrap(spacing:8,runSpacing:7,

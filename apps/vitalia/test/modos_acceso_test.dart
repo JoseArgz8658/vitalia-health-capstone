@@ -139,7 +139,7 @@ void main() {
       await t.tap(find.text('Cambiar a modo profesional'));
       await t.pumpAndSettle();
       expect(find.text('Acceso de profesionales'), findsOneWidget);
-      expect(find.text('Crear cuenta de paciente'), findsNothing);
+      expect(find.text('Registrarse'), findsNothing);
       expect(api.modes, isEmpty);
       await t.enterText(
         find.byType(TextFormField).at(0),
@@ -174,7 +174,7 @@ void main() {
       );
       expect(find.text('Acceso de administración'), findsOneWidget);
       expect(find.text('Cambiar a modo profesional'), findsNothing);
-      expect(find.text('Crear cuenta de paciente'), findsNothing);
+      expect(find.text('Registrarse'), findsNothing);
       await t.enterText(
         find.byType(TextFormField).at(0),
         'admin@example.invalid',

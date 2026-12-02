@@ -31,7 +31,7 @@ class _NuevoPacienteSilDialogState extends State<NuevoPacienteSilDialog>{
       date==null||date.toIso8601String().substring(0,10)!=text||
       text.compareTo('1900-01-01')<0||
       text.compareTo(DateTime.now().toIso8601String().substring(0,10))>0){
-      return 'Utiliza una fecha ficticia válida: AAAA-MM-DD.';
+      return 'Utiliza una fecha válida: AAAA-MM-DD.';
     }
     return null;
   }
@@ -94,7 +94,7 @@ class _NuevoPacienteSilDialogState extends State<NuevoPacienteSilDialog>{
               child:const Row(children:[
                 Icon(Icons.info_outline,color:ColoresVitalia.azul),
                 SizedBox(width:9),
-                Expanded(child:Text('Solo identidades inventadas y correos '
+                Expanded(child:Text('En este entorno solo se admiten cuentas de prueba con correo '
                   '@example.invalid. La nueva cuenta no puede iniciar sesión '
                   'hasta completar la activación de dos canales.',
                   style:TextStyle(fontSize:12))),
@@ -102,20 +102,20 @@ class _NuevoPacienteSilDialogState extends State<NuevoPacienteSilDialog>{
             ),
             const SizedBox(height:16),
             TextFormField(controller:_names,maxLength:100,enabled:!_busy,
-              decoration:const InputDecoration(labelText:'Nombres ficticios',
+              decoration:const InputDecoration(labelText:'Nombres',
                 prefixIcon:Icon(Icons.person_outline),counterText:''),
               validator:(v)=>(v??'').trim().length<2?
                 'Ingresa al menos 2 caracteres.':null),
             const SizedBox(height:9),
             TextFormField(controller:_family,maxLength:100,enabled:!_busy,
-              decoration:const InputDecoration(labelText:'Apellidos ficticios',
+              decoration:const InputDecoration(labelText:'Apellidos',
                 prefixIcon:Icon(Icons.badge_outlined),counterText:''),
               validator:(v)=>(v??'').trim().length<2?
                 'Ingresa al menos 2 caracteres.':null),
             const SizedBox(height:9),
             TextFormField(controller:_birth,validator:_validBirth,enabled:!_busy,
               decoration:const InputDecoration(
-                labelText:'Nacimiento ficticio (AAAA-MM-DD)',
+                labelText:'Fecha de nacimiento (AAAA-MM-DD)',
                 prefixIcon:Icon(Icons.calendar_today_outlined),
                 hintText:'1990-01-01')),
             const SizedBox(height:9),
@@ -123,7 +123,7 @@ class _NuevoPacienteSilDialogState extends State<NuevoPacienteSilDialog>{
               initialValue:_sex,
               isExpanded:true,
               decoration:const InputDecoration(
-                labelText:'Sexo para referencias DEMO',
+                labelText:'Sexo registrado',
                 prefixIcon:Icon(Icons.assignment_ind_outlined)),
               items:const [
                 DropdownMenuItem(value:'not_specified',
@@ -136,12 +136,12 @@ class _NuevoPacienteSilDialogState extends State<NuevoPacienteSilDialog>{
             const SizedBox(height:9),
             TextFormField(controller:_email,enabled:!_busy,
               keyboardType:TextInputType.emailAddress,
-              decoration:const InputDecoration(labelText:'Correo ficticio',
+              decoration:const InputDecoration(labelText:'Correo electrónico',
                 prefixIcon:Icon(Icons.alternate_email),
                 hintText:'paciente-nuevo@example.invalid'),
               validator:(v)=>RegExp(r'^[^\s@]+@example\.invalid$')
                 .hasMatch((v??'').trim().toLowerCase())?null:
-                'Se requiere un correo ficticio @example.invalid.'),
+                'Se requiere una dirección del dominio permitido para evaluación.'),
             const SizedBox(height:12),
             CheckboxListTile(
               contentPadding:EdgeInsets.zero,

@@ -62,7 +62,7 @@ class _RegistroPageState extends State<RegistroPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Crear cuenta de paciente')),
+        appBar: AppBar(title: const Text('Registro')),
         body: Stack(fit: StackFit.expand, children: [
           Positioned.fill(
               child: ExcludeSemantics(

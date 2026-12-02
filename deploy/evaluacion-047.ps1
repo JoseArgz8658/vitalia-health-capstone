@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Preflight','Preparar','Iniciar','Verificar','Credenciales','PersonalizarCredenciales','Documentos','Detener','ReemplazarEscenario')]
+    [ValidateSet('Preflight','Preparar','ActualizarAplicacion','Iniciar','Verificar','Credenciales','PersonalizarCredenciales','Documentos','Detener','ReemplazarEscenario')]
     [string]$Accion = 'Preflight',
     [string]$FlutterCommand = 'flutter',
     [string]$CorreoAdministrador,
@@ -138,7 +138,7 @@ try {
     $listening = @(Get-NetTCPConnection -State Listen -LocalPort 5173 -ErrorAction SilentlyContinue).Count -gt 0
     Assert-VitaliaEvaluationPort $listening $ownedWeb
 
-    if ($Accion -in @('Preflight','Preparar','ReemplazarEscenario')) {
+    if ($Accion -in @('Preflight','Preparar','ActualizarAplicacion','ReemplazarEscenario')) {
         # En Windows, Get-Command flutter puede devolver flutter.bat y flutter
         # (script Unix). Seleccionar un único ejecutable, preferentemente .bat.
         $flutterCandidates = @(Get-Command $FlutterCommand -CommandType Application -ErrorAction SilentlyContinue)
@@ -173,6 +173,39 @@ try {
             [Environment]::SetEnvironmentVariable('VITALIA_047_KEY',$old,'Process')
             [Environment]::SetEnvironmentVariable('VITALIA_047_RESET_PROOF',$previousProof,'Process')
         }
+    }
+
+    if ($Accion -eq 'ActualizarAplicacion') {
+        if (!$hasVolume -or !$hasKey) {
+            throw 'No existe la evaluación 047 identificada. No se creó ni modificó ninguna base.'
+        }
+        Assert-VitaliaEvaluationResume $hasVolume $web
+        # Nunca ejecutar --prepare ni --replace-scenario durante una actualización.
+        # Verificar primero el volumen y su historial de migraciones.
+        Invoke-VitaliaDocker ($compose + @('up','-d','--no-build','--pull','never',
+            '--wait','--wait-timeout','120','postgres'))
+        $before = Invoke-VitaliaPrepare '--status' | Out-String | ConvertFrom-Json
+        if ($before.schema -ne 47 -or !$before.originVerified) {
+            throw 'La evaluación 047 no coincide con la instalación registrada. No se actualizó la aplicación.'
+        }
+        Push-Location (Join-Path $root 'apps\vitalia')
+        try {
+            & $flutterPath pub get
+            if ($LASTEXITCODE -ne 0) { throw 'Falló flutter pub get. No se modificó la base 047.' }
+            & $flutterPath build web --release --no-web-resources-cdn "--output=$web" `
+                --dart-define=VITALIA_SIL_MAIN_MODE=true --dart-define=VITALIA_API_SAME_ORIGIN=true `
+                --dart-define=VITALIA_EVALUATION_047=true
+            if ($LASTEXITCODE -ne 0) { throw 'Falló la compilación Flutter. No se modificó la base 047.' }
+        } finally { Pop-Location }
+        Invoke-VitaliaDocker ($compose + @('build','api'))
+        Invoke-VitaliaDocker ($compose + @('up','-d','--wait','--wait-timeout','120','api','web'))
+        $after = Invoke-VitaliaPrepare '--status' | Out-String | ConvertFrom-Json
+        if ($after.schema -ne 47 -or !$after.originVerified) {
+            throw 'No se pudo verificar el estado 047 tras actualizar la aplicación.'
+        }
+        Write-Host 'Web y API de Vitalia actualizadas. PostgreSQL 047 no fue reconstruido.'
+        Write-Host 'Ejecuta -Accion Verificar para comprobar los accesos.'
+        return
     }
 
     if ($Accion -eq 'ReemplazarEscenario') {

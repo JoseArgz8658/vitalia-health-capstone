@@ -64,7 +64,7 @@ void main() {
     expect(api.calls.length, 1);
     expect(api.calls.first.queryParameters['limit'], '20');
     expect(api.calls.first.queryParameters['offset'], '0');
-    expect(find.textContaining('100 resultados'), findsOneWidget);
+    expect(find.textContaining('100 pacientes registrados'), findsOneWidget);
     expect(find.text('Paciente'), findsNothing);
     expect(tester.takeException(), isNull);
 

@@ -389,7 +389,7 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
     console.log('Microsoft Edge: el operador consultó el evento real de la orden.');
     await click(button('Órdenes'),'Órdenes');
     assert.equal(await id('sil-upload-order').count(),0);
-    await click(page.getByText('Adjuntar informe autorizado',{exact:true}), 'Adjuntar informe autorizado');
+    await click(page.getByText('Cargar informe para revisión',{exact:true}), 'Cargar informe para revisión');
     await select('sil-upload-order');
     const choose=page.waitForEvent('filechooser');
     await click(button('Elegir archivo PDF (máx. 2 MiB)'),'Elegir archivo PDF');

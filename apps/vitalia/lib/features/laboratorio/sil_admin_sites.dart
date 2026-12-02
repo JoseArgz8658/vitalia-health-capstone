@@ -109,25 +109,25 @@ class _SilAdminSitesState extends State<SilAdminSites> {
           title: Text(site == null ? 'Nueva sede' : 'Editar sede'),
           scrollable: true,
           content: SizedBox(
-            width: 480,
+            width: 560,
             child: Form(
               key: key,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.business_outlined),
-                    title: Text(widget.labName),
-                    subtitle: const Text('Laboratorio principal al que pertenece la sede'),
-                  ),
-                  const SizedBox(height: 12),
+                  Row(children: [
+                    const Icon(Icons.business_outlined, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(widget.labName,
+                      style: Theme.of(context).textTheme.titleSmall)),
+                  ]),
+                  const SizedBox(height: 10),
                   TextFormField(
                     initialValue: values['name'],
                     decoration: const InputDecoration(
                       labelText: 'Nombre de la sede',
-                      hintText: 'Ej. Casa matriz o Sede Providencia',
+                      hintText: 'Casa matriz, Sede Norte…',
                     ),
                     onSaved: (value) => values['name'] = value!.trim(),
                     validator: (value) {
@@ -135,7 +135,7 @@ class _SilAdminSitesState extends State<SilAdminSites> {
                       return length >= 2 && length <= 120 ? null : 'Ingresa un nombre entre 2 y 120 caracteres.';
                     },
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 10),
                   DropdownButtonFormField<Map>(
                     initialValue: region,
                     isExpanded: true,
@@ -200,7 +200,17 @@ class _SilAdminSitesState extends State<SilAdminSites> {
                         validator: (value) {
                           final text = (value ?? '').trim();
                           if (field == 'address' && commune == null) return null;
-                          if (text.length < minimum || text.length > maximum) return 'Revisa este campo.';
+                          if (text.length < minimum || text.length > maximum) {
+                            return field == 'address'
+                                ? 'Ingresa una dirección de 3 a 200 caracteres.'
+                                : 'Revisa la extensión del campo.';
+                          }
+                          if (field == 'address' &&
+                              (!RegExp(r'[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]').hasMatch(text) ||
+                              !RegExp(r'\b\d{1,6}[A-Za-z]?\b|\bs\s*/?\s*n\b',
+                                  caseSensitive: false).hasMatch(text))) {
+                            return 'Indica calle y número (o s/n si corresponde).';
+                          }
                           if (field == 'phone' && text.isNotEmpty && !RegExp(r'^[+0-9 ()-]{5,32}$').hasMatch(text)) {
                             return 'Ingresa un teléfono válido.';
                           }
@@ -264,7 +274,7 @@ class _SilAdminSitesState extends State<SilAdminSites> {
           actions: [
             TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancelar')),
             FilledButton(
-              onPressed: () {
+              onPressed: checkingAddress ? null : () {
                 final form = key.currentState!;
                 if (!form.validate()) return;
                 form.save();
@@ -309,7 +319,7 @@ class _SilAdminSitesState extends State<SilAdminSites> {
 
   @override
   Widget build(BuildContext context) => SilWorkspaceSurface(
-    padding: const EdgeInsets.all(20),
+    padding: const EdgeInsets.all(14),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -325,7 +335,7 @@ class _SilAdminSitesState extends State<SilAdminSites> {
             ),
           ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 10),
         FutureBuilder<Map<String, dynamic>>(
           future: _sites,
           builder: (context, snapshot) {
@@ -360,7 +370,9 @@ class _SilAdminSitesState extends State<SilAdminSites> {
                 ),
                 for (final site in sites) ...[
                   ListTile(
-                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    visualDensity: VisualDensity.compact,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                     title: Wrap(
                       spacing: 10,
                       runSpacing: 4,
@@ -370,7 +382,7 @@ class _SilAdminSitesState extends State<SilAdminSites> {
                             style: Theme.of(context).textTheme.labelMedium),
                       ],
                     ),
-                    leading: const Icon(Icons.location_on_outlined),
+                    leading: const Icon(Icons.location_on_outlined, size: 20),
                     subtitle: Text([
                       [site['address'], site['commune'], site['region']].whereType<String>().join(', '),
                       [site['phone'], site['email']].whereType<String>().join(' · '),
