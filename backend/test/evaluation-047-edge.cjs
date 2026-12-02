@@ -201,6 +201,14 @@ async function verifyReportHistory(root, sessions, credentials, fixtures, newPat
   assert.ok(tail.reports.length>0);
   assert.ok(tail.reports.every(row=>Date.parse(row.publishedAt)<=Date.parse(first.reports.at(-1).publishedAt)));
   const older = tail.reports.at(-1);
+  // Recorrido real: las cifras de un informe publicado del paciente se leen
+  // de su PDF y nunca de una respuesta inventada por el modelo.
+  const values = await (await ask(patient,reportsPath+'/'+older.id+'/chat',200,
+    'POST',JSON.stringify({question:'¿Qué datos tengo?'}),json)).json();
+  assert.equal(values.response.source,'informe');
+  assert.match(values.response.answer,/Glucosa:\s*\d+(?:[.,]\d+)?\s*mg\/dL/i);
+  await ask(newPatient.token,reportsPath+'/'+older.id+'/chat',404,
+    'POST',JSON.stringify({question:'¿Qué datos tengo?'}),json);
   const found = await fetchReports({search:older.orderNumber});
   assert.deepEqual(found.reports.map(row=>row.id),[older.id]);
   const combined = await fetchReports({period:'30d',exam:'glicemia',laboratory:lab.displayName});
