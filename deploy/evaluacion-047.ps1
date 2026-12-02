@@ -1,14 +1,18 @@
 param(
-    [ValidateSet('Preflight','Preparar','Iniciar','Verificar','Credenciales','PersonalizarCredenciales','Documentos','Detener')]
+    [ValidateSet('Preflight','Preparar','Iniciar','Verificar','Credenciales','PersonalizarCredenciales','Documentos','Detener','ReemplazarEscenario')]
     [string]$Accion = 'Preflight',
     [string]$FlutterCommand = 'flutter',
     [string]$CorreoAdministrador,
     [string]$CorreoOperador,
     [string]$CorreoPaciente,
-    [switch]$NuevaSerie
+    [switch]$NuevaSerie,
+    [string]$Confirmacion
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Accion -eq 'ReemplazarEscenario' -and $Confirmacion -cne 'REEMPLAZAR SOLO 047') {
+    throw 'Para reemplazar todos los datos de 047 indica -Confirmacion "REEMPLAZAR SOLO 047".'
+}
 if ($NuevaSerie -and $Accion -ne 'Documentos') { throw '-NuevaSerie requiere -Accion Documentos.' }
 if ($Accion -eq 'PersonalizarCredenciales' -and
     (!$CorreoAdministrador -or !$CorreoOperador -or !$CorreoPaciente)) {
@@ -134,7 +138,7 @@ try {
     $listening = @(Get-NetTCPConnection -State Listen -LocalPort 5173 -ErrorAction SilentlyContinue).Count -gt 0
     Assert-VitaliaEvaluationPort $listening $ownedWeb
 
-    if ($Accion -in @('Preflight','Preparar')) {
+    if ($Accion -in @('Preflight','Preparar','ReemplazarEscenario')) {
         # En Windows, Get-Command flutter puede devolver flutter.bat y flutter
         # (script Unix). Seleccionar un único ejecutable, preferentemente .bat.
         $flutterCandidates = @(Get-Command $FlutterCommand -CommandType Application -ErrorAction SilentlyContinue)
@@ -151,10 +155,14 @@ try {
     function Invoke-VitaliaPrepare([string]$Command, [string]$Payload = '') {
         # El contenedor efímero recibe la clave solo para inicializar o verificar.
         $old = $env:VITALIA_047_KEY
+        $previousProof = $env:VITALIA_047_RESET_PROOF
         try {
             $env:VITALIA_047_KEY = $key
+            if ($Command -eq '--replace-scenario') {
+                $env:VITALIA_047_RESET_PROOF = 'REEMPLAZAR_047_' + $instance
+            }
             $arguments = $compose + @('run','--rm','--no-deps','-T','-e','VITALIA_047_KEY',
-                '-e','VITALIA_047_INSTANCE','prepare',$Command)
+                '-e','VITALIA_047_INSTANCE','-e','VITALIA_047_RESET_PROOF','prepare',$Command)
             if ($Command -eq '--custom-credentials') {
                 $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Payload))
                 Invoke-VitaliaDocker $arguments -StandardInput $encoded
@@ -163,7 +171,50 @@ try {
             }
         } finally {
             [Environment]::SetEnvironmentVariable('VITALIA_047_KEY',$old,'Process')
+            [Environment]::SetEnvironmentVariable('VITALIA_047_RESET_PROOF',$previousProof,'Process')
         }
+    }
+
+    if ($Accion -eq 'ReemplazarEscenario') {
+        if (!$hasVolume -or !$hasKey) {
+            throw 'No existe una evaluación 047 identificada. Para una nueva instalación usa Preparar.'
+        }
+        # Solo detiene los dos servicios del proyecto dedicado. Nunca hace
+        # docker compose down -v ni borra los volúmenes de Vitalia principal.
+        Invoke-VitaliaDocker ($compose + @('stop','web','api'))
+        Push-Location (Join-Path $root 'apps\vitalia')
+        try {
+            & $flutterPath pub get
+            if ($LASTEXITCODE -ne 0) { throw 'Falló flutter pub get. No se modificaron los datos 047.' }
+            & $flutterPath build web --release --no-web-resources-cdn "--output=$web" `
+                --dart-define=VITALIA_SIL_MAIN_MODE=true --dart-define=VITALIA_API_SAME_ORIGIN=true `
+                --dart-define=VITALIA_EVALUATION_047=true
+            if ($LASTEXITCODE -ne 0) { throw 'Falló la compilación Flutter. No se modificaron los datos 047.' }
+        } finally { Pop-Location }
+        Invoke-VitaliaDocker ($compose + @('build','api'))
+        Invoke-VitaliaDocker ($compose + @('up','-d','--no-build','--pull','never',
+            '--wait','--wait-timeout','120','postgres'))
+        $result = Invoke-VitaliaPrepare '--replace-scenario' | Out-String | ConvertFrom-Json
+        if ($result.schema -ne 47 -or !$result.originVerified -or
+            @($result.inventory | Where-Object { $_.matched -ne $_.expected }).Count -gt 0) {
+            throw 'La reconstrucción 047 no coincidió con el inventario autorizado.'
+        }
+        # Se conservan los tres accesos personalizados cifrados de esta
+        # instalación; no se restauran ni se reutilizan los usuarios v1.
+        $access = Get-VitaliaPersonalizedAccess
+        if ($access) {
+            $payload = ConvertTo-Json -InputObject $access -Depth 4 -Compress
+            $personalized = Invoke-VitaliaPrepare '--custom-credentials' $payload |
+                Out-String | ConvertFrom-Json
+            if (!$personalized.personalized -or $personalized.accounts -ne 3) {
+                throw 'La reconstrucción fue válida, pero no se pudieron restituir los tres accesos personalizados.'
+            }
+        }
+        Invoke-VitaliaDocker ($compose + @('up','-d','--no-build','--pull','never',
+            '--wait','--wait-timeout','120','api','web'))
+        Write-Host 'Escenario 047 reemplazado: 2 laboratorios, 4 sedes, 7 operadores, 20 pacientes y 100 órdenes.'
+        Write-Host 'Los datos anteriores de 047 se eliminaron. PostgreSQL 046 no fue modificado.'
+        return
     }
 
     if ($Accion -eq 'Preparar') {

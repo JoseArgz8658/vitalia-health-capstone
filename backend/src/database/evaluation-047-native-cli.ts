@@ -12,6 +12,7 @@ interface Input {
   key: string;
   state: string;
   admin?: { user: string; password: string };
+  replaceConfirmation?: string;
 }
 
 async function main(command: string, input: Input) {
@@ -57,6 +58,9 @@ async function main(command: string, input: Input) {
   }
   return runEvaluation(command, {
     ...runtime, PGUSER: nativeOwner, PGPASSWORD: derive('native-owner'), VITALIA_047_KEY: key,
+    VITALIA_047_RESET_PROOF:command==='--replace-scenario' &&
+      input.replaceConfirmation==='REEMPLAZAR SOLO 047'
+      ? 'REEMPLAZAR_047_'+instance : undefined,
   });
 }
 

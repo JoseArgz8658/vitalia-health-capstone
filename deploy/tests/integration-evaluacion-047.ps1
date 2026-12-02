@@ -146,4 +146,41 @@ if (!$fixtureBody.Contains($custom.paciente.email)) {
     throw 'El PDF ficticio no usa el correo actual del paciente.'
 }
 Write-Host 'Accesos personalizados: tres roles verificados, historial preservado y PDF coherente.'
+# La reconstrucción se limita al proyecto 047, elimina las cuentas creadas
+# durante el ensayo y no modifica el volumen simulado de PostgreSQL 046.
+Invoke-CheckDocker ($compose + @('stop','web','api'))
+$denied = $false
+try { $null = Invoke-CheckDocker ($prepare + @('--replace-scenario')) }
+catch { $denied = $true }
+if (!$denied) { throw 'Se permitió reconstruir 047 sin autorización explícita.' }
+$originalProof = $env:VITALIA_047_RESET_PROOF
+try {
+    $env:VITALIA_047_RESET_PROOF = 'REEMPLAZAR_047_' + $env:VITALIA_047_INSTANCE
+    $reset = $compose + @('run','--rm','--no-deps','-T',
+        '-e','VITALIA_047_KEY','-e','VITALIA_047_INSTANCE',
+        '-e','VITALIA_047_RESET_PROOF','prepare','--replace-scenario')
+    $rebuild = Invoke-CheckDocker $reset | Out-String | ConvertFrom-Json
+} finally {
+    [Environment]::SetEnvironmentVariable('VITALIA_047_RESET_PROOF',$originalProof,'Process')
+}
+if ($rebuild.schema -ne 47 -or !$rebuild.originVerified -or
+    @($rebuild.inventory | Where-Object { $_.expected -ne $_.matched }).Count -ne 0) {
+    throw 'La reconstrucción 047 no generó el inventario exacto.'
+}
+$afterCustom = Invoke-CheckDocker ($prepare + @('--status')) | Out-String | ConvertFrom-Json
+if ($afterCustom.schema -ne 47 -or !$afterCustom.originVerified) {
+    throw 'No se conservó la marca privada del escenario 047.'
+}
+$previousAccount = Invoke-CheckDocker ($compose + @('exec','-T','postgres',
+    'psql','-U','vitalia_eval047','-d','vitalia_evaluacion_047','-At','-c',
+    "SELECT count(*) FROM public.vitalia_accounts WHERE email='$registrationEmail'"))
+if ($previousAccount -ne '0') { throw 'Persistió una cuenta de evaluación anterior tras reconstruir 047.' }
+$legacyReadOnly = "$legacyMount,readonly"
+$sentinel = Invoke-CheckDocker @('run','--rm','--mount',$legacyReadOnly,
+    'postgres:16.15-bookworm','cat','/legacy/test-sentinel')
+if ($sentinel -cne 'certificado-046') { throw 'La reconstrucción 047 afectó al volumen 046.' }
+Invoke-CheckDocker ($compose + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','api','web'))
+$afterResetCredentials = Invoke-CheckDocker ($prepare + @('--credentials')) | Out-String | ConvertFrom-Json
+Test-VitaliaEvaluationAccess $afterResetCredentials -InitialDataset
+Write-Host 'Reemplazo de carga 047: transacción, autorización, 20 pacientes y aislamiento 046 verificados.'
 Write-Host 'Compose 047: volumen 046 separado, carga repetible, 20 pacientes, 7 operadores, 4 sedes, 100 órdenes, PDF y sesiones verificados.'

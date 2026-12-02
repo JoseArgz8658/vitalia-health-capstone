@@ -70,6 +70,71 @@ export function validateEvaluationAccess(input:unknown){
   return parsed.data;
 }
 
+
+// Reconstruir únicamente la base 047 ya identificada por su marca privada.
+// Este procedimiento elimina todos los datos 047 existentes, no los de 046.
+function legacySeedId(key:string) {
+  const h=createHash('sha256').update('vitalia-showcase-v1:'+key).digest('hex');
+  return [h.slice(0,8),h.slice(8,12),'4'+h.slice(13,16),
+    '8'+h.slice(17,20),h.slice(20,32)].join('-');
+}
+function currentSeedId(key:string) {
+  const h=createHash('sha256').update('vitalia-showcase-v2:'+key).digest('hex');
+  return [h.slice(0,8),h.slice(8,12),'4'+h.slice(13,16),
+    '8'+h.slice(17,20),h.slice(20,32)].join('-');
+}
+
+async function initializeEvaluation(tx:PoolClient,plan:Awaited<ReturnType<typeof readPlan>>,
+  instance:string,passwords:{administrator:string;operator:string;patient:string},native:boolean) {
+  await tx.query(`CREATE TABLE public.vitalia_schema_migrations (
+    version text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
+  for (const entry of plan) {
+    await tx.query(entry.sql);
+    await tx.query('INSERT INTO public.vitalia_schema_migrations(version,checksum) VALUES($1,$2)',
+      [entry.version,entry.checksum]);
+  }
+  await tx.query(`CREATE TABLE ${table} (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+    instance_id text NOT NULL CHECK(length(instance_id)=32))`);
+  await tx.query(`INSERT INTO ${table}(instance_id) VALUES($1)`,[instance]);
+  await tx.query(`INSERT INTO public.vitalia_accounts(id,email,password_hash,role_code)
+    VALUES($1,$2,$3,'administrador')`,[administratorId,administratorEmail,await hashPassword(passwords.administrator)]);
+  await seed(tx,administratorId,passwords);
+  if(native)await grantNativeAppAccess(tx);
+}
+
+async function verifyResetBoundary(tx:PoolClient,instance:string,
+  plan:Awaited<ReturnType<typeof readPlan>>) {
+  const marker=await tx.query<{instance_id:string}>(`SELECT instance_id FROM ${table} WHERE singleton`);
+  if(marker.rows.length!==1||marker.rows[0].instance_id!==instance) {
+    throw new Error('La base 047 pertenece a otra instalación. No se borró ningún registro.');
+  }
+  await verifyHistory(tx,plan);
+  const otherSchemas=await tx.query<{count:number}>(`SELECT count(*)::int AS count
+    FROM pg_namespace WHERE nspname NOT IN ('public','information_schema')
+      AND left(nspname,3)<>'pg_'`);
+  if(otherSchemas.rows[0].count!==0) {
+    throw new Error('La base contiene esquemas adicionales. No se reemplazó el escenario.');
+  }
+  const active=await tx.query<{count:number}>(`SELECT count(*)::int AS count FROM pg_stat_activity
+    WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type='client backend'`);
+  if(active.rows[0].count!==0) {
+    throw new Error('Hay otras conexiones activas en 047. Detén la aplicación de evaluación antes de reconstruir.');
+  }
+  const ids=[legacySeedId('lab:0'),legacySeedId('audit:lab:0'),
+    legacySeedId('lab:1'),legacySeedId('audit:lab:1'),
+    currentSeedId('lab:0'),currentSeedId('audit:lab:0'),
+    currentSeedId('lab:1'),currentSeedId('audit:lab:1')];
+  const provenance=await tx.query<{n:number}>(`SELECT count(*)::int AS n FROM public.vitalia_sil_main_audit
+    WHERE (lab_id,id) IN (($1::uuid,$2::uuid),($3::uuid,$4::uuid),
+                          ($5::uuid,$6::uuid),($7::uuid,$8::uuid))
+      AND action='laboratory_created'
+      AND details='{"showcase":true,"origin":"synthetic_seed"}'::jsonb`,ids);
+  if(provenance.rows[0].n!==2) {
+    throw new Error('No se pudo demostrar el origen de la carga sintética 047. No se borró ningún registro.');
+  }
+}
+
 export async function runEvaluation(command: string, env: NodeJS.ProcessEnv, input?: unknown) {
   const config = readDatabaseConfig(env);
   const key = env.VITALIA_047_KEY ?? '';
@@ -78,11 +143,15 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv, inp
   const expectedRole = native ? nativeOwner : owner;
   const validTarget = native ? config.host === '127.0.0.1'
     : env.VITALIA_RUNTIME === 'container' && config.host === 'postgres' && config.port === 5432;
-  if (!['--prepare', '--status', '--credentials', '--fixtures', '--custom-credentials'].includes(command) ||
+  if (!['--prepare', '--status', '--credentials', '--fixtures', '--custom-credentials', '--replace-scenario'].includes(command) ||
       (command==='--custom-credentials' && native) ||
       env.VITALIA_SIL_MAIN_MODE !== 'YES' || !validTarget ||
       config.database !== database || config.user !== expectedRole || !isEvaluationInstance(instance)) {
     throw new Error('Se requiere la configuración dedicada de Vitalia evaluación 047.');
+  }
+  if (command==='--replace-scenario' &&
+      env.VITALIA_047_RESET_PROOF!=='REEMPLAZAR_047_'+instance) {
+    throw new Error('La reconstrucción requiere confirmación explícita para esta instalación 047.');
   }
   const { instance: marker, derive } = evaluationSecrets(key);
   if (!timingSafeEqual(Buffer.from(marker), Buffer.from(instance))) {
@@ -100,7 +169,7 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv, inp
   try {
     const tx = await pool.connect();
     try {
-      await tx.query(['--prepare','--custom-credentials'].includes(command) ? 'BEGIN' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      await tx.query(['--prepare','--custom-credentials','--replace-scenario'].includes(command) ? 'BEGIN' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
       await tx.query("SET LOCAL lock_timeout = '5s'");
       await tx.query("SELECT pg_advisory_xact_lock(hashtext('vitalia-evaluacion-047'))");
       if (native) await verifyNativeIdentity(tx, instance, nativeOwner);
@@ -112,23 +181,17 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv, inp
       if (info.name !== database || info.actor !== expectedRole) {
         throw new Error('Conexión de PostgreSQL fuera del entorno de evaluación.');
       }
-      if (!info.marker) {
+      if(command==='--replace-scenario') {
+        if(!info.marker)throw new Error('El escenario 047 no existe. Ejecuta Preparar, no reconstruir.');
+        await verifyResetBoundary(tx,instance,plan);
+        // DROP/CREATE y la carga nueva ocurren en UNA transacción. Cualquier error
+        // revierte todo, incluida la carga anterior y su auditoría.
+        await tx.query('DROP SCHEMA public CASCADE');
+        await tx.query('CREATE SCHEMA public');
+        await initializeEvaluation(tx,plan,instance,passwords,native);
+      } else if (!info.marker) {
         if (command !== '--prepare' || !info.empty) throw new Error('La base no está vacía o no tiene la marca de evaluación.');
-        await tx.query(`CREATE TABLE public.vitalia_schema_migrations (
-          version text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
-        for (const entry of plan) {
-          await tx.query(entry.sql);
-          await tx.query('INSERT INTO public.vitalia_schema_migrations(version,checksum) VALUES($1,$2)',
-            [entry.version,entry.checksum]);
-        }
-        await tx.query(`CREATE TABLE ${table} (
-          singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
-          instance_id text NOT NULL CHECK(length(instance_id)=32))`);
-        await tx.query(`INSERT INTO ${table}(instance_id) VALUES($1)`,[instance]);
-        await tx.query(`INSERT INTO public.vitalia_accounts(id,email,password_hash,role_code)
-          VALUES($1,$2,$3,'administrador')`,[administratorId,administratorEmail,await hashPassword(passwords.administrator)]);
-        await seed(tx,administratorId,passwords);
-        if (native) await grantNativeAppAccess(tx);
+        await initializeEvaluation(tx,plan,instance,passwords,native);
       } else {
         const stored = (await tx.query<{instance_id:string}>(`SELECT instance_id FROM ${table}`)).rows;
         if (stored.length !== 1 || stored[0].instance_id !== instance) {

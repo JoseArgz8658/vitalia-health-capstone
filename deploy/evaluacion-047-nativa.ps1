@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidateSet('Preflight','Preparar','Iniciar','Verificar','Credenciales','Documentos','Detener')]
+    [ValidateSet('Preflight','Preparar','Iniciar','Verificar','Credenciales','Documentos','Detener','ReemplazarEscenario')]
     [string]$Accion = 'Preflight',
     [ValidateRange(1,65535)][int]$PuertoPostgres = 5432,
     [ValidateRange(1,65535)][int]$PuertoWeb = 5173,
@@ -7,10 +7,14 @@
     [string]$PsqlCommand = 'psql',
     [pscredential]$CredencialPostgres,
     [switch]$NoAbrir,
-    [switch]$NuevaSerie
+    [switch]$NuevaSerie,
+    [string]$Confirmacion
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Accion -eq 'ReemplazarEscenario' -and $Confirmacion -cne 'REEMPLAZAR SOLO 047') {
+    throw 'La reconstrucción de todos los registros 047 requiere -Confirmacion "REEMPLAZAR SOLO 047".'
+}
 if ($NuevaSerie -and $Accion -ne 'Documentos') { throw '-NuevaSerie requiere -Accion Documentos.' }
 if ($env:OS -ne 'Windows_NT' -or !$env:LOCALAPPDATA) { throw 'Se requiere Windows y una sesión de usuario local.' }
 . (Join-Path $PSScriptRoot 'verificar-evaluacion-047.ps1')
@@ -89,6 +93,7 @@ function Invoke-EvaluationNative([string]$Command, $Admin = $null, [string]$Comm
     if ($Admin) {
         $payload.admin = @{ user = $Admin.UserName; password = $Admin.GetNetworkCredential().Password }
     }
+    if ($Command -eq '--replace-scenario') { $payload.replaceConfirmation = $Confirmacion }
     $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($payload | ConvertTo-Json -Compress)))
     (Invoke-CleanNative { $encoded | & $node.Source $CommandPath $Command }) | ConvertFrom-Json
 }
@@ -184,8 +189,8 @@ try {
         throw 'Se requiere Node.js 22 o posterior.'
     }
     $url = "http://127.0.0.1:$PuertoWeb"
-    if ($Accion -in @('Preflight','Preparar','Iniciar','Verificar')) { Test-WebPort }
-    if ($Accion -in @('Preflight','Preparar')) {
+    if ($Accion -in @('Preflight','Preparar','Iniciar','Verificar','ReemplazarEscenario')) { Test-WebPort }
+    if ($Accion -in @('Preflight','Preparar','ReemplazarEscenario')) {
         $npm = Get-Command npm.cmd -CommandType Application | Select-Object -First 1
         $flutter = Get-Command $FlutterCommand -CommandType Application | Select-Object -First 1
         $null = Resolve-Edge
@@ -201,7 +206,10 @@ try {
             Write-Host "Preflight correcto. PostgreSQL 16 local en $PuertoPostgres. Web: $url."
             return
         }
-        if (Get-OwnedProcess) { throw 'Detén la evaluación nativa antes de recompilar.' }
+        if ($Accion -eq 'ReemplazarEscenario' -and !(Test-Path -LiteralPath $settingsFile -PathType Leaf)) {
+            throw 'No existe una instalación 047 identificada. Ejecuta Preparar primero.'
+        }
+        if (Get-OwnedProcess) { throw 'Detén la evaluación nativa antes de reconstruir.' }
         $candidate = Join-Path $state ('preparando-' + [guid]::NewGuid().ToString('N'))
         $candidateBackend = Join-Path $candidate 'backend'
         $candidateFlutter = Join-Path $candidate 'flutter'
@@ -240,7 +248,8 @@ try {
                     pgPort = $PuertoPostgres; webPort = $PuertoWeb
                 }
             }
-            $result = Invoke-EvaluationNative '--prepare' $CredencialPostgres (Join-Path $candidate $cliRelative)
+            $command = if ($Accion -eq 'ReemplazarEscenario') { '--replace-scenario' } else { '--prepare' }
+            $result = Invoke-EvaluationNative $command $CredencialPostgres (Join-Path $candidate $cliRelative)
             if ($result.schema -ne 47 -or !$result.originVerified) { throw 'No se pudo verificar la carga 047.' }
             $previous = "$candidate-anterior"
             if (Test-Path -LiteralPath $runtime) { [IO.Directory]::Move($runtime, $previous) }
@@ -253,7 +262,12 @@ try {
         } finally {
             if (Test-Path -LiteralPath $candidate) { Remove-Item -LiteralPath $candidate -Recurse }
         }
-        Write-Host "Evaluación 047 preparada en PostgreSQL local. Para abrirla ejecuta Iniciar ($url)."
+        if ($Accion -eq 'ReemplazarEscenario') {
+            Write-Host 'Escenario 047 reconstruido: 2 laboratorios, 4 sedes, 7 operadores, 20 pacientes y 100 órdenes.'
+            Write-Host 'Los registros anteriores de 047 se eliminaron. Las otras bases PostgreSQL permanecen sin cambios.'
+        } else {
+            Write-Host "Evaluación 047 preparada en PostgreSQL local. Para abrirla ejecuta Iniciar ($url)."
+        }
         return
     }
 

@@ -16,14 +16,14 @@ aprobado en una carpeta de trabajo separada de la instalación vigente.
 Desde la raíz del repositorio puedes crearla sin cambiar tu rama local:
 
 ```powershell
-git fetch origin feat/sil-integracion-entrega
-git worktree add --detach ..\vitalia-presentacion FETCH_HEAD
-Set-Location ..\vitalia-presentacion
+git fetch origin develop
+git switch develop
+git pull --ff-only origin develop
 git rev-parse --short HEAD
 ```
 
-Compara el commit mostrado con el aprobado en el
-[PR #63](https://github.com/JoseArgz8658/vitalia-health-capstone/pull/63).
+Compara el commit mostrado con el último commit aprobado en
+[develop](https://github.com/JoseArgz8658/vitalia-health-capstone/tree/develop).
 La web compilada y la clave del escenario se guardan en
 `%LOCALAPPDATA%\Vitalia\Evaluacion047`; el `.env` original queda fuera de la
 configuración de evaluación.
@@ -64,13 +64,36 @@ historial de una instalación desde cero, sin el asiento legado 012 de una base
 histórica. En ejecuciones siguientes verifica el marcador, los checksums y el
 inventario, y conserva el escenario y las credenciales.
 
-**Compatibilidad de la carga:** la versión compacta usa identificadores de seed v2.
-Una instalación 047 con carga v1 no se convierte ni se borra de forma implícita:
-la preparación la rechaza con un mensaje de conservación de datos. Para disponer
-del nuevo escenario se necesita una instalación dedicada vacía, identificada
-por el preflight; no apuntes el instalador a los volúmenes ni a PostgreSQL 046.
-La migración conservadora de un 047 usado requiere revisar sus vínculos y
-operaciones posteriores antes de archivar la carga anterior.
+**Carga compacta v2.** `Preparar` no borra datos existentes; ante una
+evaluación 047 con carga v1 exige una acción de reemplazo explícita.
+
+### Sustituir los 132 pacientes anteriores por los 20 aprobados
+
+Desde el checkout actualizado de `develop`, con Docker Desktop iniciado y
+después de comprobar que el proyecto corresponde a la evaluación 047:
+
+```powershell
+.\deploy\evaluacion-047.ps1 -Accion Preflight
+.\deploy\evaluacion-047.ps1 -Accion ReemplazarEscenario -Confirmacion 'REEMPLAZAR SOLO 047'
+.\deploy\evaluacion-047.ps1 -Accion Verificar
+.\deploy\evaluacion-047.ps1 -Accion Documentos -NuevaSerie
+```
+
+**Esta acción elimina todos los datos previos de la base dedicada 047**
+(pacientes, operadores, órdenes, informes, auditorías, activaciones y cuentas
+agregadas en ensayos) y reconstruye su contenido en una transacción.
+**No conserva los 132 pacientes ni las 660 órdenes anteriores**. Genera
+2 laboratorios, 4 sedes, 7 operadores, 20 pacientes, 100 órdenes,
+12 solicitudes pendientes y 66 informes publicados. No toca el volumen
+principal ni la base 046, ni borra el volumen dedicado de 047.
+
+Se conserva la clave DPAPI de la evaluación; si se configuraron accesos
+personalizados para administrador, operador y paciente con el instalador
+Docker, se restablecen después de generar las cuentas nuevas. Las sesiones
+anteriores caducan al eliminarse. El reemplazo comprueba identidad del
+volumen, marcador de instancia y procedencia del seed antes de borrar;
+bloquea instalaciones ajenas, esquemas adicionales o conexiones concurrentes.
+Si la transacción falla, PostgreSQL conserva los registros originales.
 
 La verificación comprueba salud, web, acceso autenticado, filtros, paginación,
 descarga de PDF y comparación descriptiva. Si falla, conserva el volumen y el

@@ -72,7 +72,10 @@ async function registerInEdge(browser, email, root = tlsRoot) {
     // Flutter Web conserva el mensaje de validación en el árbol semántico
     // aunque el navegador no lo marque como visible durante el reflujo del formulario.
     const validation = page.getByText('Usa un correo ficticio @example.invalid.', {exact:true});
-    await validation.waitFor({state:'attached'});
+    // Flutter puede exponer el mismo aviso como texto visual y semántico.
+    // Seleccionar la primera coincidencia evita una infracción de modo estricto
+    // de Playwright cuando ambas representaciones están adjuntas.
+    await validation.first().waitFor({state:'attached'});
     assert.ok(await validation.count() > 0, 'El dominio de evaluación debe rechazarse antes del envío');
 
     stage = 'completar el formulario con un correo ficticio';
