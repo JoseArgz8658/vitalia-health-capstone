@@ -184,3 +184,82 @@ $afterResetCredentials = Invoke-CheckDocker ($prepare + @('--credentials')) | Ou
 Test-VitaliaEvaluationAccess $afterResetCredentials -InitialDataset
 Write-Host 'Reemplazo de carga 047: transacción, autorización, 20 pacientes y aislamiento 046 verificados.'
 Write-Host 'Compose 047: volumen 046 separado, carga repetible, 20 pacientes, 7 operadores, 4 sedes, 100 órdenes, PDF y sesiones verificados.'
+
+# Ensayo 048 en el mismo volumen sintético, únicamente en el runner descartable.
+# No se toca la instalación local ni se autoriza la migración de datos del usuario.
+Invoke-CheckDocker ($compose + @('stop','web','api'))
+$upgrade = $compose + @('run','--rm','--no-deps','-T','-e','VITALIA_047_KEY',
+    '-e','VITALIA_047_INSTANCE','--entrypoint','node','prepare','dist/database/evaluation-048-upgrade.js')
+$preflight048 = Invoke-CheckDocker ($upgrade + @('--status')) | Out-String | ConvertFrom-Json
+if ($preflight048.schema -ne 47 -or $preflight048.changed) { throw 'Preflight 048 incorrecto.' }
+$denied048 = $false
+try { $null = Invoke-CheckDocker ($upgrade + @('--apply')) }
+catch { $denied048 = $true }
+if (!$denied048) { throw '048 se aplicó sin autorización.' }
+$ciDump = '/tmp/vitalia-047-ci-only.dump'
+$ownerArgs = $compose + @('exec','-T','postgres')
+try {
+    # Evidencia real del requisito de respaldo, solo con datos sintéticos en CI.
+    Invoke-CheckDocker ($ownerArgs + @('pg_dump','-U','vitalia_eval047','-d','vitalia_evaluacion_047','-Fc','-f',$ciDump))
+    $null = Invoke-CheckDocker ($ownerArgs + @('pg_restore','--list',$ciDump))
+    $digest = (Invoke-CheckDocker ($ownerArgs + @('sha256sum',$ciDump)) | Out-String).Trim().Split(' ')[0]
+    if ($digest -cnotmatch '^[a-f0-9]{64}$') { throw 'No se obtuvo huella del archivo sintético.' }
+    $env:VITALIA_MAIN_SIL_APPLY = 'CONFIRMED_AFTER_ISOLATED_TEST'
+    $env:VITALIA_MAIN_BACKUP_SHA256 = $digest
+    $env:VITALIA_048_UPGRADE_PROOF = 'ACTUALIZAR_048_' + $env:VITALIA_047_INSTANCE
+    $apply048 = $compose + @('run','--rm','--no-deps','-T','-e','VITALIA_047_KEY',
+        '-e','VITALIA_047_INSTANCE','-e','VITALIA_MAIN_SIL_APPLY','-e','VITALIA_MAIN_BACKUP_SHA256',
+        '-e','VITALIA_048_UPGRADE_PROOF','--entrypoint','node','prepare','dist/database/evaluation-048-upgrade.js')
+    $applied = Invoke-CheckDocker ($apply048 + @('--apply')) | Out-String | ConvertFrom-Json
+    if ($applied.schema -ne 48 -or !$applied.changed -or !$applied.verified) {
+        throw 'Actualización sintética a 048 incorrecta.'
+    }
+    $confirmed = Invoke-CheckDocker ($upgrade + @('--status')) | Out-String | ConvertFrom-Json
+    if ($confirmed.schema -ne 48 -or $confirmed.changed -or !$confirmed.verified) {
+        throw 'El historial 048 no se conservó.'
+    }
+} finally {
+    foreach ($variable in @('VITALIA_MAIN_SIL_APPLY','VITALIA_MAIN_BACKUP_SHA256','VITALIA_048_UPGRADE_PROOF')) {
+        [Environment]::SetEnvironmentVariable($variable,$null,'Process')
+    }
+    $null = Invoke-CheckDocker ($ownerArgs + @('rm','-f',$ciDump))
+}
+
+$env:VITALIA_048_API_PASSWORD = & node -e "process.stdout.write(require('crypto').createHmac('sha256',Buffer.from(process.env.VITALIA_047_KEY,'hex')).update('vitalia-evaluacion-047:048-api').digest('hex'))"
+$env:VITALIA_048_WORKER_PASSWORD = & node -e "process.stdout.write(require('crypto').createHmac('sha256',Buffer.from(process.env.VITALIA_047_KEY,'hex')).update('vitalia-evaluacion-047:048-worker').digest('hex'))"
+$runtime048 = $compose + @('-f','compose.evaluacion-048.yaml')
+try {
+    Invoke-CheckDocker ($runtime048 + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','api','web'))
+    Test-VitaliaEvaluationAccess $afterResetCredentials -InitialDataset
+    # Conexiones SCRAM reales, no SET ROLE ni adaptadores de transacción.
+    $checkRoles = @'
+const assert=require('node:assert/strict');
+const {Pool}=require('pg');
+const {verifyEvaluation048Role}=require('./dist/database/evaluation-048-access');
+const api=new Pool();
+const worker=new Pool({user:'vitalia_eval048_worker',password:process.env.VITALIA_048_WORKER_PASSWORD});
+async function main(){
+  await verifyEvaluation048Role(api,'vitalia_eval048_api');
+  await verifyEvaluation048Role(worker,'vitalia_eval048_worker');
+  await api.query('SELECT * FROM public.vitalia_sil_main_pending_admissions LIMIT 1');
+  await worker.query('SELECT id,email FROM public.vitalia_accounts LIMIT 1');
+  await assert.rejects(api.query('DELETE FROM public.vitalia_sil_main_audit WHERE false'),{code:'42501'});
+  await assert.rejects(api.query('CREATE TABLE public.forbidden_ci_048(id int)'),{code:'42501'});
+  await assert.rejects(api.query('SELECT * FROM public.vitalia_sil_main_claim_notices(1)'),{code:'42501'});
+  await assert.rejects(worker.query('SELECT password_hash FROM public.vitalia_accounts LIMIT 1'),{code:'42501'});
+  await assert.rejects(worker.query('SELECT pdf_data FROM public.vitalia_sil_main_reports LIMIT 1'),{code:'42501'});
+  await assert.rejects(worker.query('SELECT * FROM public.vitalia_sil_main_pending_admissions'),{code:'42501'});
+}
+main().catch(()=>{console.error('Falló la comprobación de roles 048.');process.exitCode=1;})
+.finally(async()=>{await api.end();await worker.end();});
+'@
+    $checkRoles | & docker @runtime048 exec -T api node -
+    if ($LASTEXITCODE -ne 0) { throw 'Fallaron las conexiones restringidas 048.' }
+    Invoke-CheckDocker ($runtime048 + @('stop','web','api','postgres'))
+    Invoke-CheckDocker ($runtime048 + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','api','web'))
+    Test-VitaliaEvaluationAccess $afterResetCredentials -InitialDataset
+    Write-Host '048: actualización sintética, cuatro accesos, historial, PDF, restricciones y reinicio verificados.'
+} finally {
+    [Environment]::SetEnvironmentVariable('VITALIA_048_API_PASSWORD',$null,'Process')
+    [Environment]::SetEnvironmentVariable('VITALIA_048_WORKER_PASSWORD',$null,'Process')
+}
