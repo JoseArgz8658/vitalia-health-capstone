@@ -166,6 +166,9 @@ void main() {
     expect(queries.last['offset'], '10');
     expect(find.text('54 informes · Página 2'), findsOneWidget);
     final dropdowns = find.byType(DropdownButtonFormField<String>);
+    expect(dropdowns, findsNothing);
+    await tap(find.text('Filtros'));
+    expect(dropdowns, findsWidgets);
     await tap(dropdowns.at(0));
     await tap(find.text('Últimos 90 días').last);
     await tap(dropdowns.at(1));

@@ -23,7 +23,7 @@ class SilPatientReportValues extends StatelessWidget {
                 children: [
                   SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
                   SizedBox(width: 12),
-                  Flexible(child: Text('Leyendo los valores del informe publicado…')),
+                  Flexible(child: Text('Cargando resultados…')),
                 ],
               ),
             ),
@@ -61,7 +61,7 @@ class SilPatientReportValues extends StatelessWidget {
                   Icon(Icons.biotech_outlined, color: colors.primary),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text('Resultados detectados en tu informe',
+                    child: Text('Tus resultados',
                         style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                   ),
                 ],
@@ -115,7 +115,7 @@ class SilPatientReportValues extends StatelessWidget {
                 ),
               const SizedBox(height: 10),
               Text(
-                'Valores extraídos del PDF publicado. Confirma las cifras con el informe original; esta vista no entrega diagnósticos ni clasifica resultados.',
+                'Datos extraídos del PDF. Confírmalos en el original. Esta vista no entrega diagnósticos ni clasifica resultados.',
                 style: theme.textTheme.bodySmall,
               ),
             ],

@@ -21,7 +21,7 @@ void main() {
       home: Scaffold(body: SilPatientReportValues(overview: Future.value(data))),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('Resultados detectados en tu informe'), findsOneWidget);
+    expect(find.text('Tus resultados'), findsOneWidget);
     expect(find.text('Glucosa'), findsOneWidget);
     expect(find.text('102,5 mg/dL'), findsOneWidget);
     expect(find.text('HbA1c'), findsOneWidget);
