@@ -143,7 +143,7 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv, inp
           'La instalación 047 contiene un escenario anterior o una carga de origen no verificable. '+
           'Se conservaron todos sus registros; no se actualiza ni elimina automáticamente. '+
           'Para utilizar el inventario 047 compacto, prepara una instalación dedicada vacía y verificada.');
-        throw new Error('Faltan registros originales de evaluación. Revisa el inventario: +
+        throw new Error('Faltan registros originales de evaluación. Revisa el inventario: '+
           missing.map(item=>item.table).join(', '));
       }
       if (customAccess) {
