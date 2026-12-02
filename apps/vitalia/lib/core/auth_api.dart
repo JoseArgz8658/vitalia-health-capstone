@@ -1925,6 +1925,10 @@ class AuthApi {
   Future<Map<String, dynamic>> generateSilRecoveryKey(String currentPassword) =>
       _silRecoveryRequest('key', {'currentPassword': currentPassword}, authenticated: true);
 
+  Future<void> requestSilRecoveryEmail(String email) async {
+    await _silRecoveryRequest('request-email', {'email': email.trim().toLowerCase()});
+  }
+
   Future<void> recoverSilPassword(String email, String key, String password) async {
     await _silRecoveryRequest('complete', {
       'email': email.trim().toLowerCase(),
@@ -1965,7 +1969,9 @@ class AuthApi {
               ? 'Comprueba tu contraseña actual.'
               : 'La clave de recuperación es incorrecta, venció o ya se usó.',
           429 => 'Demasiados intentos. Espera antes de continuar.',
-          503 => 'Hay otra solicitud en curso. Intenta en unos segundos.',
+          503 => action == 'request-email'
+              ? 'La recuperación por correo no está disponible. Usa tu clave de respaldo o contacta al laboratorio.'
+              : 'Hay otra solicitud en curso. Intenta en unos segundos.',
           _ => 'No se pudo completar la recuperación.',
         }, response.statusCode);
       }
