@@ -4867,7 +4867,7 @@ class _PreadmissionDialogState extends State<_PreadmissionDialog> {
   };
   final _fields = {for (final key in _labels.keys) key: TextEditingController()};
   bool _busy = true, _confirmed = false;
-  String? _message;
+  String? _message, _editingId, _editingRevision;
   List<Map> _pending = [];
   String get _path => '/labs/${widget.lab}/preadmissions';
   @override
@@ -4897,8 +4897,10 @@ class _PreadmissionDialogState extends State<_PreadmissionDialog> {
     if (_busy || !_confirmed || !_form.currentState!.validate()) return;
     setState(() { _busy = true; _message = null; });
     try {
-      final result = await widget.api.silMainRequest(_path, body: {
-        'email':_fields['email']!.text.trim().toLowerCase(),
+      final editing = _editingId != null;
+      final result = await widget.api.silMainRequest(editing ? '$_path/$_editingId' : _path, body: {
+        if (!editing) 'email':_fields['email']!.text.trim().toLowerCase(),
+        if (editing) 'revision':_editingRevision,
         'identityConfirmed':true,
         'profile': {for (final entry in _fields.entries.where((e) => e.key != 'email'))
           entry.key:entry.value.text.trim().isEmpty ? null : entry.value.text.trim()},
@@ -4907,13 +4909,40 @@ class _PreadmissionDialogState extends State<_PreadmissionDialog> {
       for (final controller in _fields.values) { controller.clear(); }
       setState(() {
         _confirmed = false;
-        _message = result['delivery'] == 'accepted'
+        _editingId = null;
+        _editingRevision = null;
+        _message = editing ? 'Ficha pendiente rectificada y cotejo registrado.' : result['delivery'] == 'accepted'
           ? 'Ficha registrada. Gmail aceptó la invitación; el código se envió únicamente al paciente.'
           : 'Ficha pendiente, pero no se confirmó el envío. Cancela la admisión y vuelve a registrarla cuando el correo esté disponible.';
       });
       await _refresh();
     } on AuthFailure catch (error) { _handle(error); }
     finally { if (mounted) setState(() => _busy = false); }
+  }
+  Future<void> _edit(Map row) async {
+    if (_busy) return;
+    setState(() { _busy = true; _message = null; });
+    try {
+      final result = await widget.api.silMainRequest('$_path/${row['id']}');
+      if (!mounted) return;
+      final data = result['admission'] as Map;
+      for (final entry in _fields.entries) {
+        entry.value.text = data[entry.key] as String? ?? '';
+      }
+      setState(() {
+        _editingId = data['id'] as String;
+        _editingRevision = data['revision'] as String;
+        _confirmed = false;
+        _message = 'Editando ficha pendiente. El correo de la invitación no puede modificarse.';
+      });
+    } on AuthFailure catch (error) { _handle(error); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+  void _clearEdit() {
+    for (final controller in _fields.values) { controller.clear(); }
+    setState(() {
+      _editingId = null; _editingRevision = null; _confirmed = false; _message = null;
+    });
   }
   Future<void> _cancel(Map row) async {
     final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
@@ -4929,7 +4958,10 @@ class _PreadmissionDialogState extends State<_PreadmissionDialog> {
     try {
       await widget.api.silMainRequest('$_path/${row['id']}/cancel',body:{});
       await _refresh();
-      if (mounted) setState(() => _message = 'Admisión cancelada e invitación invalidada.');
+      if (mounted) {
+        if (_editingId == row['id']) _clearEdit();
+        setState(() => _message = 'Admisión cancelada e invitación invalidada.');
+      }
     } on AuthFailure catch (error) { _handle(error); }
     finally { if (mounted) setState(() => _busy = false); }
   }
@@ -4942,7 +4974,7 @@ class _PreadmissionDialogState extends State<_PreadmissionDialog> {
         const Text('Registra la ficha después de cotejar el documento original. El paciente recibirá el código exclusivamente por correo. No se necesita una orden médica.'),
         const SizedBox(height:12),
         for (final entry in _labels.entries) Padding(padding:const EdgeInsets.only(bottom:8),child:TextFormField(
-          controller:_fields[entry.key],enabled:!_busy,
+          controller:_fields[entry.key],enabled:!_busy && !(_editingId != null && entry.key == 'email'),
           maxLength:entry.key=='email'?254:entry.key=='rut'?20:entry.key=='birthDate'?10:entry.key=='phone'?40:150,
           keyboardType:entry.key=='email'?TextInputType.emailAddress:null,
           decoration:InputDecoration(labelText:entry.value,counterText:''),
@@ -4958,7 +4990,10 @@ class _PreadmissionDialogState extends State<_PreadmissionDialog> {
         CheckboxListTile(value:_confirmed,contentPadding:EdgeInsets.zero,
           title:const Text('Confirmo el cotejo presencial de identidad y el correo indicado por el paciente.'),
           onChanged:_busy?null:(value)=>setState(()=>_confirmed=value==true)),
-        FilledButton(onPressed:_busy||!_confirmed?null:_save,child:const Text('Registrar ficha y enviar invitación')),
+        FilledButton(onPressed:_busy||!_confirmed?null:_save,
+          child:Text(_editingId == null ? 'Registrar ficha y enviar invitación' : 'Guardar rectificación')),
+        if (_editingId != null)
+          TextButton(onPressed:_busy?null:_clearEdit,child:const Text('Salir de la edición')),
         if(_busy)const LinearProgressIndicator(),
         if(_message!=null)Semantics(liveRegion:true,child:Text(_message!)),
         const Divider(height:28),
@@ -4967,7 +5002,10 @@ class _PreadmissionDialogState extends State<_PreadmissionDialog> {
         for(final row in _pending) ListTile(contentPadding:EdgeInsets.zero,
           title:Text('${row['name']??''}'),
           subtitle:Text('${row['email']??''}\nVence: ${row['expiresAt']??''}'),
-          trailing:TextButton(onPressed:_busy?null:()=>_cancel(row),child:const Text('Cancelar'))),
+          trailing:Wrap(spacing:4,children:[
+            IconButton(tooltip:'Editar ficha pendiente',onPressed:_busy?null:()=>_edit(row),icon:const Icon(Icons.edit_outlined)),
+            TextButton(onPressed:_busy?null:()=>_cancel(row),child:const Text('Cancelar')),
+          ])),
       ],
     ))),
     actions:[TextButton(onPressed:_busy?null:()=>Navigator.pop(context),child:const Text('Cerrar'))],

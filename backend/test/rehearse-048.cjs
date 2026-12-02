@@ -151,6 +151,13 @@ async function main(){
       try{
         const created=await service.createPreadmission(fixture.lab,fixture.operator,draftEmail,draft);
         assert.equal((await service.listPreadmissions(fixture.lab,fixture.operator)).admissions[0].id,created.id);
+        const original=(await service.getPreadmission(fixture.lab,fixture.operator,created.id)).admission;
+        assert.equal(original.revision,'1');
+        assert.deepEqual(await service.updatePreadmission(fixture.lab,fixture.operator,created.id,'1',
+          {...draft,phone:'+56000000000'}),{updated:true});
+        const edited=(await service.getPreadmission(fixture.lab,fixture.operator,created.id)).admission;
+        assert.equal(edited.revision,'2');assert.equal(edited.phone,'+56000000000');
+        await assert.rejects(service.updatePreadmission(fixture.lab,fixture.operator,created.id,'1',draft),SilMainConflict);
         await assert.rejects(service.createPreadmission(fixture.lab,fixture.operator,draftEmail,draft),SilMainConflict);
         await assert.rejects(service.invitePatient(fixture.lab,fixture.operator,draftEmail,'REFERENCE-CI'),SilMainConflict);
         const disabled=createSilMainService(adapter,{allowPreadmission:false});
@@ -181,6 +188,24 @@ async function main(){
         await service.cancelPreadmission(fixture.lab,fixture.operator,another.id);
         await assert.rejects(service.activatePatient(another.email,another.code,'Password-CI-048!'));
         assert.deepEqual((await service.listPreadmissions(fixture.lab,fixture.operator)).admissions,[]);
+        const expiredInvite=randomUUID(),expiredAdmission=randomUUID();
+        await tx.query(`INSERT INTO public.vitalia_sil_main_patient_invites
+          (id,lab_id,issued_by,email,token_hash,identity_reference,expires_at)
+          VALUES($1,$2,$3,'expired-048@example.invalid',$4,'PRE-PRESENCIAL-EXPIRED-CI',now()-interval '1 day')`,
+          [expiredInvite,fixture.lab,fixture.operator,createHash('sha256').update(expiredInvite).digest('hex')]);
+        await tx.query(`INSERT INTO public.vitalia_sil_main_pending_admissions
+          (id,lab_id,invitation_id,created_by,identity_checked_by,first_name,first_surname,birth_date,
+           created_at,updated_at,identity_checked_at,expires_at)
+          VALUES($1,$2,$3,$4,$4,'Expirada','Ensayo','1990-01-01',now()-interval '2 days',
+           now()-interval '2 days',now()-interval '2 days',now()-interval '1 day')`,
+          [expiredAdmission,fixture.lab,expiredInvite,fixture.operator]);
+        assert.equal(await service.sweepExpiredPreadmissions(),1);
+        assert.equal(await service.sweepExpiredPreadmissions(),0);
+        const expired=(await tx.query(`SELECT p.state,p.first_name,a.actor_id,a.action
+          FROM public.vitalia_sil_main_pending_admissions p
+          JOIN public.vitalia_sil_main_admission_audit a ON a.admission_id=p.id
+          WHERE p.id=$1`,[expiredAdmission])).rows[0];
+        assert.deepEqual(expired,{state:'expired',first_name:null,actor_id:null,action:'expired'});
       }finally{
         await tx.query('ROLLBACK TO SAVEPOINT service_rehearsal');
         await tx.query('RELEASE SAVEPOINT service_rehearsal');

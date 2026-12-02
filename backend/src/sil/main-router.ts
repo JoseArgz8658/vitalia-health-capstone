@@ -460,6 +460,27 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
     res.status(201).json({id:result.id,email:result.email,expiresAt:result.expiresAt,
       identityReference:result.reference,delivery});
   });
+  router.get(preadmissionPath+'/:id',staff,labPath,async(req,res)=>{
+    if(res.locals.account.role!=='operador_laboratorio'){
+      res.status(403).json({error:{code:'FORBIDDEN'}});return;
+    }
+    const id=uuid.safeParse(req.params.id);
+    if(!id.success||Object.keys(req.query).length){res.status(400).json({error:{code:'INVALID_PROFILE'}});return;}
+    res.json(await main.getPreadmission(req.params.labId as string,res.locals.account.id,id.data));
+  });
+  router.post(preadmissionPath+'/:id',staff,labPath,async(req,res)=>{
+    if(res.locals.account.role!=='operador_laboratorio'){
+      res.status(403).json({error:{code:'FORBIDDEN'}});return;
+    }
+    const id=uuid.safeParse(req.params.id);
+    const data=z.object({revision:z.string().regex(/^\d{1,18}$/),
+      profile:preadmissionInput,identityConfirmed:z.literal(true)}).strict().safeParse(req.body);
+    if(!id.success||!data.success||!data.data.profile.birthDate||Object.keys(req.query).length){
+      res.status(400).json({error:{code:'INVALID_PROFILE'}});return;
+    }
+    res.json(await main.updatePreadmission(req.params.labId as string,res.locals.account.id,id.data,
+      data.data.revision,data.data.profile));
+  });
   router.post(preadmissionPath+'/:id/cancel',staff,labPath,async(req,res)=>{
     if(res.locals.account.role!=='operador_laboratorio'){
       res.status(403).json({error:{code:'FORBIDDEN'}});return;

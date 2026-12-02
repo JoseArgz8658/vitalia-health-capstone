@@ -157,3 +157,15 @@ sin acreditar el buzón: queda pendiente un OTP para cuentas existentes.
 El worker usa por ahora el pool de la API; separación de usuarios, permisos,
 ensayo de concurrencia y entrega real Gmail siguen pendientes. El candidato no
 se activa en Docker 047 ni se instala automáticamente.
+
+## G. Rectificación pendiente y vencimiento automático
+
+El operador puede abrir y rectificar una ficha pendiente con revisión optimista
+(revision), nuevo cotejo presencial y auditoría por nombres de campos. El correo
+no se cambia: cancelar y emitir una nueva invitación. La activación, edición y
+cancelación coordinan el bloqueo de la invitación antes de actualizar la ficha.
+El mantenimiento automático, solo en una instancia con 048 aprobada y la opción
+habilitada, reclama hasta 50 fichas vencidas por pasada cada 60 s con SKIP LOCKED.
+Invalida la invitación, retira los datos personales y audita el vencimiento con
+actor nulo reservado al sistema. No depende de SMTP ni de una sesión humana.
+La retención mínima y las pruebas nuevas aún requieren verificación CI.

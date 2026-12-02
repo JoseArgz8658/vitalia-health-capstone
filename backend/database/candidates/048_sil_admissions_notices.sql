@@ -80,13 +80,15 @@ CREATE TABLE public.vitalia_sil_main_admission_audit (
  id uuid PRIMARY KEY,
  lab_id uuid NOT NULL,
  admission_id uuid NOT NULL,
- actor_id uuid NOT NULL REFERENCES public.vitalia_accounts(id),
+ actor_id uuid REFERENCES public.vitalia_accounts(id),
  action text NOT NULL CHECK(action IN ('created','reviewed','rectified','consumed','expired','cancelled')),
  reason text NOT NULL CHECK(reason IN ('initial_admission','document_review','identity_rectification','activation','expiration','operator_cancelled')),
  changed_fields text[] NOT NULL DEFAULT '{}'::text[],
  created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
  FOREIGN KEY(admission_id,lab_id)
    REFERENCES public.vitalia_sil_main_pending_admissions(id,lab_id),
+ -- Sin actor humano únicamente para el vencimiento automático.
+ CHECK(actor_id IS NOT NULL OR (action='expired' AND reason='expiration')),
  CHECK(cardinality(changed_fields)<=8 AND array_position(changed_fields,NULL) IS NULL
     AND changed_fields <@ ARRAY['firstName','additionalNames','firstSurname','secondSurname','birthDate','rut','phone','identityVerification']::text[])
 );

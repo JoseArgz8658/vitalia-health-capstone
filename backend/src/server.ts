@@ -47,6 +47,7 @@ async function main(): Promise<void> {
   let server: Server | undefined;
   let closing: Promise<void> | undefined;
   let stopPublicationNotices:(()=>Promise<void>)|undefined;
+  let stopPreadmissionMaintenance:(()=>Promise<void>)|undefined;
   function shutdown(code = 0): Promise<void> {
     process.exitCode = Math.max(Number(process.exitCode ?? 0), code);
     if (!closing) closing = (async () => {
@@ -59,6 +60,7 @@ async function main(): Promise<void> {
         });
       }
       await stopPublicationNotices?.();
+      await stopPreadmissionMaintenance?.();
       storage?.destroy();
       if (pool) {
         try { await pool.end(); }
@@ -146,8 +148,9 @@ async function main(): Promise<void> {
     const mainRegistration=process.env.VITALIA_SIL_MAIN_MODE==='YES';
     const mailConfig=mainRegistration?readEmailRecoveryConfig(process.env):null;
     const publicationOutbox=mainRegistration&&process.env.VITALIA_SIL_PUBLICATION_OUTBOX==='YES';
-    // Las tablas y el historial 048 se comprueban antes de arrancar el worker.
-    if(publicationOutbox)await verifyPublicationNoticeSchema(database);
+    const preadmissionEnabled=mainRegistration&&process.env.VITALIA_SIL_PREADMISSION==='YES';
+    // Las extensiones no se activan por mera presencia accidental de tablas.
+    if(publicationOutbox||preadmissionEnabled)await verifyPublicationNoticeSchema(database);
     const register = createPatientRegistrar(database,{demoOnly:evaluation,
       persistVerifiedEmail:publicationOutbox,
       emailVerifier:mainRegistration?createRegistrationEmailVerifier(mailConfig):undefined,
@@ -164,7 +167,7 @@ async function main(): Promise<void> {
       allowLocalModel:!evaluation||(!native&&process.env.VITALIA_047_OLLAMA==='YES'),
       allowRequestOcr:process.env.VITALIA_SIL_REQUEST_OCR==='YES',
       // Solo se habilitará tras migración aprobada; 047 sigue sin esta capacidad.
-      allowPreadmission:process.env.VITALIA_SIL_PREADMISSION==='YES',
+      allowPreadmission:preadmissionEnabled,
       allowPublicationOutbox:publicationOutbox,
     });
     if (evaluation && !native) {
@@ -209,6 +212,17 @@ async function main(): Promise<void> {
       if(publicationOutbox){
         const processor=createPublicationNoticeProcessor(database);
         stopPublicationNotices=processor.start();
+      }
+      if(preadmissionEnabled){
+        let running:Promise<number|void>|undefined;
+        const sweep=()=>{
+          if(running)return;
+          running=silMain.sweepExpiredPreadmissions().catch(()=>{
+            console.error('No se pudo completar el vencimiento de admisiones.');
+          }).finally(()=>{running=undefined;});
+        };
+        const timer=setInterval(sweep,60000);timer.unref();sweep();
+        stopPreadmissionMaintenance=async()=>{clearInterval(timer);await running;};
       }
     });
     server.on('error', () => {
