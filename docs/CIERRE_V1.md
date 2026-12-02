@@ -26,9 +26,18 @@ Windows, la clave DPAPI y el volumen PostgreSQL 047.
 El commit `5b43c93` aprobó [la integración SIL](https://github.com/JoseArgz8658/vitalia-health-capstone/actions/runs/46836586873), Windows y Android. Los registros de CI verifican 1.053 pruebas Jest en 84 suites, la actualización de un PostgreSQL sintético 047 a 048, cuatro accesos (tres roles), PDF, permisos de conexiones reales y persistencia tras reinicio. La prueba no constituye aceptación de una instalación del equipo.
 
 La 048 conserva el volumen dedicado y añade preadmisiones, evidencia de correo
-verificado, auditoría de admisión y cola persistente de avisos. La API y el
-procesador SMTP usan roles PostgreSQL distintos, pero actualmente comparten
-el proceso Node.js. La superposición `compose.evaluacion-048.yaml` no migra
+verificado, auditoría de admisión y autoservicio, y cola persistente de avisos.
+En el candidato posterior a `8b441e3`, el procesador SMTP se ejecuta en un
+contenedor `publication-worker` separado, con rol propio, sin credenciales de
+API o propietario ni puertos publicados. La API mantiene las funciones de correo
+necesarias para OTP. El portal puede operar con el procesador detenido. El estado
+saludable del worker confirma su inicio, no la entrega efectiva de Gmail.
+La auditoría de autoservicio guarda la cuenta, fecha, acción y nombres de los
+campos que cambiaron, sin valores; la API solo puede insertar eventos. No se
+expone una interfaz de consulta ni se generan eventos retroactivos.
+Estos cambios modifican la huella del candidato 048 aún no liberado; una 048
+instalada desde un candidato anterior se bloqueará y requerirá un procedimiento
+aditivo explícito, no una modificación manual de su historial. La superposición `compose.evaluacion-048.yaml` no migra
 ni crea datos. El instalador incorpora dos acciones explícitas:
 
 ```powershell
@@ -126,12 +135,13 @@ de campos cambiados (no sus valores). La consulta de los últimos diez eventos
 se limita al laboratorio. En 047 no se crea una ficha antes de activar la cuenta. El candidato 048 permite
 preadmisión con invitación, rectificación, cancelación, vencimiento y auditoría
 asociada; su uso local requiere la actualización autorizada. La auditoría de
-cambios autónomos del paciente se debe revisar por separado.
+cambios autónomos del paciente está incorporada en el nuevo candidato 048,
+pendiente de evidencia CI.
 Confirmar la asociación al laboratorio y verificar un RUT son acciones distintas.
 
 En 047 la API Docker todavía usa el propietario. En 048 la configuración candidata
 usa roles restringidos separados, ensayados con conexiones reales en CI; el
-aislamiento del proceso SMTP sigue siendo una mejora pendiente. El aviso por correo aún requiere un ensayo Gmail de extremo a
+nuevo candidato separa el proceso SMTP en un contenedor, pendiente de CI. El aviso por correo aún requiere un ensayo Gmail de extremo a
 extremo con una bandeja autorizada. Quedan por comprobar la inferencia en
 Docker Desktop, el rendimiento bajo carga y el uso con dispositivos físicos.
 
