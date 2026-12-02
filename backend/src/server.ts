@@ -219,7 +219,7 @@ async function main(): Promise<void> {
       // El SIL principal guarda sus PDF en PostgreSQL. Las rutas legadas
       // que requieren S3 quedan sin registrar en la evaluación dedicada.
       server = createApp(auth,register,undefined,undefined,undefined,undefined,
-        undefined,undefined,undefined,createProfileService(documentDatabase(database),{protectVerifiedIdentity:mainRegistration}),
+        undefined,undefined,undefined,createProfileService(documentDatabase(database),{protectVerifiedIdentity:mainRegistration,auditPatientChanges:publicationOutbox||preadmissionEnabled}),
         undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,
         undefined,silMain,nativeWeb).listen(config.PORT, config.HOST);
     } else {
