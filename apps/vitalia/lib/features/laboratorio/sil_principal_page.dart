@@ -1589,6 +1589,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _reviewPdfDownloaded=false;
     });
     final message = switch (response['notification']) {
+      'pending' => 'Informe publicado. Aviso de correo en cola; consulta el estado en el historial de la orden.',
       'accepted' => 'Informe publicado. El servidor de correo aceptó el aviso.',
       'failed' => 'Informe publicado. No se pudo confirmar el envío del aviso.',
       _ => 'Informe publicado en el portal del paciente.',

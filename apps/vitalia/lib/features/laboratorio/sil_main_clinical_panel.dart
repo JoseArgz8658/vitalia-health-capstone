@@ -400,6 +400,27 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
               ),
             ],
           ),
+          if (_details?['publicationNotice'] case final Map notice)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.mail_outline),
+              title: Text(switch (notice['status']) {
+                'pending' => 'Aviso de publicación pendiente',
+                'sending' => 'Aviso en proceso de envío',
+                'accepted' => 'Aviso aceptado por SMTP',
+                'retry' => 'Aviso pendiente de reintento',
+                'failed' => 'No se pudo enviar el aviso',
+                'skipped' => 'Aviso omitido: correo no acreditado',
+                'uncertain' => 'Envío incierto: requiere revisión',
+                _ => 'Estado de aviso no disponible',
+              }),
+              subtitle: Text("Intentos: ${notice['attempts']} · La publicación clínica es independiente del correo."),
+              trailing: IconButton(
+                tooltip: 'Actualizar estado del aviso',
+                onPressed: _busy ? null : () => _run(_load),
+                icon: const Icon(Icons.refresh),
+              ),
+            ),
           if (hasMedicalRequest && !canSaveFile)
             const Text(
               'Puedes descargar la solicitud desde Vitalia en el navegador.',

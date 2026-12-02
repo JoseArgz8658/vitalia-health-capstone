@@ -138,3 +138,22 @@ se conserva la ficha pendiente para cancelación y nueva emisión controlada.
 El ensayo de servicio usa savepoints dentro de la transacción de PostgreSQL
 candidato; no transmite mensajes reales ni demuestra entrega Gmail o dos procesos
 concurrentes. El interruptor debe permanecer apagado hasta autorizar el migrador.
+
+## F. Procesador candidato de avisos
+
+`VITALIA_SIL_PUBLICATION_OUTBOX=YES` (apagado por defecto) requiere el historial 048
+aprobado y las funciones SQL. El arranque verifica estas condiciones; no aplica
+DDL. El backend encola al publicar, y el router evita el SMTP inmediato 047.
+El procesador reclama de uno en uno cada cinco segundos, revalida rol, vínculo,
+informe y evidencia de correo, y guarda resultado por attempt_id. No reclama
+cuando falta configuración Gmail. Los errores ambiguos se detienen; solo un
+rechazo SMTP explícito o un fallo inequívoco previo a DATA admite reintento.
+El mensaje es genérico y utiliza Message-ID estable sin valores clínicos.
+El portal operador muestra el estado persistente en el detalle de la orden.
+La prueba de OTP de registro nuevo guarda evidencia atómicamente con la cuenta;
+la preadmisión la guarda durante activación. Las cuentas antiguas y sintéticas
+sin evidencia no reciben avisos del worker. La invitación tradicional sigue
+sin acreditar el buzón: queda pendiente un OTP para cuentas existentes.
+El worker usa por ahora el pool de la API; separación de usuarios, permisos,
+ensayo de concurrencia y entrega real Gmail siguen pendientes. El candidato no
+se activa en Docker 047 ni se instala automáticamente.

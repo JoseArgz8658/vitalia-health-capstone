@@ -48,7 +48,7 @@ type AdministrativeAuditFilter={
 };
 type Queryable=Pick<Pool,'query'>;
 
-export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequestOcr=false,allowPreadmission=false} = {}) {
+export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequestOcr=false,allowPreadmission=false,allowPublicationOutbox=false} = {}) {
   async function preadmissionReady(tx:Queryable){
     if(!allowPreadmission)throw new SilMainConflict();
     const result=await tx.query<{ready:boolean}>(`SELECT
@@ -1034,8 +1034,14 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
         const request=await tx.query<{present:boolean}>(
           `SELECT EXISTS(SELECT 1 FROM public.vitalia_sil_main_medical_requests
              WHERE lab_id=$1 AND order_id=$2) AS present`,[labId,orderId]);
+        const notice=allowPublicationOutbox&&status==='report_published'
+          ? (await tx.query(`SELECT n.status,n.attempts,n.updated_at AS "updatedAt",
+              n.next_attempt_at AS "nextAttemptAt" FROM public.vitalia_sil_main_publication_notices n
+              JOIN public.vitalia_sil_main_reports r ON r.id=n.report_id
+              WHERE r.lab_id=$1 AND r.order_id=$2`,[labId,orderId])).rows[0]??null : null;
         return {status,containers,analytes,results:result.rows[0]??null,
-          hasMedicalRequest:request.rows[0].present};
+          hasMedicalRequest:request.rows[0].present,
+          ...(allowPublicationOutbox?{publicationNotice:notice}:{})};
       });
     },
 
@@ -1669,8 +1675,13 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
           [orderId,labId]);
         await audit(tx,labId,operatorId,'report_published',orderId,
           {reportId:report.rows[0].id});
+        if(allowPublicationOutbox){
+          const queued=await tx.query<{ok:boolean}>(
+            'SELECT public.vitalia_sil_main_enqueue_notice($1) AS ok',[report.rows[0].id]);
+          if(queued.rows[0]?.ok!==true)throw new SilMainConflict();
+        }
         return {publication:{orderId,reportId:report.rows[0].id,
-          status:'report_published'}};
+          status:'report_published'},...(allowPublicationOutbox?{notification:'pending' as const}:{})};
       });
     },
 

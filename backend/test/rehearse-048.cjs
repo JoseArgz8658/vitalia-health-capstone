@@ -163,6 +163,20 @@ async function main(){
           JOIN public.vitalia_sil_main_email_evidence e ON e.account_id=a.id AND e.email=a.email
           WHERE a.email=$1`,[draftEmail])).rows[0];
         assert.deepEqual(activated,{first_name:'Persona',email:draftEmail,state:'consumed',draft_name:null,method:'invitation_otp'});
+        const {createPublicationNoticeProcessor}=require('../dist/sil/publication-worker');
+        const {insertPatientAccount}=require('../dist/accounts/repository');
+        const {hashPassword}=require('../dist/auth/password');
+        const registered=await insertPatientAccount(tx,'registration-048@example.invalid',
+          await hashPassword('Password-CI-048!'),true);
+        assert.equal((await tx.query(`SELECT method FROM public.vitalia_sil_main_email_evidence
+          WHERE account_id=$1`,[registered.id])).rows[0].method,'registration_otp');
+        // Reutilizar el aviso de la prueba SQL, ya incierto; no debe volver a reclamarse.
+        const mailEnv={VITALIA_RECOVERY_PROVIDER:'gmail',VITALIA_RECOVERY_SIGNING_KEY:'a'.repeat(64),
+          VITALIA_RECOVERY_GMAIL_USER:'ensayo@gmail.com',VITALIA_RECOVERY_GMAIL_APP_PASSWORD:'a'.repeat(16)};
+        let sent=0;
+        const processor=createPublicationNoticeProcessor(adapter,mailEnv,async()=>{sent++;return 'accepted';});
+        assert.equal(await processor.tick(),false);
+        assert.equal(sent,0);
         const another=await service.createPreadmission(fixture.lab,fixture.operator,'cancel-service-048@example.invalid',draft);
         await service.cancelPreadmission(fixture.lab,fixture.operator,another.id);
         await assert.rejects(service.activatePatient(another.email,another.code,'Password-CI-048!'));

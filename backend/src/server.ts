@@ -1,5 +1,6 @@
 import {createSilService} from './sil/service';
 import {createSilMainService} from './sil/main-service';
+import {createPublicationNoticeProcessor,verifyPublicationNoticeSchema} from './sil/publication-worker';
 import {createCareHistoryService} from './care/history';
 import {createCareInboxService} from './care/inbox';
 import {createCareUploadService} from './care/upload';
@@ -45,6 +46,7 @@ async function main(): Promise<void> {
   let storage: S3Client | undefined;
   let server: Server | undefined;
   let closing: Promise<void> | undefined;
+  let stopPublicationNotices:(()=>Promise<void>)|undefined;
   function shutdown(code = 0): Promise<void> {
     process.exitCode = Math.max(Number(process.exitCode ?? 0), code);
     if (!closing) closing = (async () => {
@@ -56,6 +58,7 @@ async function main(): Promise<void> {
           current.close(() => { clearTimeout(timer); resolve(); });
         });
       }
+      await stopPublicationNotices?.();
       storage?.destroy();
       if (pool) {
         try { await pool.end(); }
@@ -142,7 +145,11 @@ async function main(): Promise<void> {
     const authenticate = await createCredentialAuthenticator(database,{guardPatientSession:process.env.VITALIA_SIL_MAIN_MODE==='YES'});
     const mainRegistration=process.env.VITALIA_SIL_MAIN_MODE==='YES';
     const mailConfig=mainRegistration?readEmailRecoveryConfig(process.env):null;
+    const publicationOutbox=mainRegistration&&process.env.VITALIA_SIL_PUBLICATION_OUTBOX==='YES';
+    // Las tablas y el historial 048 se comprueban antes de arrancar el worker.
+    if(publicationOutbox)await verifyPublicationNoticeSchema(database);
     const register = createPatientRegistrar(database,{demoOnly:evaluation,
+      persistVerifiedEmail:publicationOutbox,
       emailVerifier:mainRegistration?createRegistrationEmailVerifier(mailConfig):undefined,
       // Reserved synthetic identities remain available for offline 047 tests only.
       syntheticRegistration:evaluation&&!mailConfig});
@@ -158,6 +165,7 @@ async function main(): Promise<void> {
       allowRequestOcr:process.env.VITALIA_SIL_REQUEST_OCR==='YES',
       // Solo se habilitará tras migración aprobada; 047 sigue sin esta capacidad.
       allowPreadmission:process.env.VITALIA_SIL_PREADMISSION==='YES',
+      allowPublicationOutbox:publicationOutbox,
     });
     if (evaluation && !native) {
       if (process.env.VITALIA_RUNTIME !== 'container' ||
@@ -196,7 +204,13 @@ async function main(): Promise<void> {
       const documents = createDocumentService(documentDatabase(database), s3DocumentStorage(storage, storageConfig), careUpload);
       server = createApp(auth, register, documents, createProcessingService(database), createAssignmentService(documentDatabase(database)), createProfessionalService(documentDatabase(database), s3DocumentStorage(storage, storageConfig)), createReviewService(documentDatabase(database)), createExplanationService(documentDatabase(database), createExplanationGenerator()), createExamAssistantService(documentDatabase(database), createExamAssistant()), createProfileService(documentDatabase(database),{protectVerifiedIdentity:mainRegistration}), createInstitutionService(documentDatabase(database)), createOnboardingService(documentDatabase(database)), createTeamService(documentDatabase(database)), createCredentialVerificationService(documentDatabase(database)), createCareCatalogService(database), careUpload, createCareInboxService(documentDatabase(database), s3DocumentStorage(storage, storageConfig)), createCareHistoryService(documentDatabase(database)), createSilService(database), silMain).listen(config.PORT, config.HOST);
     }
-    server.on('listening', () => console.info('Vitalia API iniciada en el entorno local.'));
+    server.on('listening', () => {
+      console.info('Vitalia API iniciada en el entorno local.');
+      if(publicationOutbox){
+        const processor=createPublicationNoticeProcessor(database);
+        stopPublicationNotices=processor.start();
+      }
+    });
     server.on('error', () => {
       console.error('No se pudo iniciar el servidor. Revisa el puerto y la dirección configurados.');
       void shutdown(1);

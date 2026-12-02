@@ -851,8 +851,12 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
       }
       const published=await main.publishReport(
         req.params.labId as string,req.params.orderId as string,res.locals.account.id);
-      // Solo la transacción ganadora llega al correo. El fallo SMTP no revierte
-      // la publicación y un reintento HTTP no vuelve a enviar el aviso.
+      // 048: la transacción ya encoló el aviso. No usar el envío inmediato.
+      if(published.notification==='pending'){
+        res.status(201).json(published);return;
+      }
+      // Compatibilidad 047: solo la transacción ganadora llega al correo.
+      // El fallo SMTP no revierte la publicación.
       let notification:'accepted'|'failed'|'skipped'='failed';
       try {
         notification=await notifyPublication(
