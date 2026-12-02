@@ -191,6 +191,10 @@ Invoke-CheckDocker ($compose + @('stop','web','api'))
 $upgrade = $compose + @('run','--rm','--no-deps','-T','-e','VITALIA_047_KEY',
     '-e','VITALIA_047_INSTANCE','--entrypoint','node','prepare','dist/database/evaluation-048-upgrade.js')
 $preflight048 = Invoke-CheckDocker ($upgrade + @('--status')) | Out-String | ConvertFrom-Json
+$credentialsBlocked = $false
+try { $null = Invoke-CheckDocker ($upgrade + @('--credentials')) }
+catch { $credentialsBlocked = $true }
+if (!$credentialsBlocked) { throw 'Se permitió consultar accesos 048 antes de migrar.' }
 if ($preflight048.schema -ne 47 -or $preflight048.changed) { throw 'Preflight 048 incorrecto.' }
 $denied048 = $false
 try { $null = Invoke-CheckDocker ($upgrade + @('--apply')) }
@@ -246,6 +250,15 @@ try {
 
 $env:VITALIA_048_API_PASSWORD = & node -e "process.stdout.write(require('crypto').createHmac('sha256',Buffer.from(process.env.VITALIA_047_KEY,'hex')).update('vitalia-evaluacion-047:048-api').digest('hex'))"
 $env:VITALIA_048_WORKER_PASSWORD = & node -e "process.stdout.write(require('crypto').createHmac('sha256',Buffer.from(process.env.VITALIA_047_KEY,'hex')).update('vitalia-evaluacion-047:048-worker').digest('hex'))"
+$access048 = Invoke-CheckDocker ($upgrade + @('--credentials')) | Out-String | ConvertFrom-Json
+foreach ($role in @('administrador','operador','operadorBahia','paciente')) {
+    if ($access048.$role.email -cne $afterResetCredentials.$role.email -or
+        $access048.$role.password -cne $afterResetCredentials.$role.password -or
+        $access048.$role.mode -cne $afterResetCredentials.$role.mode) {
+        throw 'La actualización 048 alteró la derivación de accesos de evaluación.'
+    }
+}
+Write-Host '048: accesos consultados solo tras verificar historial, sin alterar credenciales.'
 $runtime048 = $compose + @('-f','compose.evaluacion-048.yaml')
 try {
     Invoke-CheckDocker ($runtime048 + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','api','web','publication-worker'))
