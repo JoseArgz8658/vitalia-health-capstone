@@ -2,7 +2,7 @@
 const express=require('express');
 const request=require('supertest');
 const {createSilPatientRecoveryRouterDemo}=require('../dist/sil/patient-recovery-router-demo');
-const {SilRecoveryRejected}=require('../dist/sil/patient-recovery-demo');
+const {SilEmailRecoveryUnavailable,SilRecoveryRejected}=require('../dist/sil/patient-recovery-demo');
 const {createRegistrationRouter}=require('../dist/auth/registration-router');
 const {createPatientRegistrar}=require('../dist/auth/registration');
 
@@ -16,16 +16,17 @@ afterEach(()=>{
   else process.env.VITALIA_SIL_DEMO=previous;
 });
 
-function setup(role='paciente'){
+function setup(role='paciente',mode='demo'){
   const account={id:'00000000-0000-4000-8000-000000000001',role,email};
   const auth={find:jest.fn(async()=>account)};
   const recovery={
     generate:jest.fn(async()=>({recoveryKey})),
     recover:jest.fn(async()=>{}),
+    requestEmail:jest.fn(async()=>{}),
   };
   const app=express();
   app.use(express.json());
-  app.use('/recovery',createSilPatientRecoveryRouterDemo(auth,recovery));
+  app.use('/recovery',createSilPatientRecoveryRouterDemo(auth,recovery,mode));
   return {app,recovery,account,auth};
 }
 test('solo la sesión de paciente emite una clave tras volver a presentar su contraseña',async()=>{
@@ -73,4 +74,24 @@ test('registro local solo crea pacientes ficticios y nunca vincula fichas',async
   expect(db.query).toHaveBeenCalledTimes(1);
   expect(db.query.mock.calls[0][0]).toMatch(/INSERT INTO public.vitalia_accounts/i);
   expect(db.query.mock.calls[0][1]).not.toContain(password);
+});
+
+test('el SIL principal solicita código sin revelar cuenta ni permitir más de tres intentos',async()=>{
+  const {app,recovery,auth}=setup('paciente','main');
+  const address='persona@laboratorio.cl';
+  recovery.requestEmail.mockRejectedValueOnce(new SilEmailRecoveryUnavailable());
+  const unavailable=await request(app).post('/recovery/request-email').send({email:address}).expect(503);
+  expect(unavailable.body.error.code).toBe('RECOVERY_EMAIL_UNAVAILABLE');
+  const accepted=await request(app).post('/recovery/request-email').send({email:address}).expect(202);
+  expect(accepted.body).toEqual({accepted:true});
+  expect(accepted.headers['cache-control']).toBe('no-store');
+  await request(app).post('/recovery/request-email').send({email:address}).expect(202);
+  await request(app).post('/recovery/request-email').send({email:address}).expect(429);
+  await request(app).post('/recovery/request-email').send({email:'correo-invalido'}).expect(400);
+  expect(recovery.requestEmail).toHaveBeenCalledTimes(3);
+  expect(auth.find).not.toHaveBeenCalled();
+  await request(app).post('/recovery/complete')
+    .send({email:address,recoveryKey:'a'.repeat(70),password}).expect(204);
+  expect(recovery.recover).toHaveBeenCalledWith(address,'a'.repeat(70),password);
+  await request(setup().app).post('/recovery/request-email').send({email}).expect(404);
 });
