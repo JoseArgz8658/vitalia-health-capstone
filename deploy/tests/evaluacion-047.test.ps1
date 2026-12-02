@@ -101,7 +101,7 @@ Expect-Rejected { Assert-VitaliaEvaluationConfiguration $modelConfig $instance }
 Write-Host 'Ollama: rechaza publicación de puertos y montaje del volumen PostgreSQL.'
 
 # Las acciones candidatas nunca aplican la migración ni reconstruyen la base.
-$start048 = $installer.IndexOf("if (" + '$Accion' + " -in @('Estado048','Iniciar048'))")
+$start048 = $installer.IndexOf("if (" + '$Accion' + " -in @('Estado048','Iniciar048','Verificar048','Credenciales048'))")
 if ($start048 -lt 0 -or $updateStart -le $start048) { throw 'Faltan acciones de estado y arranque 048.' }
 $block048 = $installer.Substring($start048,$updateStart-$start048)
 if ($block048 -match '--(?:apply|prepare|replace-scenario)\b') {
@@ -113,7 +113,11 @@ if ($block048 -notmatch 'evaluation-048-upgrade\.js' -or
     $block048 -notmatch 'schema -ne 48') {
     throw 'Falta una protección del arranque restringido 048.'
 }
-Write-Host '048: consulta separada y arranque condicionado al historial verificado.'
+if ($block048 -notmatch '--credentials' -or $block048 -notmatch 'Test-VitaliaEvaluationAccess' -or
+    $block048 -notmatch 'Get-VitaliaPersonalizedAccess' -or $block048 -notmatch 'State.Health.Status') {
+    throw 'Falta verificar los servicios y accesos 048 sin migrar.'
+}
+Write-Host '048: consulta, accesos y arranque condicionados al historial verificado.'
 
 # La configuración candidata separa el proceso SMTP y las credenciales.
 $modelConfig.services.ollama.volumes[0].source='ollama_evaluacion_047'
