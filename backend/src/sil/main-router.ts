@@ -2,13 +2,6 @@ import {verifySiteAddress} from './site-address-validation';
 import {randomUUID} from 'node:crypto';
 import {readEmailRecoveryConfig,deliverableRecoveryAddress,sendPatientEmail} from './patient-email-recovery';
 
-const identityEvidence=z.union([
-  z.object({identityConfirmed:z.literal(true),identityMethod:z.literal('in_person_document')}).strict(),
-  z.object({identityConfirmed:z.literal(true),identityReference:z.string().trim().min(6).max(150)}).strict(),
-]);
-function admissionReference(evidence:z.infer<typeof identityEvidence>,prefix:string):string{
-  return 'identityReference' in evidence?evidence.identityReference:prefix+'-PRESENCIAL-'+randomUUID();
-}
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {validateTerritorialCatalog} from '../database/territorial-catalog';
@@ -24,6 +17,14 @@ import {SilEducationNotFound,SilEducationBusy,SilEducationUnavailable}
 import {
   SilMainAccessDenied,SilMainNotFound,SilMainConflict,type SilMainServices
 } from './main-service';
+
+const identityEvidence=z.union([
+  z.object({identityConfirmed:z.literal(true),identityMethod:z.literal('in_person_document')}).strict(),
+  z.object({identityConfirmed:z.literal(true),identityReference:z.string().trim().min(6).max(150)}).strict(),
+]);
+function admissionReference(evidence:z.infer<typeof identityEvidence>,prefix:string):string{
+  return 'identityReference' in evidence?evidence.identityReference:prefix+'-PRESENCIAL-'+randomUUID();
+}
 
 let siteTerritories: ReturnType<typeof readSiteTerritories>|undefined;
 async function readSiteTerritories(){
