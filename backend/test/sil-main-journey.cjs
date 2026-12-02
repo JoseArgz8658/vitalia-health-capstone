@@ -391,10 +391,52 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
     assert.equal(await id('sil-upload-order').count(),0);
     await click(page.getByText('Cargar informe para revisión',{exact:true}), 'Cargar informe para revisión');
     await select('sil-upload-order');
-    const choose=page.waitForEvent('filechooser');
-    await click(button('Elegir archivo PDF (máx. 2 MiB)'),'Elegir archivo PDF');
-    await (await choose).setFiles({name:'informe-operador.pdf',mimeType:'application/pdf',buffer:pdf});
-    await button('informe-operador.pdf').waitFor({timeout:10000});
+    const pickReport=async ()=>{
+      const choose=page.waitForEvent('filechooser');
+      await click(button('Elegir archivo PDF (máx. 2 MiB)'),'Elegir archivo PDF');
+      await (await choose).setFiles({name:'informe-operador.pdf',mimeType:'application/pdf',buffer:pdf});
+      await button('informe-operador.pdf').waitFor({timeout:10000});
+    };
+    await pickReport();
+    // Una búsqueda de otra orden debe descartar el documento del paciente anterior.
+    const searchUpload=async folio=>{
+      const input=id('sil-upload-order-search').locator('input[data-semantics-role="text-field"]');
+      await reach(page,input,'Buscar orden de carga');
+      await input.focus();
+      const focused=input.and(page.locator(':focus'));
+      await focused.waitFor({timeout:7000});
+      await focused.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+      await focused.press('Control+a');
+      await focused.pressSequentially(folio,{delay:18});
+      assert.equal(await focused.inputValue(),folio);
+      const [searched]=await Promise.all([
+        page.waitForResponse(r=>{
+          const url=new URL(r.url());
+          return url.pathname===('/api/sil/main'+base+'/orders') &&
+            url.searchParams.get('status')==='registered' &&
+            url.searchParams.get('search')===folio && r.request().method()==='GET';
+        }),
+        click(button('Buscar órdenes disponibles'),'Buscar órdenes disponibles'),
+      ]);
+      assert.equal(searched.status(),200);
+      const result=await searched.json();
+      assert.deepEqual(result.orders.map(item=>'VH-'+String(item.orderNumber).padStart(6,'0')),[folio],
+        'La búsqueda debe devolver exclusivamente la orden registrada indicada.');
+      // El texto de conteo puede quedar fuera de la ventana semántica Flutter al
+      // desplazarse. La selección y el estado del archivo se comprueban a continuación.
+      await reach(page,id('sil-upload-order'),'Orden disponible tras búsqueda');
+    };
+    await searchUpload(sampleFolio);
+    await button('informe-operador.pdf').waitFor({state:'hidden'});
+    await select('sil-upload-order',sampleFolio);
+    await reach(page,button('Elegir archivo PDF (máx. 2 MiB)'),'Selector de PDF de la nueva orden');
+    assert.equal(await button('informe-operador.pdf').count(),0,'El PDF anterior debe desaparecer');
+    assert.equal(await button('Adjuntar para revisión').count(),0,
+      'Cambiar de orden no debe conservar el PDF ni habilitar la carga.');
+    await searchUpload(name);
+    await select('sil-upload-order');
+    await pickReport();
+    console.log('Microsoft Edge: cambiar de orden descartó el documento anterior.');
     console.log('Microsoft Edge: orden y archivo seleccionados.');
     for(const [key,value] of [
       ['sil-report-professional','Profesional Ficticio'],
@@ -936,7 +978,19 @@ async function main() {
     assert.equal(northAudit.events.filter(event=>event.action==='operator_invited').length,2);
     assert.equal(northAudit.events.filter(event=>event.action==='operator_invitation_revoked').length,1);
     assert.ok(northAudit.events.every(event=>Object.keys(event).sort().join(',')===
-      'action,actorEmail,createdAt,id'));
+      'action,actorEmail,createdAt,id,reviewEnabled,targetKind,targetLabel'));
+    const filtered=await (await call('admin','GET',auditPath+
+      '?action=operator_invited&actor='+encodeURIComponent(credentials.admin.email)+'&days=30&limit=1',200)).json();
+    assert.equal(filtered.events.length,1);
+    assert.equal(filtered.hasMore,true);
+    assert.equal(filtered.events[0].action,'operator_invited');
+    assert.equal(filtered.events[0].actorEmail,credentials.admin.email);
+    assert.equal(filtered.events[0].targetKind,'operator');
+    assert.ok(filtered.events[0].targetLabel.includes('@'));
+    const absent=await (await call('admin','GET',auditPath+'?actor=no-such-auditor',200)).json();
+    assert.deepEqual(absent.events,[]);
+    await call('admin','GET',auditPath+'?action=patient_activated',400);
+    await call('admin','GET',auditPath+'?days=999',400);
     const southAudit=await (await call('admin','GET',otherLab+'/administrative-audit',200)).json();
     assert.ok(southAudit.events.every(event=>event.action!=='operator_invited'));
     await call('patient','GET',auditPath,403);
@@ -970,7 +1024,14 @@ async function main() {
     await call('reviewer','POST',linkPath,400,{json:{...verify,code:validCode,identityConfirmed:false}});
     await call('uploader','POST',linkPath,403,{json:{...verify,code:validCode}});
     await call('admin','POST',linkPath,403,{json:{...verify,code:validCode}});
-    await call('reviewer','POST',linkPath,200,{json:{...verify,code:validCode}});
+    const autoLink=await (await call('reviewer','POST',linkPath,200,{json:{
+      code:validCode,identityMethod:'in_person_document',identityConfirmed:true,
+    }})).json();
+    assert.match(autoLink.identityReference,/^VIN-PRESENCIAL-[a-f0-9-]{36}$/);
+    const linkEvidence=await db.query(
+      'SELECT identity_evidence_reference FROM public.vitalia_sil_main_patients WHERE lab_id=$1 AND patient_id=(SELECT id FROM public.vitalia_accounts WHERE email=$2)',
+      [otherLab.slice(6),selfRegistered.email]);
+    assert.equal(linkEvidence.rows[0].identity_evidence_reference,autoLink.identityReference);
     await call('reviewer','POST',base+'/patient-link-code',404,{json:{...verify,code:validCode}});
     const selfDirectory=await (await call('reviewer','GET',
       otherLab+'/patients?search='+encodeURIComponent(selfRegistered.email),200)).json();
@@ -1246,11 +1307,24 @@ async function main() {
 
     const inviteEmail='patient-invited@example.invalid';
     const inviteInput={email:inviteEmail,identityReference:'verificacion-ficticia-invitacion',identityConfirmed:true};
-    const oldInvite=await (await call('uploader','POST',base+'/patient-invitations',201,{json:inviteInput})).json();
+    const statusPath=base+'/patient-invitations/status?email='+encodeURIComponent(inviteEmail);
+    assert.equal((await (await call('uploader','GET',statusPath,200)).json()).status,'not_found');
+    await call('admin','GET',statusPath,403);
+    const oldInvite=await (await call('uploader','POST',base+'/patient-invitations',201,{json:{
+      email:inviteEmail,identityMethod:'in_person_document',identityConfirmed:true,
+    }})).json();
+    assert.match(oldInvite.identityReference,/^ADM-PRESENCIAL-[a-f0-9-]{36}$/);
+    assert.equal(oldInvite.delivery,'manual');
+    assert.equal((await (await call('uploader','GET',statusPath,200)).json()).status,'pending');
+    const evidence=await db.query(
+      'SELECT identity_reference FROM public.vitalia_sil_main_patient_invites WHERE lab_id=$1 AND email=$2',
+      [base.slice(6),inviteEmail]);
+    assert.equal(evidence.rows[0].identity_reference,oldInvite.identityReference);
     const invite=await (await call('uploader','POST',base+'/patient-invitations',201,{json:inviteInput})).json();
     await api('POST','/api/sil/main/patients/activate',403,{json:{email:inviteEmail,code:oldInvite.code,password}});
     const activation={email:inviteEmail,code:invite.code,password};
     await api('POST','/api/sil/main/patients/activate',201,{json:activation});
+    assert.equal((await (await call('uploader','GET',statusPath,200)).json()).status,'active');
     await call('uploader','POST',base+'/patient-invitations',409,{json:inviteInput});
     await api('POST','/api/sil/main/patients/activate',403,{json:activation});
     const invited=await (await api('POST','/api/auth/login',200,{json:{

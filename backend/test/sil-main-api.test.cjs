@@ -17,6 +17,7 @@ function demo(role='operador_laboratorio',authenticated=true){
     createLaboratory:jest.fn().mockResolvedValue({laboratory:{id:lab}}),
     listStaff:jest.fn().mockResolvedValue({staff:[]}),
     saveSite:jest.fn().mockResolvedValue({site:{id:lab}}),
+    listSites:jest.fn().mockResolvedValue({sites:[]}),
     setStaffSites:jest.fn().mockResolvedValue({membership:{siteAccessMode:'selected'}}),
     inviteOperator:jest.fn().mockResolvedValue({invitation:{code:'x'.repeat(43)}}),
     setReviewPermission:jest.fn().mockResolvedValue({membership:{canReviewReports:true}}),
@@ -28,6 +29,8 @@ function demo(role='operador_laboratorio',authenticated=true){
       code:'a'.repeat(43),expiresAt:'2026-11-22T18:00:00.000Z',
     }),
     redeemPatientLinkCode:jest.fn().mockResolvedValue({linked:true}),
+    invitePatient:jest.fn().mockResolvedValue({email:'persona@example.invalid',code:'a'.repeat(43),expiresAt:'2026-12-03T00:00:00Z'}),
+    patientInvitationStatus:jest.fn().mockResolvedValue({status:'pending'}),
     createOrder:jest.fn().mockResolvedValue({order:{id:order}}),
     listPatients:jest.fn().mockResolvedValue({patients:[],hasMore:false}),
     listOrders:jest.fn().mockResolvedValue({orders:[]}),
@@ -508,6 +511,40 @@ test('guardar sede valida calle, numeración y territorio también desde la API'
   expect(service.saveSite).toHaveBeenCalledTimes(2);
 });
 
+test('con Google configurado no se persiste una dirección no confirmada',async()=>{
+  const path='/api/sil/main/labs/'+lab+'/sites';
+  const {application,service}=demo('administrador');
+  const body={name:'Sede Norte',address:'Los Aromos 123',commune:'Conchalí',
+    region:'Metropolitana de Santiago'};
+  const previousKey=process.env.GOOGLE_MAPS_ADDRESS_VALIDATION_KEY;
+  const fetchMock=jest.spyOn(global,'fetch');
+  process.env.GOOGLE_MAPS_ADDRESS_VALIDATION_KEY='clave-de-prueba-no-real';
+  const component=(componentType,text)=>({componentType,componentName:{text},
+    confirmationLevel:'CONFIRMED'});
+  const payload=(commune)=>({result:{
+    verdict:{validationGranularity:'PREMISE',addressComplete:true},
+    address:{addressComponents:[
+      component('route','Los Aromos'),component('street_number','123'),
+      component('locality',commune),component('administrative_area_level_1','Metropolitana de Santiago'),
+    ]},
+  }});
+  try {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(payload('Providencia')),{status:200}));
+    const wrong=await request(application).post(path).set(bearer).send(body).expect(422);
+    expect(wrong.body.error.code).toBe('SITE_ADDRESS_NEEDS_REVIEW');
+    fetchMock.mockRejectedValueOnce(new Error('network'));
+    await request(application).post(path).set(bearer).send(body).expect(503);
+    expect(service.saveSite).not.toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(payload('Conchalí')),{status:200}));
+    await request(application).post(path).set(bearer).send(body).expect(201);
+    expect(service.saveSite).toHaveBeenCalledTimes(1);
+  } finally {
+    fetchMock.mockRestore();
+    if(previousKey===undefined)delete process.env.GOOGLE_MAPS_ADDRESS_VALIDATION_KEY;
+    else process.env.GOOGLE_MAPS_ADDRESS_VALIDATION_KEY=previousKey;
+  }
+});
+
 test('administración valida y asigna sedes; otros roles no pueden hacerlo',async()=>{
   const path='/api/sil/main/labs/'+lab+'/staff/sites';
   const chosen='66666666-6666-4666-8666-666666666666';
@@ -551,4 +588,61 @@ test('alta y vinculación admiten varias sedes sin cambiar contrato antiguo',asy
   await request(admin.application).post('/api/sil/main/labs/'+lab+'/operator-invitations')
     .set(bearer).send({email:'nuevo@example.invalid',
       siteAccess:{mode:'selected',siteIds:[]}}).expect(400);
+});
+
+test('admisión presencial genera folio sin recibir datos sensibles y exige confirmación',async()=>{
+  const {application,service}=demo();
+  const path='/api/sil/main/labs/'+lab+'/patient-invitations';
+  const body={email:'persona@example.invalid',identityMethod:'in_person_document',identityConfirmed:true};
+  await request(application).post(path).set(bearer).send({...body,identityConfirmed:false}).expect(400);
+  await request(application).post(path).set(bearer).send({...body,identityReference:'otro-folio'}).expect(400);
+  await request(application).post(path).set(bearer).send({...body,rut:'dato-no-permitido'}).expect(400);
+  expect(service.invitePatient).not.toHaveBeenCalled();
+  const invited=await request(application).post(path).set(bearer).send(body).expect(201);
+  expect(invited.body.identityReference).toMatch(/^ADM-PRESENCIAL-[a-f0-9-]{36}$/);
+  expect(invited.body.delivery).toBe('manual');
+  expect(invited.headers['cache-control']).toBe('private, no-store');
+  expect(service.invitePatient).toHaveBeenCalledWith(lab,operator,body.email,invited.body.identityReference);
+  const status=await request(application).get(path+'/status').set(bearer).query({email:body.email}).expect(200);
+  expect(status.body).toEqual({status:'pending'});
+  expect(service.patientInvitationStatus).toHaveBeenCalledWith(lab,operator,body.email);
+  await request(demo('administrador').application).get(path+'/status').set(bearer).query({email:body.email}).expect(403);
+  await request(application).get(path+'/status').set(bearer).query({email:'invalid'}).expect(400);
+});
+
+test('vinculación presencial sin folio manual exige confirmación y genera evidencia',async()=>{
+  const {application,service}=demo();
+  const path='/api/sil/main/labs/'+lab+'/patient-link-code';
+  const body={code:'a'.repeat(43),identityMethod:'in_person_document',identityConfirmed:true};
+  await request(application).post(path).set(bearer).send({...body,identityConfirmed:false}).expect(400);
+  expect(service.redeemPatientLinkCode).not.toHaveBeenCalled();
+  const linked=await request(application).post(path).set(bearer).send(body).expect(200);
+  expect(linked.body.identityReference).toMatch(/^VIN-PRESENCIAL-[a-f0-9-]{36}$/);
+  expect(service.redeemPatientLinkCode).toHaveBeenCalledWith(lab,operator,body.code,linked.body.identityReference);
+});
+
+test('la invitación distingue aceptación SMTP y rechazo sin perder el código de respaldo',async()=>{
+  const mail=require('../dist/sil/patient-email-recovery');
+  const config=jest.spyOn(mail,'readEmailRecoveryConfig').mockReturnValue({
+    provider:'gmail',signingKey:Buffer.alloc(32,1),from:'notificaciones@gmail.com',appPassword:'synthetic-only',
+  });
+  const send=jest.spyOn(mail,'sendPatientEmail').mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  try{
+    const {application,service}=demo();
+    const path='/api/sil/main/labs/'+lab+'/patient-invitations';
+    const body={email:'persona@laboratorio.cl',identityMethod:'in_person_document',identityConfirmed:true};
+    const accepted=await request(application).post(path).set(bearer).send(body).expect(201);
+    expect(accepted.body.delivery).toBe('accepted');
+    expect(send.mock.calls[0][1]).toBe(body.email);
+    expect(send.mock.calls[0][3]).toContain(accepted.body.code);
+    const failed=await request(application).post(path).set(bearer).send(body).expect(201);
+    expect(failed.body.delivery).toBe('failed');
+    expect(failed.body.code).toHaveLength(43);
+    const reserved=await request(application).post(path).set(bearer).send({...body,email:'persona@example.invalid'}).expect(201);
+    expect(reserved.body.delivery).toBe('manual');
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(service.invitePatient).toHaveBeenCalledTimes(3);
+  }finally{
+    config.mockRestore();send.mockRestore();
+  }
 });
