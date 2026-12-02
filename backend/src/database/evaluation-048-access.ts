@@ -43,6 +43,9 @@ export async function grantEvaluation048Access(tx:PoolClient){
     public.vitalia_sil_main_publication_notices TO ${evaluationApi048}`);
   await tx.query(`GRANT EXECUTE ON FUNCTION public.vitalia_sil_main_enqueue_notice(uuid) TO ${evaluationApi048}`);
   await tx.query(`GRANT USAGE ON SCHEMA public TO ${evaluationWorker048}`);
+  // Solo metadatos necesarios para verificar la identidad y las huellas al arrancar.
+  await tx.query(`GRANT SELECT ON public.vitalia_schema_migrations TO ${evaluationWorker048}`);
+  if(marker)await tx.query(`GRANT SELECT ON public.vitalia_evaluation_047 TO ${evaluationWorker048}`);
   await tx.query(`GRANT SELECT,UPDATE ON public.vitalia_sil_main_publication_notices TO ${evaluationWorker048}`);
   await tx.query(`GRANT EXECUTE ON FUNCTION public.vitalia_sil_main_claim_notices(integer),
     public.vitalia_sil_main_settle_notice(uuid,uuid,text) TO ${evaluationWorker048}`);
