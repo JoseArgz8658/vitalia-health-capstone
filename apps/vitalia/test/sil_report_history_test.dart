@@ -15,6 +15,44 @@ const _lab = 'Laboratorio de Evaluación ' 'con un nombre largo';
 const _otherLab = 'Laboratorio de Historial';
 
 void main() {
+  test('el cliente autoriza exclusivamente las rutas y filtros administrativos previstos', () async {
+    const lab = '11111111-1111-4111-8111-111111111111';
+    final requests = <http.Request>[];
+    http.Response ok(Object value) => http.Response(jsonEncode(value), 200,
+        headers: {'content-type':'application/json'});
+    final api = AuthApi(baseUrl:'http://127.0.0.1:3000',
+      client: MockClient((request) async {
+        if(request.url.path == '/api/auth/login') return ok({
+          'token':'a' * 64, 'expiresAt':DateTime.now().add(const Duration(hours:1)).toIso8601String(),
+        });
+        if(request.url.path == '/api/auth/me') return ok({'user':{
+          'id':lab, 'role':'administrador', 'email':_email,
+        }});
+        requests.add(request);
+        return ok({});
+      }));
+    addTearDown(api.close);
+    await api.login(_email, 'clave-ficticia', mode:'administrador');
+    await api.silMainRequest('/labs/$lab/sites/verify-address', body:{'address':'Los Aromos 123'});
+    await api.silMainRequest('/labs/$lab/staff/sites', body:{'mode':'all'});
+    await api.silMainRequest('/labs/$lab/administrative-audit?action=site_created&actor=admin&days=7');
+    await api.silMainRequest('/labs/$lab/patient-invitations/status?email=persona%40laboratorio.cl');
+    expect(requests.map((r)=>r.method), ['POST','POST','GET','GET']);
+    expect(requests[2].url.queryParameters, {'action':'site_created','actor':'admin','days':'7'});
+    expect(requests[3].url.queryParameters, {'email':'persona@laboratorio.cl'});
+    for (final path in [
+      '/labs/$lab/sites/unknown',
+      '/labs/$lab/administrative-audit?email=otra',
+      '/labs/$lab/patient-invitations/status',
+      '/labs/$lab/patient-invitations/status?email=a&email=b',
+      '/labs/$lab/patient-invitations/status?email=a&limit=1',
+      'https://externo.invalid/labs/$lab/sites',
+    ]) {
+      await expectLater(api.silMainRequest(path), throwsA(isA<AuthFailure>()));
+    }
+    expect(requests, hasLength(4));
+  }, skip: !_mainSil);
+
   test('consulta estado de invitación mediante ruta y filtro autorizados', () async {
     const lab = '11111111-1111-4111-8111-111111111111';
     final calls = <http.Request>[];
