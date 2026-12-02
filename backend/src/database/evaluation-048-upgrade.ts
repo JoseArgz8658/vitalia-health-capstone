@@ -4,7 +4,7 @@ import {resolve} from 'node:path';
 import type {PoolClient} from 'pg';
 import {readDatabaseConfig} from './config';
 import {createDatabasePool} from './pool';
-import {readPlan,verifyEvaluationSchema} from './evaluation-047';
+import {evaluationAccessCredentials,readPlan,verifyEvaluationSchema} from './evaluation-047';
 import {evaluationDatabase,evaluationSecrets,isEvaluationInstance,postgresVerifier} from './evaluation-047-native';
 import {evaluationApi048,evaluationWorker048,grantEvaluation048Access} from './evaluation-048-access';
 
@@ -15,7 +15,7 @@ export async function readCandidate048(){
 }
 
 export function validateUpgradeIntent(command:string,env:NodeJS.ProcessEnv){
-  if(!['--status','--apply'].includes(command))throw new Error('Usa --status o --apply.');
+  if(!['--status','--apply','--credentials'].includes(command))throw new Error('Usa --status, --credentials o --apply.');
   const config=readDatabaseConfig(env);
   const instance=env.VITALIA_047_INSTANCE;
   if(env.VITALIA_RUNTIME!=='container'||env.VITALIA_SIL_MAIN_MODE!=='YES'||
@@ -102,7 +102,7 @@ export async function runEvaluation048(command:string,env:NodeJS.ProcessEnv){
     const tx=await pool.connect();
     let broken=false;
     try{
-      await tx.query(command==='--status'?'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY':'BEGIN');
+      await tx.query(command==='--apply'?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
       await tx.query("SET LOCAL lock_timeout='5s'");
       await tx.query("SELECT pg_advisory_xact_lock(hashtext('vitalia-evaluacion-047'))");
       const identity=(await tx.query<{ok:boolean}>(`SELECT current_database()=$1 AND current_user='vitalia_eval047'
@@ -115,9 +115,12 @@ export async function runEvaluation048(command:string,env:NodeJS.ProcessEnv){
         'SELECT EXISTS(SELECT 1 FROM public.vitalia_schema_migrations WHERE version=$1) AS ok',[version048])).rows[0]?.ok;
       if(already){
         await verifyEvaluation048History(tx,instance);
-        await tx.query('COMMIT');return {schema:48,changed:false,verified:true};
+        await tx.query('COMMIT');
+        if(command==='--credentials')return evaluationAccessCredentials(derive);
+        return {schema:48,changed:false,verified:true};
       }
       await verifyEvaluationSchema(tx,instance);
+      if(command==='--credentials')throw new Error('Las credenciales 048 requieren el historial 048 verificado.');
       if(command==='--status'){
         await tx.query('COMMIT');return {schema:47,changed:false,candidate:version048};
       }
@@ -136,7 +139,7 @@ export async function runEvaluation048(command:string,env:NodeJS.ProcessEnv){
   }finally{await pool.end();}
 }
 
-// CLI de mantenimiento; el instalador solo invoca --status. No imprimir credenciales.
+// CLI de mantenimiento: solo la petición explícita --credentials devuelve accesos de evaluación.
 if(require.main===module){
   void runEvaluation048(process.argv[2],process.env).then(result=>console.info(JSON.stringify(result)))
     .catch(()=>{
