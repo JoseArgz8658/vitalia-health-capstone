@@ -47,7 +47,7 @@ class SilPatientReportValues extends StatelessWidget {
 
         return Container(
           width: double.infinity,
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 600 ? 12 : 16),
           decoration: BoxDecoration(
             color: colors.primaryContainer.withValues(alpha: 0.45),
             borderRadius: BorderRadius.circular(14),
@@ -74,8 +74,9 @@ class SilPatientReportValues extends StatelessWidget {
               else
                 LayoutBuilder(
                   builder: (context, constraints) {
-                    final width = constraints.maxWidth >= 570
-                        ? (constraints.maxWidth - 12) / 2
+                    final twoColumns = constraints.maxWidth >= 280 &&
+                        MediaQuery.textScalerOf(context).scale(14) <= 16;
+                    final width = twoColumns ? (constraints.maxWidth - 12) / 2
                         : constraints.maxWidth;
                     return Wrap(
                       spacing: 12,
@@ -91,7 +92,7 @@ class SilPatientReportValues extends StatelessWidget {
                                 border: Border.all(color: colors.outlineVariant),
                               ),
                               child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
