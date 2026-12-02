@@ -628,7 +628,7 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
       ('¿Quién pidió el examen?', '¿Quién me pidió estos exámenes?'),
       ('Pruebas de la orden', '¿Qué exámenes incluye esta orden?'),
       (
-        'Explicación sencilla',
+        'Explícamelo en palabras sencillas',
         'Explícame en palabras sencillas qué miden estas pruebas.'
       ),
     ];
