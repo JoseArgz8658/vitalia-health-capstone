@@ -85,6 +85,12 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   bool _requestIdentityChecked=false;
   bool _requestHumanChecked=false;
   String? _uploadOrderId;
+  final _uploadOrderSearch = TextEditingController();
+  List<Map<String, dynamic>> _uploadOrderResults = [];
+  String _uploadSearchTerm = '';
+  int _uploadOffset = 0;
+  bool _uploadHasMore = false;
+  bool _uploadSearchLoaded = false;
   String? _reviewOrderId;
   Map<String,dynamic>? _reviewSelectedOrder;
   List<Map<String,dynamic>> _reviewOrders = [];
@@ -119,6 +125,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   Iterable<Map<String,dynamic>> get _workflowOrders => {
     if (_clinicalOrder != null) _clinicalOrder!['id']: _clinicalOrder!,
     for (final order in _orderPage) order['id']: order,
+    for (final order in _uploadOrderResults) order['id']: order,
     for (final order in _orders) order['id']: order,
   }.values;
 
@@ -154,7 +161,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   @override
   void dispose(){
     for(final ctrl in [
-      _name,_inviteEmail,_staffAccount,_invitedPatientEmail,_patientSearch,_orderSearch,_reviewSearchInput,_evidence,
+      _name,_inviteEmail,_staffAccount,_invitedPatientEmail,_patientSearch,_orderSearch,_uploadOrderSearch,_reviewSearchInput,_evidence,
       _requestPatient,_requestInviteEmail,_requestIdentityEvidence,
       _requestPrescriber,_requestDate,
       _reportProfessional,_reportReference,_reportDate,
@@ -431,6 +438,33 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     if (_operator) await _refreshOperatorSummary();
   }
 
+  Future<void> _searchUploadOrders({int offset = 0, String? search}) async {
+    final lab = _labId;
+    if (lab == null) return;
+    final term = search ?? _uploadSearchTerm;
+    final query = Uri(queryParameters: {
+      'limit': '30',
+      'offset': '$offset',
+      'status': 'registered',
+      if (term.isNotEmpty) 'search': term,
+    }).query;
+    final response = await widget.api.silMainRequest('/labs/$lab/orders?$query');
+    if (!mounted || lab != _labId) return;
+    final orders = (response['orders'] as List? ?? [])
+        .map((row) => Map<String, dynamic>.from(row as Map)).toList();
+    setState(() {
+      _uploadOrderResults = orders;
+      _uploadOffset = offset;
+      _uploadSearchTerm = term;
+      _uploadHasMore = response['hasMore'] == true;
+      _uploadSearchLoaded = true;
+      if (!orders.any((row) => row['id'] == _uploadOrderId)) {
+        _uploadOrderId = null;
+        _confirmedMatch = false;
+      }
+    });
+  }
+
   void _validateOrderSelections() {
     if (!_workflowOrders.any((order) =>
         order['id'] == _uploadOrderId && order['status'] == 'registered')) {
@@ -608,6 +642,12 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     _requestIdentityChecked = false;
     _requestHumanChecked = false;
     _uploadOrderId = null;
+    _uploadOrderSearch.clear();
+    _uploadOrderResults = [];
+    _uploadSearchTerm = '';
+    _uploadOffset = 0;
+    _uploadHasMore = false;
+    _uploadSearchLoaded = false;
     _pdf = null;
     _externallyAuthorized = false;
     _confirmedMatch = false;
@@ -3168,22 +3208,82 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   );
 
   Widget _reportUpload() => _section(
-    'Documento y autorización',
+    'Cargar informe para revisión',
     'Solo se reciben PDF ya validados externamente. '
         'El informe queda pendiente de revisión antes de publicarlo.',
     Icons.upload_file_outlined,
     [
+      _field(
+        _uploadOrderSearch,
+        'Buscar orden por folio, nombre o correo',
+        identifier: 'sil-upload-order-search',
+        onSearch: () => _execute(
+          () => _searchUploadOrders(offset: 0, search: _uploadOrderSearch.text.trim()),
+          showNotice: false,
+        ),
+      ),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          FilledButton.tonalIcon(
+            onPressed: _busy ? null : () => _execute(
+              () => _searchUploadOrders(offset: 0, search: _uploadOrderSearch.text.trim()),
+              showNotice: false,
+            ),
+            icon: const Icon(Icons.search),
+            label: const Text('Buscar órdenes'),
+          ),
+          if (_uploadSearchLoaded)
+            TextButton(
+              onPressed: _busy ? null : () {
+                _uploadOrderSearch.clear();
+                _execute(() => _searchUploadOrders(search: '', offset: 0), showNotice: false);
+              },
+              child: const Text('Mostrar todas'),
+            ),
+          if (_uploadSearchLoaded && (_uploadOffset > 0 || _uploadHasMore)) ...[
+            OutlinedButton(
+              onPressed: _busy || _uploadOffset == 0 ? null : () => _execute(
+                () => _searchUploadOrders(offset: _uploadOffset - 30),
+                showNotice: false,
+              ),
+              child: const Text('Anteriores'),
+            ),
+            OutlinedButton(
+              onPressed: _busy || !_uploadHasMore ? null : () => _execute(
+                () => _searchUploadOrders(offset: _uploadOffset + 30),
+                showNotice: false,
+              ),
+              child: const Text('Siguientes'),
+            ),
+          ],
+        ],
+      ),
+      const SizedBox(height: 10),
+      Semantics(
+        liveRegion: true,
+        child: Text(_uploadSearchLoaded
+            ? '${_uploadOrderResults.length} órdenes disponibles en esta página'
+            : 'Mostrando órdenes recientes. Usa Buscar órdenes para consultar el historial completo.'),
+      ),
+      const SizedBox(height: 8),
       Semantics(
         identifier: 'sil-upload-order',
         child: DropdownButtonFormField<String>(
+          key: ValueKey('upload-${_labId}-${_uploadSearchTerm}-${_uploadOffset}-${_uploadOrderId}'),
           initialValue: _uploadOrderId,
           isExpanded: true,
           decoration: const InputDecoration(
             border: OutlineInputBorder(),
-            labelText: 'Orden disponible',
+            labelText: 'Seleccionar orden registrada',
+            helperText: 'El informe se vinculará a la orden seleccionada.',
           ),
           items: [
-            for (final order in _workflowOrders.where(
+            for (final order in (_uploadSearchLoaded
+                ? _uploadOrderResults
+                : _workflowOrders.where((v) => v['status'] == 'registered').take(10)).where(
               (v) => v['status'] == 'registered',
             ))
               DropdownMenuItem<String>(
@@ -3202,6 +3302,11 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                 }),
         ),
       ),
+      if (_uploadSearchLoaded && _uploadOrderResults.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: Text('No se encontraron órdenes registradas. Revisa el folio o busca por nombre.'),
+        ),
       if (_uploadOrderId != null) ...[
         const SizedBox(height: 10),
         OutlinedButton.icon(
@@ -4030,7 +4135,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         title: 'Órdenes',
         support: SilWorkspaceColumns(
           primary: SilWorkspaceDisclosure(
-            title: 'Adjuntar informe autorizado',
+            title: 'Cargar informe para revisión',
             icon: Icons.upload_file_outlined,
             child: _reportUpload(),
           ),
