@@ -28,6 +28,8 @@ function demo(role='operador_laboratorio',authenticated=true){
       code:'a'.repeat(43),expiresAt:'2026-11-22T18:00:00.000Z',
     }),
     redeemPatientLinkCode:jest.fn().mockResolvedValue({linked:true}),
+    invitePatient:jest.fn().mockResolvedValue({email:'persona@example.invalid',code:'a'.repeat(43),expiresAt:'2026-12-03T00:00:00Z'}),
+    patientInvitationStatus:jest.fn().mockResolvedValue({status:'pending'}),
     createOrder:jest.fn().mockResolvedValue({order:{id:order}}),
     listPatients:jest.fn().mockResolvedValue({patients:[],hasMore:false}),
     listOrders:jest.fn().mockResolvedValue({orders:[]}),
@@ -551,4 +553,35 @@ test('alta y vinculación admiten varias sedes sin cambiar contrato antiguo',asy
   await request(admin.application).post('/api/sil/main/labs/'+lab+'/operator-invitations')
     .set(bearer).send({email:'nuevo@example.invalid',
       siteAccess:{mode:'selected',siteIds:[]}}).expect(400);
+});
+
+test('admisión presencial genera folio sin recibir datos sensibles y exige confirmación',async()=>{
+  const {application,service}=demo();
+  const path='/api/sil/main/labs/'+lab+'/patient-invitations';
+  const body={email:'persona@example.invalid',identityMethod:'in_person_document',identityConfirmed:true};
+  await request(application).post(path).set(bearer).send({...body,identityConfirmed:false}).expect(400);
+  await request(application).post(path).set(bearer).send({...body,identityReference:'otro-folio'}).expect(400);
+  await request(application).post(path).set(bearer).send({...body,rut:'dato-no-permitido'}).expect(400);
+  expect(service.invitePatient).not.toHaveBeenCalled();
+  const invited=await request(application).post(path).set(bearer).send(body).expect(201);
+  expect(invited.body.identityReference).toMatch(/^ADM-PRESENCIAL-[a-f0-9-]{36}$/);
+  expect(invited.body.delivery).toBe('manual');
+  expect(invited.headers['cache-control']).toBe('private, no-store');
+  expect(service.invitePatient).toHaveBeenCalledWith(lab,operator,body.email,invited.body.identityReference);
+  const status=await request(application).get(path+'/status').set(bearer).query({email:body.email}).expect(200);
+  expect(status.body).toEqual({status:'pending'});
+  expect(service.patientInvitationStatus).toHaveBeenCalledWith(lab,operator,body.email);
+  await request(demo('administrador').application).get(path+'/status').set(bearer).query({email:body.email}).expect(403);
+  await request(application).get(path+'/status').set(bearer).query({email:'invalid'}).expect(400);
+});
+
+test('vinculación presencial sin folio manual exige confirmación y genera evidencia',async()=>{
+  const {application,service}=demo();
+  const path='/api/sil/main/labs/'+lab+'/patient-link-code';
+  const body={code:'a'.repeat(43),identityMethod:'in_person_document',identityConfirmed:true};
+  await request(application).post(path).set(bearer).send({...body,identityConfirmed:false}).expect(400);
+  expect(service.redeemPatientLinkCode).not.toHaveBeenCalled();
+  const linked=await request(application).post(path).set(bearer).send(body).expect(200);
+  expect(linked.body.identityReference).toMatch(/^VIN-PRESENCIAL-[a-f0-9-]{36}$/);
+  expect(service.redeemPatientLinkCode).toHaveBeenCalledWith(lab,operator,body.code,linked.body.identityReference);
 });
