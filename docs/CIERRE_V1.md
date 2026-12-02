@@ -56,8 +56,12 @@ Windows, la clave DPAPI y el volumen PostgreSQL 047.
   Compose. Usa «Explícame qué se mide aquí como si fuera mi primer examen»
   en un informe con glicemia y HbA1c y registra la fuente mostrada. Las
   respuestas de catálogo se mantienen y el modelo carece de acceso al PDF y
-  a las cifras. La inferencia y el tiempo de respuesta requieren comprobación
-  en el equipo real. El procedimiento web local funciona en el puerto 5173.
+  a las cifras. El procedimiento web local funciona en el puerto 5173.
+  En la prueba aislada, Ollama 0.40.0 y `qwen3:4b-instruct` respondieron desde
+  el servicio del portal con `modelo_local` en 13,9 s al cargar el modelo y
+  4,5 s con el modelo ya cargado. Se usaron prestaciones sintéticas, una
+  consulta de base simulada y CPU, con el límite original de 18 s. El contexto
+  pasó de 2.521 a 311 tokens para esta consulta. Los tiempos varían por equipo.
 - La prelectura usa OCR local ante un PDF sin capa de texto y conserva los
   límites de tamaño, páginas y tiempo. Una sugerencia OCR debe cotejarse
   con el original. Si se agota el tiempo o no se obtiene texto utilizable,
@@ -74,8 +78,8 @@ Confirmar la asociación al laboratorio y verificar un RUT son acciones distinta
 
 El rol de aplicación de Docker necesita revisión de privilegios y separación
 del propietario. El aviso por correo aún requiere un ensayo Gmail de extremo a
-extremo con una bandeja autorizada. La inferencia real, el rendimiento bajo carga
-y el uso con dispositivos físicos también requieren validaciones propias.
+extremo con una bandeja autorizada. Quedan por comprobar la inferencia en
+Docker Desktop, el rendimiento bajo carga y el uso con dispositivos físicos.
 
 La autorización de un informe se coteja externamente. Firma criptográfica,
 Google Maps, Tailscale como requisito de presentación, campañas, rol Validador

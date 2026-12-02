@@ -160,6 +160,15 @@ test('el resumen de prestaciones cubiertas tiene respaldo si Ollama no responde'
     .resolves.toMatchObject({source:'catalogo',answer:expect.stringMatching(/azúcar/i)});
 });
 
+test('respalda una consulta comparativa de dos prestaciones cuando vence el plazo de Ollama',async()=>{
+  const model=jest.fn(async()=>{throw new AssistantModelError('timeout');});
+  const service=createSilPatientEducation(reportRows(),model);
+  const response=await service.ask(patient,report,'Explícame para qué sirven estas dos pruebas y en qué se distinguen');
+  expect(response.source).toBe('catalogo');
+  expect(response.answer).toMatch(/azúcar.*hemoglobina glicosilada/is);
+  expect(model).toHaveBeenCalledTimes(1);
+});
+
 test.each([
  ['que datos tengo',/Glicemia.*Hemoglobina/s,'informe'],
  ['¿Quién me pidió estos exámenes?',/Elisa Muñoz/,'informe'],

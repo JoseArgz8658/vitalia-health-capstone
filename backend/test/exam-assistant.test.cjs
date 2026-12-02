@@ -223,6 +223,26 @@ test('modelo recibe evidencia verificada sin modificar cifras y rechaza referenc
  }})({extraction,question:'¿Qué es hemoglobina?',mode:'chat',history:[]});
 });
 
+test('consulta educativa SIL acota el contexto de Ollama a los nombres y al catálogo',async()=>{
+ const fetchImpl=jest.fn(async(_,options)=>{
+  const body=JSON.parse(options.body);
+  const [system,user]=body.messages;
+  expect(system.content).toContain('LECTURA FÁCIL');
+  expect(system.content.length).toBeLessThan(1000);
+  const context=JSON.parse(user.content);
+  expect(Object.keys(context)).toEqual(['question','targetIndices','exams','catalog']);
+  expect(context.exams).toEqual([{index:0,name:'Hemoglobina'}]);
+  expect(Object.keys(context.catalog[0])).toEqual(['index','definition','purpose']);
+  expect(body.options.num_predict).toBe(180);
+  return modelResponse(educational());
+ });
+ await expect(createExamAssistant({fetchImpl})({
+  extraction,question:'Explícame cómo se relaciona la hemoglobina con el transporte de oxígeno',
+  mode:'chat',history:[],catalogOnly:true,plainLanguage:true,
+ })).resolves.toMatchObject({model:'qwen3:4b-instruct'});
+ expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
+
 test('política inicial reconoce alias del examen y rechaza indicador ficticio Omega',()=>{
  const mixed={...extraction,resultados:[{...extraction.resultados[0],nombre:'Hemoglobina'},{nombre:'Analito Omega',valor:null,unidad:null,rango_referencia:null}]};
  expect(gate('¿Qué significa Hb?',mixed,[])).toBeNull();

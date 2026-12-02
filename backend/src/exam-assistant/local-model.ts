@@ -3,7 +3,7 @@ import {masterPromptFor} from './prompt-master';
 import {educationalEvidence,applyEducationalNotes,questionIndices,KNOWLEDGE_VERSION} from './knowledge';
 import {extractionSchema,type Extraction} from '../ai/contract';
 import {type Mode,type Reply,type History,ContentPolicyError,gate,synthetic,fixed,validateReply,ASSISTANT_VERSION} from './contract';
-export const ASSISTANT_PROMPT_REVISION=12;
+export const ASSISTANT_PROMPT_REVISION=13;
 export type AssistantFailure='configuration'|'input'|'http'|'transport'|'timeout'|'response_limit'|'invalid_json'|'incomplete'|'invalid_reply'|'invalid_references'|'unsafe_content'|'chat_format'|'partial_explanation'|'invalid_definition';
 export class AssistantModelError extends Error {
  constructor(public readonly reason:AssistantFailure='transport',public readonly detail?:ContentPolicyError['category']){super('El asistente local no produjo una respuesta aceptable.');}
@@ -60,19 +60,33 @@ export function createExamAssistant(options:{model?:string;fetchImpl?:typeof fet
   const remaining=deadline-performance.now();if(remaining<=0)throw new AssistantModelError('timeout');
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),remaining);
   try{
-   const body={model,stream:false,options:{temperature:0,seed:42,num_ctx:3072,num_predict:input.mode==='chat'?300:input.mode==='explanation'&&extraction.resultados.length<=3?850:1400},
+   const simpleLanguage=input.plainLanguage
+    ? '\nLECTURA FÁCIL: usa frases cortas, una idea por frase y palabras habituales. Si usas un término técnico, explícalo de inmediato con palabras cotidianas. Dirígete a la persona con respeto. Evita inferir su edad, capacidad o diagnóstico.'
+    : '';
+   const repairGuidance=repair
+    ? '\nReformulación única: la respuesta anterior fue rechazada. Redacta una respuesta educativa breve, basada en las notas pertinentes, sin cifras, consejos, interpretaciones clínicas ni avisos. No se te entrega la respuesta anterior. Conserva el formato y los índices objetivo.'
+    : '';
+   const systemPrompt=input.catalogOnly
+    ? 'Explica prestaciones de laboratorio en español para el portal paciente. Usa solo las prestaciones y las notas del catálogo. '+
+      'Responde en dos frases breves sobre la finalidad o diferencia pedida. En answer evita todo dígito, incluso en nombres: '+
+      'escribe hemoglobina glicosilada en vez de su sigla. No interpretes resultados, clasifiques valores ni des diagnósticos, '+
+      'tratamientos o recomendaciones. Evita URLs. Si faltan datos, usa kind insufficient. '+
+      'Devuelve JSON con kind, answer, indices y definitions. En education cita los índices explicados, limitados a targetIndices si existe. Usa definitions [].'
+    : prompt+'\n'+conversationalGuidance+'\n'+educationalGuidance+'\n'+masterPromptFor(input.question,extraction.examen??'')
+    +'\nLas notas educationalEvidence son definiciones generales verificadas, no datos clínicos del paciente. Úsalas como fundamento cuando correspondan. No contradigas su contenido ni declares desconocido un concepto que esas notas definen. Su cobertura es limitada: otros conceptos no están verificados. Si targetIndices está presente, responde solo sobre esas filas; en seguimiento conserva ese contexto. No copies las URLs a la prosa. Si preguntan para qué se mide, explica la finalidad de la medición según purpose; no repitas solo la definición. Responde con el concepto solicitado, incluso si falta la cifra; evita comentar qué diagnósticos se podrían o no hacer.';
+   const context=input.catalogOnly
+    ? {question:input.question,targetIndices,
+      exams:extraction.resultados.map((row,index)=>({index,name:row.nombre})),
+      catalog:evidence.map(({index,definition,purpose})=>({index,definition,purpose}))}
+    : {mode:input.mode,
+     review:{examen:extraction.examen,fecha:extraction.fecha,resultados:extraction.resultados},history,question:input.question,targetIndices,targetRows:targetIndices?.map(index=>({index,...extraction.resultados[index]}))??null,educationalEvidence:evidence,knowledgeVersion:KNOWLEDGE_VERSION};
+   const body={model,stream:false,options:{temperature:0,seed:42,num_ctx:3072,num_predict:input.catalogOnly?180:input.mode==='chat'?300:input.mode==='explanation'&&extraction.resultados.length<=3?850:1400},
     format:{type:'object',additionalProperties:false,required:['kind','answer','indices','definitions'],properties:{
      kind:{type:'string',enum:['education','insufficient','out_of_scope','restricted']},answer:{type:'string'},
      indices:{type:'array',items:{type:'integer',minimum:0,maximum:extraction.resultados.length-1,...(targetIndices?{enum:targetIndices}:{})}},
      definitions:{type:'array',...(input.mode==='chat'?{maxItems:0}:{minItems:extraction.resultados.length,maxItems:extraction.resultados.length}),items:{type:'object',additionalProperties:false,required:['index','text','known'],properties:{index:{type:'integer'},text:{type:'string'},known:{type:'boolean'}}}}}},
-    messages:[{role:'system',content:prompt+'\n'+conversationalGuidance+'\n'+educationalGuidance+'\n'+masterPromptFor(input.question,extraction.examen??'')+(input.plainLanguage?
-     '\nLECTURA FÁCIL: usa frases cortas, una idea por frase y palabras habituales. Si usas un término técnico, explícalo de inmediato con palabras cotidianas. Dirígete a la persona con respeto. Evita inferir su edad, capacidad o diagnóstico.':'')+(input.catalogOnly?
-     '\nCONTEXTO SIL: recibes solo los nombres de las prestaciones, nunca el PDF ni las cifras. '+
-     'Explica en pocas frases, en español cotidiano y sin sugerir acciones clínicas. '+
-     'Ejemplo abierto: «Explícame qué se mide aquí como si fuera mi primer examen» pide una explicación general de las prestaciones presentes. '+
-     '«¿Para qué sirven estas dos pruebas y en qué se distinguen?» pide su finalidad y diferencias conceptuales, sin aplicar la respuesta al paciente. '+
-     '«¿Qué salió en mi PDF?» pide un dato que aquí no está disponible.':'')+'\nLas notas educationalEvidence son definiciones generales verificadas, no datos clínicos del paciente. Úsalas como fundamento cuando correspondan. No contradigas su contenido ni declares desconocido un concepto que esas notas definen. Su cobertura es limitada: otros conceptos no están verificados. Si targetIndices está presente, responde solo sobre esas filas; en seguimiento conserva ese contexto. No copies las URLs a la prosa. Si preguntan para qué se mide, explica la finalidad de la medición según purpose; no repitas solo la definición. Responde con el concepto solicitado, incluso si falta la cifra; evita comentar qué diagnósticos se podrían o no hacer.'+(repair?'\nReformulación única: la respuesta anterior fue rechazada. Redacta una respuesta educativa breve, basada en las notas pertinentes, sin cifras, consejos, interpretaciones clínicas ni avisos. No se te entrega la respuesta anterior. Conserva el formato y los índices objetivo.':'')},{role:'user',content:JSON.stringify({mode:input.mode,
-     review:{examen:extraction.examen,fecha:extraction.fecha,resultados:extraction.resultados},history,question:input.question,targetIndices,targetRows:targetIndices?.map(index=>({index,...extraction.resultados[index]}))??null,educationalEvidence:evidence,knowledgeVersion:KNOWLEDGE_VERSION})}]};
+    messages:[{role:'system',content:systemPrompt+simpleLanguage+repairGuidance},
+      {role:'user',content:JSON.stringify(context)}]};
    const response=await fetchImpl(ollamaUrl('chat'),{method:'POST',redirect:'error',signal:controller.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
    if(!response.ok||!response.body)throw new AssistantModelError('http');
    const reader=response.body.getReader(),chunks:Uint8Array[]=[];let size=0;
