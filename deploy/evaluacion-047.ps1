@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Preflight','Preparar','ActualizarAplicacion','Iniciar','PrepararIA','Verificar','Credenciales','PersonalizarCredenciales','Documentos','Detener','ReemplazarEscenario','Estado048','Iniciar048')]
+    [ValidateSet('Preflight','Preparar','ActualizarAplicacion','Iniciar','PrepararIA','Verificar','Credenciales','PersonalizarCredenciales','Documentos','Detener','ReemplazarEscenario','Estado048','Iniciar048','Verificar048','Credenciales048')]
     [string]$Accion = 'Preflight',
     [string]$FlutterCommand = 'flutter',
     [string]$CorreoAdministrador,
@@ -192,7 +192,7 @@ try {
         }
     }
 
-    if ($Accion -in @('Estado048','Iniciar048')) {
+    if ($Accion -in @('Estado048','Iniciar048','Verificar048','Credenciales048')) {
         if (!$hasVolume -or !$hasKey) { throw 'No existe una instalación identificada de Vitalia.' }
         if ($Accion -eq 'Iniciar048') {
             Assert-VitaliaEvaluationResume $hasVolume $web
@@ -201,7 +201,7 @@ try {
         } elseif (@($existing | Where-Object {
             $_.Config.Labels.'com.docker.compose.service' -eq 'postgres' -and $_.State.Running
         }).Count -ne 1) {
-            throw 'Estado048 requiere PostgreSQL en ejecución; no se iniciará ni modificará ningún servicio.'
+            throw 'La consulta 048 requiere PostgreSQL en ejecución; no se iniciará ni modificará ningún servicio.'
         }
         # La imagen debe contener el candidato. No se construye ni descarga desde esta acción.
         $null = Invoke-VitaliaDocker @('image','inspect','vitalia-backend-evaluacion-047:local')
@@ -221,7 +221,48 @@ try {
             return
         }
         if ($status048.schema -ne 48 -or !$status048.verified -or $status048.changed) {
-            throw 'Iniciar048 requiere una migración 048 ya aplicada y verificada. No se migró la base.'
+            throw 'Esta acción requiere una migración 048 ya aplicada y verificada. No se migró la base.'
+        }
+        if ($Accion -in @('Verificar048','Credenciales048')) {
+            $oldKey = $env:VITALIA_047_KEY
+            try {
+                $env:VITALIA_047_KEY = $key
+                $credentials = Invoke-VitaliaDocker ($compose + @('run','--rm','--no-deps','-T',
+                    '-e','VITALIA_047_KEY','-e','VITALIA_047_INSTANCE','--entrypoint','node','prepare',
+                    'dist/database/evaluation-048-upgrade.js','--credentials')) | Out-String | ConvertFrom-Json
+            } finally {
+                [Environment]::SetEnvironmentVariable('VITALIA_047_KEY',$oldKey,'Process')
+            }
+            $personalized = Get-VitaliaPersonalizedAccess
+            if ($null -ne $personalized) {
+                foreach ($role in @('administrador','operador','paciente')) {
+                    $credentials.$role.email = $personalized.$role.email
+                    $credentials.$role.password = $personalized.$role.password
+                }
+            }
+            if ($Accion -eq 'Credenciales048') {
+                $credentials | ConvertTo-Json -Depth 4
+                return
+            }
+            foreach ($service in @('postgres','api','web','publication-worker')) {
+                $running = @($existing | Where-Object {
+                    $_.State.Running -and $_.Config.Labels.'com.docker.compose.service' -ceq $service
+                })
+                if ($running.Count -ne 1) { throw "Falta un servicio activo de Vitalia 048: $service." }
+                if ($service -eq 'api' -or $service -eq 'publication-worker') {
+                    $expectedRole = if ($service -eq 'api') { 'vitalia_eval048_api' } else { 'vitalia_eval048_worker' }
+                    if ($running[0].Config.Env -cnotcontains "PGUSER=$expectedRole") {
+                        throw "El servicio $service no tiene su rol restringido."
+                    }
+                }
+                if ($service -eq 'publication-worker' -and $running[0].State.Health.Status -cne 'healthy') {
+                    throw 'El worker de notificaciones no está saludable; esto no verifica entrega Gmail.'
+                }
+            }
+            Test-VitaliaEvaluationAccess $credentials
+            Write-Host 'Vitalia 048 verificada: esquema, servicios restringidos y cuatro accesos.'
+            Write-Host 'La aceptación de Gmail requiere una prueba separada.'
+            return
         }
         foreach ($name in @('VITALIA_048_API_PASSWORD','VITALIA_048_WORKER_PASSWORD')) {
             $saved[$name] = [Environment]::GetEnvironmentVariable($name,'Process')
@@ -249,6 +290,7 @@ try {
         Invoke-VitaliaDocker ($runtime048 + @('up','-d','--no-build','--pull','never',
             '--wait','--wait-timeout','120','api','web','publication-worker'))
         Write-Host 'Vitalia 048 iniciada en http://127.0.0.1:5173 con roles restringidos.'
+        Write-Host 'Ejecuta -Accion Verificar048 para comprobar los accesos.'
         return
     }
 
