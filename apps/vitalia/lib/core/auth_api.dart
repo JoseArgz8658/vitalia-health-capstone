@@ -1780,7 +1780,7 @@ class AuthApi {
                   body['error'] is Map &&
                   (body['error'] as Map)['code'] == 'EVALUATION_EMAIL_REQUIRED') {
                 throw const AuthFailure(
-                  'Usa un correo ficticio que termine en @example.invalid.',
+                  'Este correo no está habilitado para el registro directo. Solicita una invitación al laboratorio.',
                   400,
                 );
               }

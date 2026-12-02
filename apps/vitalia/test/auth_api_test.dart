@@ -50,7 +50,7 @@ void main() {
     api.close();
   });
 
-  test('registro indica el dominio permitido en evaluación', () async {
+  test('registro informa rechazo de correo no autorizado', () async {
     final api = AuthApi(
       client: MockClient((_) async => http.Response(
         '{"error":{"code":"EVALUATION_EMAIL_REQUIRED"}}',
@@ -61,7 +61,7 @@ void main() {
     await expectLater(
       api.register('prueba@example.com', 'contraseña-larga'),
       throwsA(isA<AuthFailure>().having(
-        (error) => error.message, 'message', contains('@example.invalid'),
+        (error) => error.message, 'message', contains('Solicita una invitación al laboratorio'),
       )),
     );
   });

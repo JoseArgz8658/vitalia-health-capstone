@@ -67,16 +67,13 @@ async function registerInEdge(browser, email, root = tlsRoot) {
   let stage = 'abrir y completar el formulario';
   try {
     await openRegistration(page, button, root, email.replace('@example.invalid', '@example.com'), password);
-    stage = 'validar el dominio ficticio antes de enviar';
-    await button('Crear cuenta').click();
-    // Flutter Web conserva el mensaje de validación en el árbol semántico
-    // aunque el navegador no lo marque como visible durante el reflujo del formulario.
-    const validation = page.getByText('Usa un correo ficticio @example.invalid.', {exact:true});
-    // Flutter puede exponer el mismo aviso como texto visual y semántico.
-    // Seleccionar la primera coincidencia evita una infracción de modo estricto
-    // de Playwright cuando ambas representaciones están adjuntas.
+    stage = 'rechazar correo no habilitado desde el servidor';
+    const denied=await submit(page,root,registrationPath,()=>button('Crear cuenta').click());
+    assert.equal(denied.status(),400);
+    assert.equal((await denied.json()).error.code,'EVALUATION_EMAIL_REQUIRED');
+    const validation = page.getByText('Este correo no está habilitado para el registro directo. Solicita una invitación al laboratorio.', {exact:true});
     await validation.first().waitFor({state:'attached'});
-    assert.ok(await validation.count() > 0, 'El dominio de evaluación debe rechazarse antes del envío');
+    assert.ok(await validation.count() > 0, 'La restricción debe ser comprobada por el servidor');
 
     stage = 'completar el formulario con un correo ficticio';
     await openRegistration(page, button, root, email, password);
@@ -129,7 +126,7 @@ async function registerInEdge(browser, email, root = tlsRoot) {
     // Los errores originales de Playwright pueden contener lo escrito en los campos.
     const displayed = [];
     for (const message of [
-      'Escribe un correo válido.', 'Usa un correo ficticio @example.invalid.',
+      'Escribe un correo válido.', 'Este correo no está habilitado para el registro directo. Solicita una invitación al laboratorio.',
       'Usa al menos 12 caracteres.', 'Las contraseñas no coinciden.',
       'No se pudo conectar con el servidor.', 'El servidor tardó demasiado en responder.',
     ]) {
