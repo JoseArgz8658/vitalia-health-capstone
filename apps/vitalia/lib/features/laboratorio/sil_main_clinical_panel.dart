@@ -145,10 +145,13 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
           'El PDF no tiene texto utilizable. Puedes transcribir los valores.',
         'unreadable' =>
           'No se pudo leer el PDF. Puedes transcribir los valores.',
+        'ocr_low_confidence' =>
+          'El escaneo no tiene calidad suficiente para proponer cifras. Coteja el original e ingresa los valores manualmente.',
         _ when _suggestions.isEmpty =>
           'No se encontraron valores con una unidad inequívoca. Completa los campos manualmente.',
-        _ =>
-          'Coteja cada sugerencia con el PDF original. Completa los campos sin sugerencia manualmente.',
+        _ => preview['method'] == 'ocr'
+          ? 'Lectura OCR: comprueba cuidadosamente cada cifra y unidad contra el original. No se ha guardado ningún resultado.'
+          : 'Coteja cada sugerencia con el PDF original. Completa los campos sin sugerencia manualmente.',
       };
     });
   }
@@ -397,6 +400,27 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
               ),
             ],
           ),
+          if (_details?['publicationNotice'] case final Map notice)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.mail_outline),
+              title: Text(switch (notice['status']) {
+                'pending' => 'Aviso de publicación pendiente',
+                'sending' => 'Aviso en proceso de envío',
+                'accepted' => 'Aviso aceptado por SMTP',
+                'retry' => 'Aviso pendiente de reintento',
+                'failed' => 'No se pudo enviar el aviso',
+                'skipped' => 'Aviso omitido: correo no acreditado',
+                'uncertain' => 'Envío incierto: requiere revisión',
+                _ => 'Estado de aviso no disponible',
+              }),
+              subtitle: Text("Intentos: ${notice['attempts']} · La publicación clínica es independiente del correo."),
+              trailing: IconButton(
+                tooltip: 'Actualizar estado del aviso',
+                onPressed: _busy ? null : () => _run(_load),
+                icon: const Icon(Icons.refresh),
+              ),
+            ),
           if (hasMedicalRequest && !canSaveFile)
             const Text(
               'Puedes descargar la solicitud desde Vitalia en el navegador.',

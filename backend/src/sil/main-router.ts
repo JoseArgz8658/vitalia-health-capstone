@@ -1,4 +1,7 @@
-import {randomUUID} from 'node:crypto';
+import {sendPublicationNotice} from './publication-notice';
+import {randomUUID,createHash} from 'node:crypto';
+import {createRegistrationEmailVerifier,RegistrationCodeInvalid,RegistrationEmailUnavailable,RegistrationCodeLimited}
+  from '../auth/registration-email-verifier';
 import {readEmailRecoveryConfig,deliverableRecoveryAddress,sendPatientEmail} from './patient-email-recovery';
 
 import {readFile} from 'node:fs/promises';
@@ -14,7 +17,7 @@ import {DocumentInputError} from '../documents/file-validation';
 import {SilEducationNotFound,SilEducationBusy,SilEducationUnavailable}
   from './patient-education';
 import {
-  administrativeAuditActions,SilMainAccessDenied,SilMainNotFound,SilMainConflict,type SilMainServices
+  admissionProfileInput,preadmissionInput,administrativeAuditActions,SilMainAccessDenied,SilMainNotFound,SilMainConflict,type SilMainServices
 } from './main-service';
 
 const identityEvidence=z.union([
@@ -80,7 +83,10 @@ const labPath=async(req:express.Request,res:express.Response,next:express.NextFu
  * Todos los recursos de operador se limitan por labId y pertenencia activa.
  */
 export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
-  main:SilMainServices) {
+  main:SilMainServices, notifyPublication=sendPublicationNotice,
+  verifyExistingEmail=createRegistrationEmailVerifier(readEmailRecoveryConfig(process.env),Date.now,
+    (config,email,_subject,body)=>sendPatientEmail(config,email,'Confirma tu correo - Vitalia Health',
+      body.replace('código de registro','código de verificación').replace('solicitaste el registro','solicitaste esta verificación')))) {
   const router=Router();
   const allowOperatorActivation=createAccountAwareAttemptLimiter();
   // Activación pública solo con invitación de 256 bits ya emitida por admin.
@@ -342,6 +348,35 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
     res.json(await main.listPatients(req.params.labId as string,res.locals.account.id,page.data));
   });
 
+  const admissionPath='/labs/:labId/patients/:patientId/profile';
+  router.get(admissionPath,staff,labPath,async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    if(res.locals.account.role!=='operador_laboratorio'){
+      res.status(403).json({error:{code:'FORBIDDEN'}});return;
+    }
+    const id=uuid.safeParse(req.params.patientId);
+    if(!id.success||Object.keys(req.query).length){
+      res.status(400).json({error:{code:'INVALID_PROFILE'}});return;
+    }
+    res.json(await main.getAdmissionProfile(req.params.labId as string,res.locals.account.id,id.data));
+  });
+  router.post(admissionPath,staff,labPath,async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    if(res.locals.account.role!=='operador_laboratorio'){
+      res.status(403).json({error:{code:'FORBIDDEN'}});return;
+    }
+    const id=uuid.safeParse(req.params.patientId);
+    const data=z.object({
+      profile:admissionProfileInput,identityConfirmed:z.literal(true),
+      reason:z.enum(['initial_admission','document_review','identity_rectification']),
+    }).strict().safeParse(req.body);
+    if(!id.success||!data.success||!data.data.profile.birthDate||Object.keys(req.query).length){
+      res.status(400).json({error:{code:'INVALID_PROFILE'}});return;
+    }
+    res.json(await main.saveAdmissionProfile(req.params.labId as string,res.locals.account.id,
+      id.data,data.data.profile,data.data.reason));
+  });
+
   router.post('/labs/:labId/patients',staff,labPath,async(req,res)=>{
     if(res.locals.account.role!=='operador_laboratorio'){
       res.status(403).json({error:{code:'FORBIDDEN'}});return;
@@ -389,6 +424,78 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
   });
 
   const allowPatientInvite=createLoginAttemptLimiter();
+  const preadmissionPath='/labs/:labId/preadmissions';
+  router.get(preadmissionPath,staff,labPath,async(req,res)=>{
+    if(res.locals.account.role!=='operador_laboratorio'){
+      res.status(403).json({error:{code:'FORBIDDEN'}});return;
+    }
+    if(Object.keys(req.query).length){res.status(400).json({error:{code:'INVALID_PROFILE'}});return;}
+    res.json(await main.listPreadmissions(req.params.labId as string,res.locals.account.id));
+  });
+  router.post(preadmissionPath,staff,labPath,async(req,res)=>{
+    if(res.locals.account.role!=='operador_laboratorio'){
+      res.status(403).json({error:{code:'FORBIDDEN'}});return;
+    }
+    const data=z.object({email:z.string().trim().toLowerCase().pipe(z.email().max(254)),
+      profile:preadmissionInput,identityConfirmed:z.literal(true)}).strict().safeParse(req.body);
+    if(!data.success||!data.data.profile.birthDate||Object.keys(req.query).length){
+      res.status(400).json({error:{code:'INVALID_PROFILE'}});return;
+    }
+    if(!allowPatientInvite(res.locals.account.id)){
+      res.status(429).json({error:{code:'RATE_LIMITED'}});return;
+    }
+    const config=readEmailRecoveryConfig(process.env);
+    const email=data.data.email;
+    // El candidato no expone un código de respaldo: solo control de buzón.
+    // En evaluación solo se admite un destinatario expresamente autorizado.
+    if(config?.provider!=='gmail'||!deliverableRecoveryAddress(email)||
+      (process.env.VITALIA_EVALUATION_047==='YES'&&
+       !(process.env.VITALIA_047_REGISTRATION_EMAIL_ALLOWLIST??'').split(',')
+        .some(item=>item.trim().toLowerCase()===email))){
+      res.status(503).json({error:{code:'PREADMISSION_EMAIL_UNAVAILABLE'}});return;
+    }
+    const result=await main.createPreadmission(req.params.labId as string,res.locals.account.id,email,data.data.profile);
+    let delivery:'accepted'|'failed'='failed';
+    try{
+      const sent=await sendPatientEmail(config,email,'Activa tu cuenta - Vitalia Health',
+        'Abre Vitalia Health, selecciona Activar acceso con invitación e ingresa tu correo y este código:\n\n'+
+        result.code+'\n\nVence en 24 horas. No compartas el código. Si no solicitaste acceso, ignora este mensaje.');
+      if(sent)delivery='accepted';
+    }catch{/* La ficha permanece pendiente y el operador puede cancelarla. */}
+    res.status(201).json({id:result.id,email:result.email,expiresAt:result.expiresAt,
+      identityReference:result.reference,delivery});
+  });
+  router.get(preadmissionPath+'/:id',staff,labPath,async(req,res)=>{
+    if(res.locals.account.role!=='operador_laboratorio'){
+      res.status(403).json({error:{code:'FORBIDDEN'}});return;
+    }
+    const id=uuid.safeParse(req.params.id);
+    if(!id.success||Object.keys(req.query).length){res.status(400).json({error:{code:'INVALID_PROFILE'}});return;}
+    res.json(await main.getPreadmission(req.params.labId as string,res.locals.account.id,id.data));
+  });
+  router.post(preadmissionPath+'/:id',staff,labPath,async(req,res)=>{
+    if(res.locals.account.role!=='operador_laboratorio'){
+      res.status(403).json({error:{code:'FORBIDDEN'}});return;
+    }
+    const id=uuid.safeParse(req.params.id);
+    const data=z.object({revision:z.string().regex(/^\d{1,18}$/),
+      profile:preadmissionInput,identityConfirmed:z.literal(true)}).strict().safeParse(req.body);
+    if(!id.success||!data.success||!data.data.profile.birthDate||Object.keys(req.query).length){
+      res.status(400).json({error:{code:'INVALID_PROFILE'}});return;
+    }
+    res.json(await main.updatePreadmission(req.params.labId as string,res.locals.account.id,id.data,
+      data.data.revision,data.data.profile));
+  });
+  router.post(preadmissionPath+'/:id/cancel',staff,labPath,async(req,res)=>{
+    if(res.locals.account.role!=='operador_laboratorio'){
+      res.status(403).json({error:{code:'FORBIDDEN'}});return;
+    }
+    const id=uuid.safeParse(req.params.id);
+    if(!id.success||!z.object({}).strict().safeParse(req.body).success||Object.keys(req.query).length){
+      res.status(400).json({error:{code:'INVALID_PROFILE'}});return;
+    }
+    res.json(await main.cancelPreadmission(req.params.labId as string,res.locals.account.id,id.data));
+  });
   router.get('/labs/:labId/patient-invitations/status',staff,labPath,async(req,res)=>{
     res.set('Cache-Control','private, no-store');
     if(res.locals.account.role!=='operador_laboratorio'){
@@ -768,9 +875,20 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
       if(!data.success){
         res.status(400).json({error:{code:'INVALID_PUBLICATION'}});return;
       }
-      res.status(201).json(await main.publishReport(
-        req.params.labId as string,req.params.orderId as string,
-        res.locals.account.id));
+      const published=await main.publishReport(
+        req.params.labId as string,req.params.orderId as string,res.locals.account.id);
+      // 048: la transacción ya encoló el aviso. No usar el envío inmediato.
+      if(published.notification==='pending'){
+        res.status(201).json(published);return;
+      }
+      // Compatibilidad 047: solo la transacción ganadora llega al correo.
+      // El fallo SMTP no revierte la publicación.
+      let notification:'accepted'|'failed'|'skipped'='failed';
+      try {
+        notification=await notifyPublication(
+          ()=>main.reportNotificationRecipient(published.publication.reportId));
+      } catch { /* La publicación ya está confirmada en PostgreSQL. */ }
+      res.status(201).json({...published,notification});
     });
 
   router.post('/patient/reports/overview',patient,async(req,res)=>{
@@ -795,6 +913,26 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
     res.json({response:await main.askPatientReport(
       res.locals.account.id,req.params.id as string,
       data.data.question,data.data.simple)});
+  });
+  const allowEmailProof=createAccountAwareAttemptLimiter();
+  // Nunca aceptar email ni id de cuenta enviados por el cliente. El desafío
+  // solo vale para la cuenta autenticada, su credencial actual y esta sesión.
+  router.post('/patient/email-verification',patient,async(req,res)=>{
+    const data=z.object({code:z.string().regex(/^\d{8}$/).optional()}).strict().safeParse(req.body);
+    if(!data.success||Object.keys(req.query).length){
+      res.status(400).json({error:{code:'INVALID_CODE'}});return;
+    }
+    if(!allowEmailProof(req.ip??req.socket.remoteAddress??'local',res.locals.account.id)){
+      res.status(429).json({error:{code:'RATE_LIMITED'}});return;
+    }
+    const sessionBinding=createHash('sha256').update(req.get('Authorization')??'').digest('hex');
+    if(!data.data.code){
+      const target=await main.patientEmailVerificationTarget(res.locals.account.id);
+      await verifyExistingEmail.issue(target.email,target.binding+sessionBinding);
+      res.json({verificationRequired:true});return;
+    }
+    res.json(await main.confirmPatientEmail(res.locals.account.id,(email,binding)=>
+      verifyExistingEmail.consume(email,binding+sessionBinding,data.data.code!)));
   });
   router.get('/patient/profile',patient,async(_req,res)=>{
     res.json(await main.patientProfile(res.locals.account.id));
@@ -840,6 +978,15 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
     }
     if(error instanceof SilEducationUnavailable){
       res.status(503).json({error:{code:'ASSISTANT_UNAVAILABLE'}});return;
+    }
+    if(error instanceof RegistrationCodeInvalid){
+      res.status(400).json({error:{code:'INVALID_CODE'}});return;
+    }
+    if(error instanceof RegistrationCodeLimited){
+      res.status(429).json({error:{code:'RATE_LIMITED'}});return;
+    }
+    if(error instanceof RegistrationEmailUnavailable){
+      res.status(503).json({error:{code:'EMAIL_VERIFICATION_UNAVAILABLE'}});return;
     }
     if(error instanceof SilMainAccessDenied){
       res.status(403).json({error:{code:'FORBIDDEN'}});return;

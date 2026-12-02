@@ -37,13 +37,14 @@ export function readEvaluationRegistrationEmails(raw:string|undefined):ReadonlyS
 // Instanciar una vez al arrancar; nunca permite seleccionar un rol privilegiado.
 export function createPatientRegistrar(db: Pick<Pool, 'query'>,
   options:{demoOnly?:boolean;allowedEvaluationEmails?:ReadonlySet<string>;
-    emailVerifier?:RegistrationEmailVerifier;syntheticRegistration?:boolean}={}) {
+    emailVerifier?:RegistrationEmailVerifier;syntheticRegistration?:boolean;persistVerifiedEmail?:boolean}={}) {
   const allowed=new Set(options.allowedEvaluationEmails??[]);
   let registering = false;
   return async function registerPatient(input: unknown): Promise<void|{verificationRequired:true}> {
     const result = schema.safeParse(input);
     if (!result.success) throw new RegistrationInputError();
     const {email,password,verificationCode}=result.data;
+    let verifiedRegistration=false;
     if(options.emailVerifier){
       const synthetic=options.syntheticRegistration===true && email.endsWith('@example.invalid');
       if(!synthetic){
@@ -54,6 +55,7 @@ export function createPatientRegistrar(db: Pick<Pool, 'query'>,
         }
         if(registering)throw new RegistrationBusyError();
         options.emailVerifier.consume(email,password,verificationCode);
+        verifiedRegistration=options.persistVerifiedEmail===true;
       }else if(verificationCode)throw new RegistrationInputError();
     }else{
       if(verificationCode)throw new RegistrationInputError();
@@ -65,7 +67,7 @@ export function createPatientRegistrar(db: Pick<Pool, 'query'>,
     try {
       const passwordHash = await hashPassword(result.data.password);
       try {
-        await insertPatientAccount(db, result.data.email, passwordHash);
+        await insertPatientAccount(db, result.data.email, passwordHash,verifiedRegistration);
       } catch (error) {
         // No cambia una cuenta existente ni revela al solicitante si el correo ya estaba registrado.
         if (!(error instanceof DuplicateEmailError)) throw error;

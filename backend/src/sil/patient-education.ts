@@ -247,7 +247,7 @@ export function createSilPatientEducation(
         // Una explicación general aún puede servirse desde el catálogo si
         // todas las prestaciones tienen una nota educativa verificada.
         const summary=/^(?:[¿¡]\s*)?(?:explica(?:me)?|resume|que miden|para que sirven)\b/.test(normalized)
-          && /\b(?:estas|ambas|las|los)\s+(?:pruebas|prestaciones|examenes)\b/.test(normalized);
+          && /\b(?:estas|ambas|las|los)\s+(?:(?:dos|tres|cuatro)\s+)?(?:pruebas|prestaciones|examenes)\b/.test(normalized);
         const notes=summary?known:[];
         if(notes.length===extraction.resultados.length){
           return result(notes.map(note=>note.definition).join('\n\n'),'catalogo');

@@ -103,6 +103,39 @@ function Assert-VitaliaEvaluationVolume {
 function Assert-VitaliaEvaluationConfiguration {
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)][string]$Instance)
     $services = $Config.services
+    if ($services.ollama) {
+        $modelMounts = @($services.ollama.volumes)
+        $modelVolume = $Config.volumes.ollama_evaluacion_047
+        if ($services.ollama.ports -or $services.ollama.network_mode -or
+            $services.ollama.privileged -or
+            $services.ollama.image -cne 'ollama/ollama:0.40.0' -or
+            $modelMounts.Count -ne 1 -or $modelMounts[0].type -cne 'volume' -or
+            $modelMounts[0].source -cne 'ollama_evaluacion_047' -or
+            $modelMounts[0].target -cne '/root/.ollama' -or
+            $modelVolume.name -cne 'vitalia-evaluacion-047-ollama-data' -or
+            $modelVolume.external -or $modelVolume.driver_opts -or
+            ($modelVolume.driver -and $modelVolume.driver -cne 'local') -or
+            $modelVolume.labels.'com.vitalia.evaluation.instance' -cne $Instance) {
+            throw 'Ollama debe usar exclusivamente su volumen y red de evaluación, sin puertos publicados.'
+        }
+    }
+    $worker = $services.'publication-worker'
+    if ($worker) {
+        if ($worker.ports -or $worker.volumes -or $worker.network_mode -or $worker.privileged -or
+            $worker.image -cne 'vitalia-backend-evaluacion-047:local' -or
+            $worker.labels.'com.vitalia.evaluation.instance' -cne $Instance -or
+            $worker.environment.PGDATABASE -cne 'vitalia_evaluacion_047' -or
+            $worker.environment.PGHOST -cne 'postgres' -or
+            $worker.environment.PGUSER -cne 'vitalia_eval048_worker' -or
+            $worker.environment.VITALIA_047_KEY -or $worker.environment.VITALIA_047_PASSWORD -or
+            $worker.environment.VITALIA_048_API_PASSWORD -or
+            $services.api.environment.PGUSER -cne 'vitalia_eval048_api' -or
+            $services.api.environment.VITALIA_048_WORKER_PASSWORD -or
+            !$worker.environment.PGPASSWORD -or !$services.api.environment.PGPASSWORD -or
+            $worker.environment.PGPASSWORD -ceq $services.api.environment.PGPASSWORD) {
+            throw 'Worker 048 debe usar su identidad restringida, sin puertos, volúmenes ni credenciales ajenas.'
+        }
+    }
     $mounts = @($services.postgres.volumes)
     $ports = @($services.web.ports)
     $expected = $Config.volumes.postgres_evaluacion_047

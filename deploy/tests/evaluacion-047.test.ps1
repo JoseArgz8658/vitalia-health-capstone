@@ -73,3 +73,73 @@ try {
 } finally {
     Remove-Item -LiteralPath $web -Recurse
 }
+
+$modelConfig = [pscustomobject]@{
+    name='vitalia-evaluacion-047'
+    services=[pscustomobject]@{
+        postgres=[pscustomobject]@{environment=@{POSTGRES_DB='vitalia_evaluacion_047'};
+            volumes=@([pscustomobject]@{type='volume';source='postgres_evaluacion_047';target='/var/lib/postgresql/data'})}
+        api=[pscustomobject]@{environment=@{PGDATABASE='vitalia_evaluacion_047'}}
+        prepare=[pscustomobject]@{environment=@{PGDATABASE='vitalia_evaluacion_047'}}
+        web=[pscustomobject]@{ports=@([pscustomobject]@{host_ip='127.0.0.1';published='5173';target=80})}
+        ollama=[pscustomobject]@{image='ollama/ollama:0.40.0';ports=$null;
+            volumes=@([pscustomobject]@{type='volume';source='ollama_evaluacion_047';target='/root/.ollama'})}
+    }
+    volumes=[pscustomobject]@{
+        postgres_evaluacion_047=[pscustomobject]@{name='vitalia-evaluacion-047-postgres-data';
+            labels=@{'com.vitalia.evaluation.instance'=$instance}}
+        ollama_evaluacion_047=[pscustomobject]@{name='vitalia-evaluacion-047-ollama-data';
+            labels=@{'com.vitalia.evaluation.instance'=$instance}}
+    }
+}
+Assert-VitaliaEvaluationConfiguration $modelConfig $instance
+$modelConfig.services.ollama.ports = @([pscustomobject]@{published='11434'})
+Expect-Rejected { Assert-VitaliaEvaluationConfiguration $modelConfig $instance }
+$modelConfig.services.ollama.ports = $null
+$modelConfig.services.ollama.volumes[0].source='postgres_evaluacion_047'
+Expect-Rejected { Assert-VitaliaEvaluationConfiguration $modelConfig $instance }
+Write-Host 'Ollama: rechaza publicación de puertos y montaje del volumen PostgreSQL.'
+
+# Las acciones candidatas nunca aplican la migración ni reconstruyen la base.
+$start048 = $installer.IndexOf("if (" + '$Accion' + " -in @('Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048'))")
+if ($start048 -lt 0 -or $updateStart -le $start048) { throw 'Faltan acciones de estado y arranque 048.' }
+$block048 = $installer.Substring($start048,$updateStart-$start048)
+if ($block048 -match '--(?:apply|prepare|replace-scenario)\b') {
+    throw 'Estado o inicio 048 no deben migrar ni reconstruir.'
+}
+if ($block048 -notmatch 'evaluation-048-upgrade\.js' -or
+    $block048 -notmatch 'compose\.evaluacion-048\.yaml' -or
+    $block048 -notmatch 'vitalia_eval048_api' -or
+    $block048 -notmatch 'schema -ne 48') {
+    throw 'Falta una protección del arranque restringido 048.'
+}
+if ($block048 -notmatch '--credentials' -or $block048 -notmatch 'Test-VitaliaEvaluationAccess' -or
+    $block048 -notmatch 'Get-VitaliaPersonalizedAccess' -or $block048 -notmatch 'State.Health.Status') {
+    throw 'Falta verificar los servicios y accesos 048 sin migrar.'
+}
+if ($block048 -notmatch '--fixtures' -or $block048 -notmatch 'Write-VitaliaFixtureDocuments' -or
+    $block048 -notmatch 'qwen3:4b-instruct' -or $block048 -notmatch 'publication-worker') {
+    throw 'Falta compatibilidad 048 de documentos o IA.'
+}
+Write-Host '048: consulta, accesos, documentos, IA y arranque condicionados al historial verificado.'
+
+# La configuración candidata separa el proceso SMTP y las credenciales.
+$modelConfig.services.ollama.volumes[0].source='ollama_evaluacion_047'
+$modelConfig.services.api.environment.PGUSER='vitalia_eval048_api'
+$modelConfig.services.api.environment.PGPASSWORD='api-synthetic'
+$modelConfig.services | Add-Member -NotePropertyName 'publication-worker' -NotePropertyValue ([pscustomobject]@{
+    image='vitalia-backend-evaluacion-047:local'
+    labels=@{'com.vitalia.evaluation.instance'=$instance}
+    environment=@{PGHOST='postgres';PGDATABASE='vitalia_evaluacion_047';PGUSER='vitalia_eval048_worker';PGPASSWORD='worker-synthetic'}
+    ports=$null
+})
+Assert-VitaliaEvaluationConfiguration $modelConfig $instance
+$modelConfig.services.'publication-worker'.ports=@([pscustomobject]@{published='3001'})
+Expect-Rejected { Assert-VitaliaEvaluationConfiguration $modelConfig $instance }
+$modelConfig.services.'publication-worker'.ports=$null
+$modelConfig.services.'publication-worker'.environment.PGPASSWORD='api-synthetic'
+Expect-Rejected { Assert-VitaliaEvaluationConfiguration $modelConfig $instance }
+$modelConfig.services.'publication-worker'.environment.PGPASSWORD='worker-synthetic'
+$modelConfig.services.api.environment.VITALIA_048_WORKER_PASSWORD='worker-synthetic'
+Expect-Rejected { Assert-VitaliaEvaluationConfiguration $modelConfig $instance }
+Write-Host '048: rechaza puertos del worker y credenciales compartidas.'

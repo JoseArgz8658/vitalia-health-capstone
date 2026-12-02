@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../core/auth_api.dart';
 import '../../core/tema_vitalia.dart';
 import '../documentos_reales/guardar_documento.dart';
+import '../perfil/perfil_page.dart';
 import 'clave_recuperacion_sil_dialog.dart';
 import 'resumen_informes_sil_page.dart';
 import 'sil_workspace.dart';
@@ -226,6 +227,29 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
     );
   }
 
+  Future<void> _editIdentity() async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => PerfilPage(api: widget.api, onExpired: widget.onExpired,
+        isPatient: true, silIdentity: true),
+    ));
+    if (!mounted || !widget.api.hasSession) return;
+    setState(() => _profileRequest = widget.api.silRequest('/patient/profile'));
+  }
+
+  Future<void> _verifyAccountEmail() async {
+    final verified = await showDialog<bool>(
+      context: context, barrierDismissible: false,
+      builder: (_) => _PatientEmailVerificationDialog(api: widget.api, email: widget.email),
+    );
+    if (!mounted) return;
+    if (!widget.api.hasSession) { widget.onExpired(); return; }
+    if (verified == true) {
+      setState(() => _profileRequest = widget.api.silRequest('/patient/profile'));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Correo verificado correctamente.')));
+      _openProfile();
+    }
+  }
+
   void _openProfile() {
     final request = _profileRequest;
     showDialog<void>(
@@ -340,6 +364,20 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
                               'Correo de acceso',
                               widget.email,
                             ),
+                            if (_mainSil && profile?['emailVerificationEnabled'] == true) ...[
+                              const SizedBox(height: 8),
+                              if (profile?['emailVerified'] == true)
+                                const ListTile(contentPadding: EdgeInsets.zero,
+                                  leading: Icon(Icons.verified_outlined), title: Text('Correo verificado'))
+                              else OutlinedButton.icon(
+                                onPressed: () {
+                                  Navigator.pop(dialogContext);
+                                  _verifyAccountEmail();
+                                },
+                                icon: const Icon(Icons.mark_email_read_outlined),
+                                label: const Text('Verificar mi correo'),
+                              ),
+                            ],
                             const SizedBox(height: 10),
                             if (hasProfile) ...[
                               _profileField(
@@ -359,7 +397,10 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
                                 const SizedBox(height: 10),
                                 _profileField(
                                   Icons.badge_outlined,
-                                  'Identificador DEMO',
+                                  _mainSil
+                                      ? (profile?['identifierVerified'] == true
+                                          ? 'RUT verificado' : 'RUT declarado')
+                                      : 'Identificador de evaluación',
                                   identifier,
                                 ),
                               ],
@@ -429,6 +470,15 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
                             spacing: 8,
                             runSpacing: 7,
                             children: [
+                              if (_mainSil && !expired)
+                                TextButton.icon(
+                                  onPressed: () {
+                                    Navigator.pop(dialogContext);
+                                    _editIdentity();
+                                  },
+                                  icon: const Icon(Icons.edit_outlined),
+                                  label: const Text('Completar o editar ficha'),
+                                ),
                               if (!expired)
                                 OutlinedButton.icon(
                                   onPressed: () {
@@ -1630,4 +1680,58 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
       ),
     );
   }
+}
+
+
+class _PatientEmailVerificationDialog extends StatefulWidget {
+  const _PatientEmailVerificationDialog({required this.api,required this.email});
+  final AuthApi api;
+  final String email;
+  @override
+  State<_PatientEmailVerificationDialog> createState()=>_PatientEmailVerificationDialogState();
+}
+class _PatientEmailVerificationDialogState extends State<_PatientEmailVerificationDialog> {
+  final _code=TextEditingController();
+  bool _busy=false,_issued=false;
+  String? _message;
+  @override
+  void dispose(){_code.dispose();super.dispose();}
+  Future<void> _submit(bool confirm) async {
+    if(_busy)return;
+    if(confirm&&!RegExp(r'^\d{8}$').hasMatch(_code.text.trim())){
+      setState(()=>_message='Ingresa los ocho dígitos del código.');return;
+    }
+    setState((){_busy=true;_message=null;});
+    try {
+      await widget.api.silMainRequest('/patient/email-verification',
+        body: {if(confirm)'code':_code.text.trim()});
+      if(!mounted)return;
+      if(confirm){Navigator.pop(context,true);return;}
+      _code.clear();
+      setState((){_issued=true;_message='Código enviado. Revisa tu bandeja de entrada. Vence en diez minutos.';});
+    } on AuthFailure catch(error) {
+      if(!mounted)return;
+      if(error.status==401){Navigator.pop(context);return;}
+      setState(()=>_message=error.message);
+    } finally {if(mounted)setState(()=>_busy=false);}
+  }
+  @override
+  Widget build(BuildContext context)=>PopScope(canPop:!_busy,child:AlertDialog(
+    scrollable:true,title:const Text('Verificar mi correo'),
+    content:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Text(widget.email),
+      const SizedBox(height:10),
+      const Text('Verifica el correo de acceso para recibir avisos de nuevos informes. No se enviarán resultados clínicos.'),
+      if(_issued)TextField(controller:_code,enabled:!_busy,keyboardType:TextInputType.number,
+        maxLength:8,decoration:const InputDecoration(labelText:'Código de ocho dígitos')),
+      if(_message!=null)Semantics(liveRegion:true,child:Text(_message!)),
+      if(_busy)const LinearProgressIndicator(),
+      if(_issued)TextButton(onPressed:_busy?null:()=>_submit(false),child:const Text('Solicitar otro código')),
+    ]),
+    actions:[
+      TextButton(onPressed:_busy?null:()=>Navigator.pop(context),child:const Text('Cerrar')),
+      FilledButton(onPressed:_busy?null:()=>_submit(_issued),
+        child:Text(_issued?'Confirmar código':'Enviar código')),
+    ],
+  ));
 }

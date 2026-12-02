@@ -1039,6 +1039,36 @@ async function main() {
     const unlinkedDirectory=await (await call('uploader','GET',
       base+'/patients?search='+encodeURIComponent(selfRegistered.email),200)).json();
     assert.deepEqual(unlinkedDirectory.patients,[]);
+    const profileId=selfDirectory.patients[0].id;
+    const profilePath=otherLab+'/patients/'+profileId+'/profile';
+    const missing=await (await call('reviewer','GET',profilePath,200)).json();
+    assert.equal(missing.profile,null);
+    await call('uploader','GET',profilePath,403);
+    await call('uploader','GET',base+'/patients/'+profileId+'/profile',404);
+    await call('admin','GET',profilePath,403);
+    const identity={revision:null,firstName:'Persona',additionalNames:null,
+      firstSurname:'Ensayo',secondSurname:null,birthDate:'1990-01-01',phone:null,rut:'99999999-9'};
+    const admission={profile:identity,reason:'initial_admission',identityConfirmed:true};
+    await call('reviewer','POST',profilePath,400,{json:{...admission,identityConfirmed:false}});
+    const completedAdmission=await (await call('reviewer','POST',profilePath,200,{json:admission})).json();
+    assert.equal(completedAdmission.profile.rutVerified,true);
+    assert.equal(completedAdmission.history[0].reason,'initial_admission');
+    assert.ok(completedAdmission.history[0].changedFields.includes('rutVerification'));
+    await call('reviewer','POST',profilePath,409,{json:admission});
+    const corrected={...identity,revision:completedAdmission.profile.revision,firstName:'Persona Rectificada'};
+    await call('reviewer','POST',profilePath,409,{json:{profile:corrected,reason:'document_review',identityConfirmed:true}});
+    const finalProfile=await (await call('reviewer','POST',profilePath,200,{json:{
+      profile:corrected,reason:'identity_rectification',identityConfirmed:true,
+    }})).json();
+    assert.equal(finalProfile.profile.firstName,'Persona Rectificada');
+    await call('reviewer','POST',profilePath,409,{json:{
+      profile:{...corrected,revision:finalProfile.profile.revision,rut:'11111111-1'},
+      reason:'identity_rectification',identityConfirmed:true,
+    }});
+    assert.equal(finalProfile.history[0].reason,'identity_rectification');
+    assert.deepEqual(finalProfile.history[0].changedFields,['firstName']);
+    assert.ok(!JSON.stringify(finalProfile.history).includes(identity.rut));
+    assert.ok(!JSON.stringify(finalProfile.history).includes(corrected.firstName));
     const expiringCode=await requestCode();
     await api('POST',patientCode,409,{token:selfToken,json:{}});
     await db.query(`UPDATE public.vitalia_sil_main_patient_link_codes
@@ -1170,13 +1200,16 @@ async function main() {
     await call('reviewer','POST',otherLab+'/orders/'+orderId+'/clinical/results/preview',404,matching);
     const resultPreview=async file=>(await call('uploader','POST',resultsPreview,200,file)).json();
     assert.deepEqual(await resultPreview(matching),{
-      state:'text_ready',items:[{examCode:'glicemia',analyte:'Glucosa',unit:'mg/dL',suggestedValue:91.2}],
+      state:'text_ready',method:'pdf',requiresReview:true,
+      items:[{examCode:'glicemia',analyte:'Glucosa',unit:'mg/dL',suggestedValue:91.2}],
     });
     for(const file of [
       resultsPdf(wrongBarcode,'Glucosa 91,2 mg/dL'),
       resultsPdf(barcode,'Muestra: '+wrongBarcode,'Glucosa 91,2 mg/dL'),
     ]){
-      assert.deepEqual(await resultPreview(file),{state:'sample_mismatch',items:[]});
+      assert.deepEqual(await resultPreview(file),{
+        state:'sample_mismatch',items:[],method:'pdf',requiresReview:true,
+      });
     }
     for(const lines of [
       ['Glucosa 5 mmol/L'],

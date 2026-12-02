@@ -1,0 +1,40 @@
+# Superposición explícita para una base 047 ya actualizada y verificada a 048.
+# Mantiene el proyecto, volumen y puerto originales. No ejecuta migraciones.
+# No usar en una base 047 ni para preparar/reconstruir el escenario.
+services:
+  api:
+    environment:
+      PGUSER: vitalia_eval048_api
+      PGPASSWORD: ${VITALIA_048_API_PASSWORD:?Falta credencial API 048}
+      VITALIA_SIL_PREADMISSION: "YES"
+      VITALIA_SIL_PUBLICATION_OUTBOX: "YES"
+  publication-worker:
+    image: vitalia-backend-evaluacion-047:local
+    init: true
+    labels:
+      com.vitalia.evaluation.instance: ${VITALIA_047_INSTANCE:?Falta identificar la evaluación}
+    entrypoint: [node, dist/sil/publication-worker-entry.js]
+    environment:
+      VITALIA_RUNTIME: container
+      VITALIA_EVALUATION_047: "YES"
+      VITALIA_SIL_PUBLICATION_OUTBOX: "YES"
+      VITALIA_047_INSTANCE: ${VITALIA_047_INSTANCE:?Falta identificar la evaluación}
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: vitalia_evaluacion_047
+      PGUSER: vitalia_eval048_worker
+      PGPASSWORD: ${VITALIA_048_WORKER_PASSWORD:?Falta credencial worker 048}
+      VITALIA_RECOVERY_PROVIDER: ${VITALIA_RECOVERY_PROVIDER:-gmail}
+      VITALIA_RECOVERY_GMAIL_USER: ${VITALIA_RECOVERY_GMAIL_USER:-}
+      VITALIA_RECOVERY_GMAIL_APP_PASSWORD: ${VITALIA_RECOVERY_GMAIL_APP_PASSWORD:-}
+      VITALIA_RECOVERY_SIGNING_KEY: ${VITALIA_RECOVERY_SIGNING_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, node, -e, "require('node:fs').accessSync('/tmp/vitalia-publication-ready')"]
+      interval: 3s
+      timeout: 5s
+      retries: 25
+    stop_grace_period: 30s
+    restart: unless-stopped

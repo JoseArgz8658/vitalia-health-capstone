@@ -74,6 +74,17 @@ async function postanalyticalJourney(root, sessions, credentials, fixtures, newS
   const json={'Content-Type':'application/json'};
   const operator=sessions.operador_laboratorio;
   const patient=sessions.paciente;
+  const ficha={revision:null,firstName:'Paciente',additionalNames:'De Prueba',
+    firstSurname:'Evaluación',secondSurname:'Vitalia',birthDate:'1990-01-01',
+    phone:'+56900000000',rut:'10.000.000-8',preferredCommuneCode:null};
+  const saved=await (await call(newSession.token,'POST','/api/profile',200,JSON.stringify(ficha),json)).json();
+  assert.equal(saved.profile.firstName,ficha.firstName);
+  await call(newSession.token,'POST','/api/profile',409,JSON.stringify(ficha),json);
+  const ownProfile=await (await call(newSession.token,'GET',sil+'/patient/profile',200)).json();
+  assert.equal(ownProfile.profile.familyNames,'Evaluación Vitalia');
+  assert.equal(ownProfile.profile.identifier,'10000000-8');
+  assert.equal(ownProfile.profile.identifierVerified,false);
+  await call(operator,'POST','/api/profile',403,JSON.stringify(ficha),json);
   await call(patient,'GET',sil+'/administration-overview',403);
   const directory=await (await call(operator,'GET',sil+'/labs',200)).json();
   const base=sil+'/labs/'+directory.laboratories[0].id;
@@ -85,6 +96,11 @@ async function postanalyticalJourney(root, sessions, credentials, fixtures, newS
   const registered=await (await call(operator,'GET',
     base+'/patients?search='+encodeURIComponent(linkedEmail),200)).json();
   assert.equal(registered.patients.length,1,'Registro vinculado al laboratorio');
+  assert.equal(registered.patients[0].identityStatus,'declared');
+  const declaration=await (await call(operator,'GET',
+    base+'/patients?search=10000000-8',200)).json();
+  assert.deepEqual(declaration.patients,[],'Un RUT declarado no es una identidad verificada.');
+
   const {sites}=await (await call(operator,'GET',base+'/sites',200)).json();
   const site=sites.find(entry=>entry.name==='Casa matriz');
   assert.ok(site,'Sede Casa matriz disponible');

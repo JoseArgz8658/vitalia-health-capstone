@@ -3,6 +3,14 @@ import {hashPassword} from '../auth/password';
 import {type Pool,type PoolClient} from 'pg';
 import {createSilPatientRecoveryDemo} from './patient-recovery-demo';
 import {readPdfText} from '../pdf/reader';
+import {readOcr} from '../ocr/reader';
+import {normalizeRut,profileInput} from '../profiles/validation';
+import {type z} from 'zod';
+export const admissionProfileInput=profileInput.omit({preferredCommuneCode:true});
+type AdmissionProfile=z.infer<typeof admissionProfileInput>;
+export const preadmissionInput=admissionProfileInput.omit({revision:true});
+type Preadmission=z.infer<typeof preadmissionInput>;
+type AdmissionReason='initial_admission'|'document_review'|'identity_rectification';
 import {suggestMainResults} from './main-results-preview';
 import {suggestMedicalRequestFields} from './medical-request-intake';
 import {suggestReferralIdentity} from './main-referral-identity';
@@ -40,7 +48,44 @@ type AdministrativeAuditFilter={
 };
 type Queryable=Pick<Pool,'query'>;
 
-export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
+export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequestOcr=false,allowPreadmission=false,allowPublicationOutbox=false} = {}) {
+  async function preadmissionReady(tx:Queryable){
+    if(!allowPreadmission)throw new SilMainConflict();
+    const result=await tx.query<{ready:boolean}>(`SELECT
+      to_regclass('public.vitalia_sil_main_pending_admissions') IS NOT NULL AND
+      to_regclass('public.vitalia_sil_main_admission_audit') IS NOT NULL AND
+      to_regclass('public.vitalia_sil_main_email_evidence') IS NOT NULL AS ready`);
+    if(result.rows[0]?.ready!==true)throw new SilMainConflict();
+  }
+  async function preadmissionAudit(tx:Queryable,labId:string,id:string,actorId:string|null,
+    action:'created'|'consumed'|'cancelled'|'expired'|'rectified',reason:string,fields:string[]=[]){
+    await tx.query(`INSERT INTO public.vitalia_sil_main_admission_audit
+      (id,lab_id,admission_id,actor_id,action,reason,changed_fields)
+      VALUES($1,$2,$3,$4,$5,$6,$7)`,[randomUUID(),labId,id,actorId,action,reason,fields]);
+  }
+  async function closePreadmission(tx:Queryable,labId:string,id:string,actorId:string|null,state:'cancelled'|'expired'){
+    // Inhabilitar primero la invitación; mismo orden de bloqueos que activación.
+    const found=await tx.query<{invitationId:string}>(`SELECT invitation_id AS "invitationId"
+      FROM public.vitalia_sil_main_pending_admissions WHERE id=$1 AND lab_id=$2 AND state='pending'`,[id,labId]);
+    if(!found.rows.length)throw new SilMainNotFound();
+    const invitation=await tx.query(`UPDATE public.vitalia_sil_main_patient_invites SET expires_at=LEAST(expires_at,CURRENT_TIMESTAMP)
+      WHERE id=$1 AND lab_id=$2 AND used_at IS NULL RETURNING id`,[found.rows[0].invitationId,labId]);
+    if(!invitation.rows.length)throw new SilMainConflict();
+    const closed=await tx.query(`UPDATE public.vitalia_sil_main_pending_admissions
+      SET state=$3,first_name=NULL,additional_names=NULL,first_surname=NULL,second_surname=NULL,
+      birth_date=NULL,rut=NULL,phone=NULL,revision=revision+1
+      WHERE id=$1 AND lab_id=$2 AND state='pending'
+      AND ($3='cancelled' OR expires_at<=CURRENT_TIMESTAMP) RETURNING id`,[id,labId,state]);
+    if(!closed.rows.length)throw new SilMainConflict();
+    await preadmissionAudit(tx,labId,id,actorId,state,state==='expired'?'expiration':'operator_cancelled');
+  }
+  async function readRequest(bytes:Buffer){
+    const direct=await readPdfText(bytes);
+    if(direct.status!=='needs_ocr'||!allowRequestOcr)return direct;
+    const recognized=await readOcr(bytes,'pdf',20000);
+    if(recognized.status!=='requires_review'||!recognized.text?.trim())return direct;
+    return {...direct,status:'text_ready' as const,text:recognized.text,method:'ocr' as const};
+  }
   // Reutilizar la lógica educativa validada, pero con consultas SQL propias
   // del SIL principal. No se lee ninguna tabla *_demo.
   const mainOverview=createSilPatientReportOverview(db,undefined,'main');
@@ -77,6 +122,48 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
          AND (NOT $3::boolean OR s.can_review_reports)
        FOR SHARE OF s,l,r`,[labId,accountId,requireReview]);
     if(!check.rows.length)throw new SilMainAccessDenied();
+  }
+  // La ficha es global a la cuenta. Solo se consulta desde un vínculo activo.
+  async function admissionPatient(tx:PoolClient,labId:string,operatorId:string,patientId:string){
+    await operator(labId,operatorId,tx);
+    const result=await tx.query<{email:string}>(`SELECT a.email
+      FROM public.vitalia_sil_main_patients p
+      JOIN public.vitalia_accounts a ON a.id=p.patient_id
+      JOIN public.vitalia_account_roles r ON r.account_id=a.id AND r.role_code='paciente' AND r.active
+      WHERE p.lab_id=$1 AND p.patient_id=$2 AND p.active
+      FOR UPDATE OF p FOR SHARE OF r`,[labId,patientId]);
+    if(!result.rows.length)throw new SilMainNotFound();
+    return result.rows[0].email;
+  }
+  async function admissionProfile(tx:PoolClient,patientId:string){
+    const row=(await tx.query<{
+      id:string;revision:string;firstName:string;additionalNames:string|null;
+      firstSurname:string;secondSurname:string|null;birthDate:string|null;
+      phone:string|null;identifierId:string|null;rut:string|null;rutVerified:boolean;
+    }>(`SELECT p.id,p.updated_at::text AS revision,p.first_name AS "firstName",
+      p.additional_names AS "additionalNames",p.first_surname AS "firstSurname",
+      p.second_surname AS "secondSurname",p.birth_date::text AS "birthDate",p.phone,
+      i.id AS "identifierId",i.normalized_value AS rut,
+      COALESCE(i.verification_status='verified',false) AS "rutVerified"
+      FROM public.vitalia_people p LEFT JOIN public.vitalia_person_identifiers i
+        ON i.person_id=p.id AND i.country_code='CL' AND i.identifier_type='RUT'
+      WHERE p.account_id=$1`,[patientId])).rows[0];
+    return row??null;
+  }
+  function publicAdmissionProfile(row:Awaited<ReturnType<typeof admissionProfile>>){
+    if(!row)return null;
+    const {id:_id,identifierId:_identifier,...profile}=row;
+    return profile;
+  }
+  async function admissionHistory(tx:PoolClient,labId:string,patientId:string){
+    const result=await tx.query(`SELECT a.created_at AS "createdAt",u.email AS "actorEmail",
+      a.details->>'reason' AS reason,a.details->'changedFields' AS "changedFields",
+      a.details->>'reference' AS reference
+      FROM public.vitalia_sil_main_audit a JOIN public.vitalia_accounts u ON u.id=a.actor_id
+      WHERE a.lab_id=$1 AND a.action='patient_identity_linked'
+        AND a.details->>'operation'='profile_identity_reviewed' AND a.details->>'patientId'=$2
+      ORDER BY a.created_at DESC,a.id DESC LIMIT 10`,[labId,patientId]);
+    return result.rows;
   }
   async function transaction<T>(operation:(tx:PoolClient)=>Promise<T>):Promise<T>{
     const tx=await db.connect();
@@ -677,6 +764,74 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
       });
     },
 
+    async getAdmissionProfile(labId:string,operatorId:string,patientId:string){
+      return transaction(async tx=>{
+        const email=await admissionPatient(tx,labId,operatorId,patientId);
+        await tx.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',['vitalia-profile',patientId]);
+        return {email,profile:publicAdmissionProfile(await admissionProfile(tx,patientId)),
+          history:await admissionHistory(tx,labId,patientId)};
+      });
+    },
+    async saveAdmissionProfile(labId:string,operatorId:string,patientId:string,
+      input:AdmissionProfile,reason:AdmissionReason){
+      const parsed=admissionProfileInput.safeParse(input);
+      if(!parsed.success||!parsed.data.birthDate)throw new SilMainConflict();
+      const value=parsed.data;
+      try{return await transaction(async tx=>{
+        const email=await admissionPatient(tx,labId,operatorId,patientId);
+        // Mismo bloqueo que el editor del paciente: no se sobrescriben cambios concurrentes.
+        await tx.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',['vitalia-profile',patientId]);
+        const current=await admissionProfile(tx,patientId);
+        if((current?.revision??null)!==value.revision)throw new SilMainConflict();
+        if(current?.rut&&!value.rut)throw new SilMainConflict();
+        // No reasignar resultados históricos cambiando el RUT ya acreditado.
+        // Ese caso requiere una investigación y procedimiento de rectificación separados.
+        if(current?.rutVerified&&current.rut!==value.rut)throw new SilMainConflict();
+        if((!current&&reason!=='initial_admission')||(current&&reason==='initial_admission'))
+          throw new SilMainConflict();
+        const keys=['firstName','additionalNames','firstSurname','secondSurname','birthDate','phone','rut'] as const;
+        const changedFields=keys.filter(key=>(current?.[key]??null)!==value[key]);
+        const identityChanged=changedFields.some(key=>key!=='phone');
+        if(current?.rutVerified&&identityChanged&&reason!=='identity_rectification')
+          throw new SilMainConflict();
+        const id=current?.id??randomUUID();
+        if(current)await tx.query(`UPDATE public.vitalia_people SET first_name=$2,additional_names=$3,
+          first_surname=$4,second_surname=$5,birth_date=$6,phone=$7,
+          updated_at=clock_timestamp() WHERE id=$1`,
+          [id,value.firstName,value.additionalNames,value.firstSurname,value.secondSurname,value.birthDate,value.phone]);
+        else await tx.query(`INSERT INTO public.vitalia_people
+          (id,account_id,first_name,additional_names,first_surname,second_surname,birth_date,phone)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+          [id,patientId,value.firstName,value.additionalNames,value.firstSurname,value.secondSurname,value.birthDate,value.phone]);
+        if(value.rut){
+          if(current?.identifierId)await tx.query(`UPDATE public.vitalia_person_identifiers
+            SET normalized_value=$2,verification_status='verified' WHERE id=$1`,
+            [current.identifierId,value.rut]);
+          else await tx.query(`INSERT INTO public.vitalia_person_identifiers
+            (id,person_id,country_code,identifier_type,normalized_value,verification_status)
+            VALUES($1,$2,'CL','RUT',$3,'verified')`,[randomUUID(),id,value.rut]);
+        }
+        await tx.query('INSERT INTO public.vitalia_patient_profiles(person_id) VALUES($1) ON CONFLICT DO NOTHING',[id]);
+        const reference='FIC-PRESENCIAL-'+randomUUID();
+        // 047 conserva la categoría de cotejo/vínculo; operación explícita en details.
+        // No se registran valores personales ni números de documentos en auditoría.
+        await tx.query(`UPDATE public.vitalia_sil_main_patients
+          SET verified_by=$3,identity_evidence_reference=$4,identity_checked_at=CURRENT_TIMESTAMP
+          WHERE lab_id=$1 AND patient_id=$2 AND active`,[labId,patientId,operatorId,reference]);
+        await audit(tx,labId,operatorId,'patient_identity_linked',null,{
+          operation:'profile_identity_reviewed',patientId,reference,reason,changedFields:[
+            ...changedFields,...(value.rut&&!current?.rutVerified?['rutVerification']:[]),
+          ],
+        });
+        return {email,profile:publicAdmissionProfile(await admissionProfile(tx,patientId)),
+          history:await admissionHistory(tx,labId,patientId)};
+      });}catch(error){
+        if(['23505','23514','23503'].includes((error as {code?:string})?.code??''))
+          throw new SilMainConflict();
+        throw error;
+      }
+    },
+
     async issuePatientLinkCode(patientId:string){
       return transaction(async tx=>{
         await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))',
@@ -746,17 +901,26 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
       return transaction(async tx=>{
         await operator(labId,operatorId,tx);
         const result=await tx.query(
-          `SELECT a.id,a.email,p.first_name AS "givenNames",p.first_surname AS "familyNames"
+          `SELECT a.id,a.email,concat_ws(' ',p.first_name,p.additional_names) AS "givenNames",
+             concat_ws(' ',p.first_surname,p.second_surname) AS "familyNames",
+             CASE WHEN ri.id IS NOT NULL THEN 'verified'
+               WHEN p.id IS NOT NULL THEN 'declared' ELSE 'missing' END AS "identityStatus"
            FROM public.vitalia_sil_main_patients lp
            JOIN public.vitalia_accounts a ON a.id=lp.patient_id
            JOIN public.vitalia_account_roles r
              ON r.account_id=a.id AND r.role_code='paciente' AND r.active
            LEFT JOIN public.vitalia_people p ON p.account_id=a.id
+           LEFT JOIN public.vitalia_person_identifiers ri ON ri.person_id=p.id
+             AND ri.country_code='CL' AND ri.identifier_type='RUT' AND ri.verification_status='verified'
            WHERE lp.lab_id=$1 AND lp.active
-             AND strpos(lower(concat_ws(' ',a.email,p.first_name,p.first_surname)),lower($2))>0
+             AND (strpos(lower(concat_ws(' ',a.email,p.first_name,p.additional_names,
+                  p.first_surname,p.second_surname)),lower($2))>0
+               OR ri.normalized_value=$5)
            ORDER BY a.email,a.id LIMIT $3 OFFSET $4`,
-          [labId,search,limit+1,offset]);
-        return {patients:result.rows.slice(0,limit),hasMore:result.rows.length>limit};
+          [labId,search,limit+1,offset,normalizeRut(search)]);
+        if(allowPreadmission)await preadmissionReady(tx);
+        return {patients:result.rows.slice(0,limit),hasMore:result.rows.length>limit,
+          ...(allowPreadmission?{preadmissionEnabled:true}:{})};
       });
     },
 
@@ -865,8 +1029,14 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
         const request=await tx.query<{present:boolean}>(
           `SELECT EXISTS(SELECT 1 FROM public.vitalia_sil_main_medical_requests
              WHERE lab_id=$1 AND order_id=$2) AS present`,[labId,orderId]);
+        const notice=allowPublicationOutbox&&status==='report_published'
+          ? (await tx.query(`SELECT n.status,n.attempts,n.updated_at AS "updatedAt",
+              n.next_attempt_at AS "nextAttemptAt" FROM public.vitalia_sil_main_publication_notices n
+              JOIN public.vitalia_sil_main_reports r ON r.id=n.report_id
+              WHERE r.lab_id=$1 AND r.order_id=$2`,[labId,orderId])).rows[0]??null : null;
         return {status,containers,analytes,results:result.rows[0]??null,
-          hasMedicalRequest:request.rows[0].present};
+          hasMedicalRequest:request.rows[0].present,
+          ...(allowPublicationOutbox?{publicationNotice:notice}:{})};
       });
     },
 
@@ -918,10 +1088,23 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
       readingPdf=true;
       try {
         const reading=await readPdfText(bytes);
-        if(reading.status!=='text_ready'||!reading.text){
-          return {state:reading.status==='needs_ocr'?'needs_ocr':'unreadable',items:[]};
+        if(reading.status==='text_ready'&&reading.text){
+          return {...suggestMainResults(reading.text,barcodes,analytes),method:'pdf',requiresReview:true};
         }
-        return suggestMainResults(reading.text,barcodes,analytes);
+        if(reading.status!=='needs_ocr'||!allowRequestOcr){
+          return {state:reading.status==='needs_ocr'?'needs_ocr':'unreadable',items:[],requiresReview:true};
+        }
+        // Un escaneo no acredita identidad ni exactitud numérica. Los códigos
+        // de muestra y unidades deben coincidir exactamente, sin correcciones OCR.
+        const scanned=await readOcr(bytes,'pdf',20000);
+        if(scanned.status!=='requires_review'||!scanned.text?.trim()){
+          return {state:'needs_ocr',items:[],method:'ocr',requiresReview:true};
+        }
+        if(!scanned.pages.length||scanned.incidents.length||
+           scanned.pages.some(page=>!Number.isFinite(page.confidence)||page.confidence<70)){
+          return {state:'ocr_low_confidence',items:[],method:'ocr',requiresReview:true};
+        }
+        return {...suggestMainResults(scanned.text,barcodes,analytes),method:'ocr',requiresReview:true};
       } finally {
         readingPdf=false;
       }
@@ -990,6 +1173,147 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
       });
     },
 
+    async listPreadmissions(labId:string,operatorId:string){
+      return transaction(async tx=>{
+        await operator(labId,operatorId,tx);
+        await preadmissionReady(tx);
+        await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))',['sil-preadmissions:'+labId]);
+        const result=await tx.query(`SELECT p.id,i.email,concat_ws(' ',p.first_name,p.additional_names,p.first_surname,p.second_surname) AS name,
+          p.expires_at AS "expiresAt",p.revision::text AS revision
+          FROM public.vitalia_sil_main_pending_admissions p
+          JOIN public.vitalia_sil_main_patient_invites i ON i.id=p.invitation_id AND i.lab_id=p.lab_id
+          WHERE p.lab_id=$1 AND p.state='pending' AND p.expires_at>CURRENT_TIMESTAMP
+          ORDER BY p.created_at DESC,p.id LIMIT 100`,[labId]);
+        return {admissions:result.rows};
+      });
+    },
+    async createPreadmission(labId:string,operatorId:string,email:string,input:Preadmission){
+      const parsed=preadmissionInput.safeParse(input);
+      if(!parsed.success||!parsed.data.birthDate)throw new SilMainConflict();
+      const value=parsed.data;
+      try{return await transaction(async tx=>{
+        await operator(labId,operatorId,tx);
+        await preadmissionReady(tx);
+        await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))',['sil-preadmissions:'+labId]);
+        await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))',['sil-patient-invite:'+labId+':'+email]);
+        const duplicate=await tx.query(`SELECT 1 FROM public.vitalia_accounts WHERE email=$1
+          UNION ALL SELECT 1 FROM public.vitalia_sil_main_pending_admissions p
+           JOIN public.vitalia_sil_main_patient_invites i ON i.id=p.invitation_id
+           WHERE p.lab_id=$2 AND p.state='pending' AND p.expires_at>CURRENT_TIMESTAMP
+             AND (i.email=$1 OR ($3::text IS NOT NULL AND p.rut=$3))
+          UNION ALL SELECT 1 FROM public.vitalia_person_identifiers
+           WHERE country_code='CL' AND identifier_type='RUT' AND normalized_value=$3`,[email,labId,value.rut]);
+        if(duplicate.rows.length)throw new SilMainConflict();
+        await tx.query(`UPDATE public.vitalia_sil_main_patient_invites SET expires_at=CURRENT_TIMESTAMP
+          WHERE lab_id=$1 AND email=$2 AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP`,[labId,email]);
+        const code=randomBytes(32).toString('base64url'), invitationId=randomUUID(), id=randomUUID();
+        const reference='PRE-PRESENCIAL-'+randomUUID();
+        const invitation=await tx.query<{expiresAt:Date}>(`INSERT INTO public.vitalia_sil_main_patient_invites
+          (id,lab_id,issued_by,email,token_hash,identity_reference,expires_at)
+          VALUES($1,$2,$3,$4,$5,$6,CURRENT_TIMESTAMP+INTERVAL '24 hours')
+          RETURNING expires_at AS "expiresAt"`,
+          [invitationId,labId,operatorId,email,createHash('sha256').update(code).digest('hex'),reference]);
+        const expiresAt=invitation.rows[0].expiresAt;
+        await tx.query(`INSERT INTO public.vitalia_sil_main_pending_admissions
+          (id,lab_id,invitation_id,created_by,identity_checked_by,first_name,additional_names,first_surname,
+           second_surname,birth_date,rut,phone,expires_at)
+          VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          [id,labId,invitationId,operatorId,value.firstName,value.additionalNames,value.firstSurname,
+            value.secondSurname,value.birthDate,value.rut,value.phone,expiresAt]);
+        await preadmissionAudit(tx,labId,id,operatorId,'created','initial_admission',
+          ['firstName','firstSurname','birthDate','identityVerification',
+            ...(value.additionalNames?['additionalNames']:[]),...(value.secondSurname?['secondSurname']:[]),
+            ...(value.rut?['rut']:[]),...(value.phone?['phone']:[])]);
+        await audit(tx,labId,operatorId,'patient_invited',null,{inviteId:invitationId});
+        return {id,email,code,expiresAt,reference};
+      });}catch(error){
+        if(['23505','23503','23514'].includes((error as {code?:string})?.code??''))throw new SilMainConflict();
+        throw error;
+      }
+    },
+    async getPreadmission(labId:string,operatorId:string,id:string){
+      return transaction(async tx=>{
+        await operator(labId,operatorId,tx);
+        await preadmissionReady(tx);
+        const result=await tx.query(`SELECT p.id,i.email,p.revision::text AS revision,
+          p.first_name AS "firstName",p.additional_names AS "additionalNames",
+          p.first_surname AS "firstSurname",p.second_surname AS "secondSurname",
+          p.birth_date::text AS "birthDate",p.rut,p.phone,p.expires_at AS "expiresAt"
+          FROM public.vitalia_sil_main_pending_admissions p
+          JOIN public.vitalia_sil_main_patient_invites i ON i.id=p.invitation_id AND i.lab_id=p.lab_id
+          WHERE p.id=$1 AND p.lab_id=$2 AND p.state='pending' AND p.expires_at>CURRENT_TIMESTAMP
+            AND i.used_at IS NULL AND i.expires_at>CURRENT_TIMESTAMP`,[id,labId]);
+        if(!result.rows.length)throw new SilMainNotFound();
+        return {admission:result.rows[0]};
+      });
+    },
+    async updatePreadmission(labId:string,operatorId:string,id:string,revision:string,input:Preadmission){
+      const parsed=preadmissionInput.safeParse(input);
+      if(!parsed.success||!parsed.data.birthDate||!/^\d{1,18}$/.test(revision))throw new SilMainConflict();
+      const value=parsed.data;
+      try{return await transaction(async tx=>{
+        await operator(labId,operatorId,tx);
+        await preadmissionReady(tx);
+        await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))',['sil-preadmissions:'+labId]);
+        // El canje y la cancelación bloquean primero la invitación.
+        const invitation=await tx.query(`SELECT i.id FROM public.vitalia_sil_main_patient_invites i
+          JOIN public.vitalia_sil_main_pending_admissions p ON p.invitation_id=i.id AND p.lab_id=i.lab_id
+          WHERE p.id=$1 AND p.lab_id=$2 AND i.used_at IS NULL AND i.expires_at>CURRENT_TIMESTAMP
+          FOR UPDATE OF i`,[id,labId]);
+        if(!invitation.rows.length)throw new SilMainNotFound();
+        const row=(await tx.query<Preadmission&{revision:string}>(`SELECT revision::text AS revision,
+          first_name AS "firstName",additional_names AS "additionalNames",first_surname AS "firstSurname",
+          second_surname AS "secondSurname",birth_date::text AS "birthDate",rut,phone
+          FROM public.vitalia_sil_main_pending_admissions
+          WHERE id=$1 AND lab_id=$2 AND state='pending' AND expires_at>CURRENT_TIMESTAMP FOR UPDATE`,[id,labId])).rows[0];
+        if(!row||row.revision!==revision)throw new SilMainConflict();
+        if(value.rut){
+          const duplicate=await tx.query(`SELECT 1 FROM public.vitalia_person_identifiers
+            WHERE country_code='CL' AND identifier_type='RUT' AND normalized_value=$1
+            UNION ALL SELECT 1 FROM public.vitalia_sil_main_pending_admissions
+            WHERE lab_id=$2 AND id<>$3 AND state='pending' AND expires_at>CURRENT_TIMESTAMP AND rut=$1`,
+            [value.rut,labId,id]);
+          if(duplicate.rows.length)throw new SilMainConflict();
+        }
+        const keys=['firstName','additionalNames','firstSurname','secondSurname','birthDate','rut','phone'] as const;
+        const changes=keys.filter(key=>row[key]!==value[key]);
+        await tx.query(`UPDATE public.vitalia_sil_main_pending_admissions
+          SET first_name=$3,additional_names=$4,first_surname=$5,second_surname=$6,
+          birth_date=$7,rut=$8,phone=$9,identity_checked_by=$10,
+          identity_checked_at=clock_timestamp(),revision=revision+1
+          WHERE id=$1 AND lab_id=$2`,[id,labId,value.firstName,value.additionalNames,value.firstSurname,
+          value.secondSurname,value.birthDate,value.rut,value.phone,operatorId]);
+        await preadmissionAudit(tx,labId,id,operatorId,'rectified','identity_rectification',
+          [...changes,'identityVerification']);
+        return {updated:true};
+      });}catch(error){
+        if(['23505','23503','23514'].includes((error as {code?:string})?.code??''))throw new SilMainConflict();
+        throw error;
+      }
+    },
+    async sweepExpiredPreadmissions(){
+      return transaction(async tx=>{
+        await preadmissionReady(tx);
+        // No se requiere una sesión humana. Se atribuye el vencimiento al
+        // proceso del sistema, sin inventar un actor. No se leen datos personales.
+        const rows=await tx.query<{id:string;labId:string}>(`SELECT p.id,p.lab_id AS "labId"
+          FROM public.vitalia_sil_main_pending_admissions p
+          JOIN public.vitalia_sil_main_patient_invites i ON i.id=p.invitation_id AND i.lab_id=p.lab_id
+          WHERE p.state='pending' AND p.expires_at<=CURRENT_TIMESTAMP AND i.used_at IS NULL
+          ORDER BY p.expires_at,p.id LIMIT 50 FOR UPDATE OF i SKIP LOCKED`);
+        for(const row of rows.rows)await closePreadmission(tx,row.labId,row.id,null,'expired');
+        return rows.rows.length;
+      });
+    },
+    async cancelPreadmission(labId:string,operatorId:string,id:string){
+      return transaction(async tx=>{
+        await operator(labId,operatorId,tx);
+        await preadmissionReady(tx);
+        await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))',['sil-preadmissions:'+labId]);
+        await closePreadmission(tx,labId,id,operatorId,'cancelled');
+        return {cancelled:true};
+      });
+    },
     async invitePatient(labId:string,operatorId:string,email:string,identityReference:string){
       return transaction(async tx=>{
         await operator(labId,operatorId,tx);
@@ -997,6 +1321,12 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
           ['sil-patient-invite:'+labId+':'+email]);
         const account=await tx.query('SELECT 1 FROM public.vitalia_accounts WHERE email=$1',[email]);
         if(account.rows.length)throw new SilMainConflict();
+        // No invalidar ni reemplazar mediante invitación tradicional una ficha pendiente.
+        // La marca se conserva incluso si se deshabilita la extensión.
+        const preadmission=await tx.query(`SELECT 1 FROM public.vitalia_sil_main_patient_invites
+          WHERE lab_id=$1 AND email=$2 AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP
+            AND identity_reference LIKE 'PRE-PRESENCIAL-%'`,[labId,email]);
+        if(preadmission.rows.length)throw new SilMainConflict();
         await tx.query(
           `UPDATE public.vitalia_sil_main_patient_invites SET expires_at=CURRENT_TIMESTAMP
            WHERE lab_id=$1 AND email=$2 AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP`,
@@ -1025,6 +1355,20 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
         const invite=data.rows[0];
         if(!invite)throw new SilMainAccessDenied();
         await operator(invite.labId,invite.issuedBy,tx);
+        const pre=invite.reference.startsWith('PRE-PRESENCIAL-');
+        let pending:{id:string;first_name:string;additional_names:string|null;first_surname:string;second_surname:string|null;
+          birth_date:string;rut:string|null;phone:string|null;identity_checked_by:string}|undefined;
+        if(pre){
+          await preadmissionReady(tx);
+          pending=(await tx.query<{id:string;first_name:string;additional_names:string|null;first_surname:string;second_surname:string|null;
+              birth_date:string;rut:string|null;phone:string|null;identity_checked_by:string}>(
+            `SELECT id,first_name,additional_names,first_surname,second_surname,birth_date::text,rut,phone,identity_checked_by
+             FROM public.vitalia_sil_main_pending_admissions
+             WHERE invitation_id=$1 AND lab_id=$2 AND state='pending' AND expires_at>CURRENT_TIMESTAMP FOR UPDATE`,
+             [invite.id,invite.labId])).rows[0];
+          if(!pending)throw new SilMainAccessDenied();
+          await operator(invite.labId,pending.identity_checked_by,tx);
+        }
         const id=randomUUID();
         const created=await tx.query(
           `INSERT INTO public.vitalia_accounts(id,email,role_code,password_hash)
@@ -1035,6 +1379,30 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
           `INSERT INTO public.vitalia_sil_main_patients
            (lab_id,patient_id,verified_by,identity_evidence_reference) VALUES($1,$2,$3,$4)`,
           [invite.labId,id,invite.issuedBy,invite.reference]);
+        if(pending){
+          const personId=randomUUID();
+          try{
+            await tx.query(`INSERT INTO public.vitalia_people
+              (id,account_id,first_name,additional_names,first_surname,second_surname,birth_date,phone)
+              VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+              [personId,id,pending.first_name,pending.additional_names,pending.first_surname,
+                pending.second_surname,pending.birth_date,pending.phone]);
+            if(pending.rut)await tx.query(`INSERT INTO public.vitalia_person_identifiers
+              (id,person_id,country_code,identifier_type,normalized_value,verification_status)
+              VALUES($1,$2,'CL','RUT',$3,'verified')`,[randomUUID(),personId,pending.rut]);
+            await tx.query('INSERT INTO public.vitalia_patient_profiles(person_id) VALUES($1)',[personId]);
+          }catch(error){
+            if(['23505','23503','23514'].includes((error as {code?:string})?.code??''))throw new SilMainConflict();
+            throw error;
+          }
+          // El código de preadmisión se entrega exclusivamente al buzón, no al operador.
+          await tx.query(`INSERT INTO public.vitalia_sil_main_email_evidence(account_id,email,method)
+            VALUES($1,$2,'invitation_otp')`,[id,email]);
+          await tx.query(`UPDATE public.vitalia_sil_main_pending_admissions SET state='consumed',
+            consumed_account_id=$2,first_name=NULL,additional_names=NULL,first_surname=NULL,second_surname=NULL,
+            birth_date=NULL,rut=NULL,phone=NULL,revision=revision+1 WHERE id=$1 AND state='pending'`,[pending.id,id]);
+          await preadmissionAudit(tx,invite.labId,pending.id,id,'consumed','activation');
+        }
         await tx.query('UPDATE public.vitalia_sil_main_patient_invites SET used_at=CURRENT_TIMESTAMP WHERE id=$1',[invite.id]);
         await audit(tx,invite.labId,id,'patient_activated',null,{inviteId:invite.id});
         return {activated:true};
@@ -1048,11 +1416,12 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
       if(readingPdf)throw new SilMainConflict();
       readingPdf=true;
       try {
-        const reading=await readPdfText(bytes);
+        const reading=await readRequest(bytes);
         const catalog=await db.query<{code:string;name:string}>(
           'SELECT code,name FROM public.vitalia_sil_exam_catalog WHERE active ORDER BY name');
         return {
           state:reading.status,
+          method: 'method' in reading ? reading.method : 'direct',
           ...suggestMedicalRequestFields(reading.text??'',catalog.rows),
           suggestedPatient:suggestReferralIdentity(reading.text??''),
         };
@@ -1073,7 +1442,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
       let suggestions:Record<string,unknown>;
       let extractionStatus:'text_ready'|'needs_ocr'|'rejected';
       try {
-        const reading=await readPdfText(bytes);
+        const reading=await readRequest(bytes);
         extractionStatus=reading.status;
         const catalog=await db.query<{code:string;name:string}>(
           'SELECT code,name FROM public.vitalia_sil_exam_catalog WHERE active ORDER BY name');
@@ -1374,15 +1743,63 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
           [orderId,labId]);
         await audit(tx,labId,operatorId,'report_published',orderId,
           {reportId:report.rows[0].id});
+        if(allowPublicationOutbox){
+          const queued=await tx.query<{ok:boolean}>(
+            'SELECT public.vitalia_sil_main_enqueue_notice($1) AS ok',[report.rows[0].id]);
+          if(queued.rows[0]?.ok!==true)throw new SilMainConflict();
+        }
         return {publication:{orderId,reportId:report.rows[0].id,
-          status:'report_published'}};
+          status:'report_published'},...(allowPublicationOutbox?{notification:'pending' as const}:{})};
       });
     },
 
+    async reportNotificationRecipient(reportId:string){
+      const recipient=await db.query<{email:string}>(
+        `SELECT a.email FROM public.vitalia_sil_main_reports r
+         JOIN public.vitalia_sil_main_orders o
+           ON o.id=r.order_id AND o.lab_id=r.lab_id AND o.patient_id=r.patient_id
+         JOIN public.vitalia_accounts a ON a.id=r.patient_id
+         JOIN public.vitalia_account_roles ar
+           ON ar.account_id=a.id AND ar.role_code='paciente' AND ar.active
+         JOIN public.vitalia_sil_main_patients p
+           ON p.patient_id=a.id AND p.lab_id=r.lab_id AND p.active
+         JOIN public.vitalia_sil_main_laboratories l ON l.id=r.lab_id AND l.active
+         WHERE r.id=$1 AND r.published_at IS NOT NULL AND o.status='report_published'`,
+        [reportId]);
+      return recipient.rows[0]?.email??null;
+    },
+
+    async patientEmailVerificationTarget(patientId:string){
+      if(!allowPublicationOutbox)throw new SilMainConflict();
+      const row=(await db.query<{email:string;password_hash:string}>(`SELECT a.email,a.password_hash
+        FROM public.vitalia_accounts a JOIN public.vitalia_account_roles r
+          ON r.account_id=a.id AND r.role_code='paciente' AND r.active
+        WHERE a.id=$1 AND a.role_code='paciente'`,[patientId])).rows[0];
+      if(!row)throw new SilMainAccessDenied();
+      return {email:row.email,binding:createHash('sha256').update(JSON.stringify([patientId,row.password_hash])).digest('hex')};
+    },
+    async confirmPatientEmail(patientId:string,consume:(email:string,binding:string)=>void){
+      if(!allowPublicationOutbox)throw new SilMainConflict();
+      return transaction(async tx=>{
+        const row=(await tx.query<{email:string;password_hash:string}>(`SELECT a.email,a.password_hash
+          FROM public.vitalia_accounts a JOIN public.vitalia_account_roles r
+            ON r.account_id=a.id AND r.role_code='paciente' AND r.active
+          WHERE a.id=$1 AND a.role_code='paciente' FOR UPDATE OF a FOR SHARE OF r`,[patientId])).rows[0];
+        if(!row)throw new SilMainAccessDenied();
+        consume(row.email,createHash('sha256').update(JSON.stringify([patientId,row.password_hash])).digest('hex'));
+        await tx.query(`INSERT INTO public.vitalia_sil_main_email_evidence(account_id,email,method)
+          VALUES($1,$2,'authenticated_otp')
+          ON CONFLICT(account_id,email) DO UPDATE SET method='authenticated_otp',
+            verified_at=clock_timestamp(),revoked_at=NULL`,[patientId,row.email]);
+        return {verified:true};
+      });
+    },
     async patientProfile(patientId:string){
       const profile=await db.query(
-        `SELECT a.email,p.first_name AS "givenNames",
-           p.first_surname AS "familyNames",
+        `SELECT a.email,concat_ws(' ',p.first_name,p.additional_names) AS "givenNames",
+           concat_ws(' ',p.first_surname,p.second_surname) AS "familyNames",
+           ri.normalized_value AS identifier,
+           coalesce(ri.verification_status='verified',false) AS "identifierVerified",
            p.birth_date::text AS "birthDate",p.phone,
            p.id IS NOT NULL AS "hasProfile",
            coalesce((
@@ -1394,10 +1811,16 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
            ),'[]'::jsonb) AS associations
          FROM public.vitalia_accounts a
          LEFT JOIN public.vitalia_people p ON p.account_id=a.id
-         LEFT JOIN public.vitalia_patient_profiles pr ON pr.person_id=p.id
+         LEFT JOIN public.vitalia_person_identifiers ri ON ri.person_id=p.id
+           AND ri.country_code='CL' AND ri.identifier_type='RUT'
          WHERE a.id=$1 AND a.role_code='paciente'`,[patientId]);
       if(!profile.rows.length)throw new SilMainNotFound();
-      return {profile:profile.rows[0]};
+      if(!allowPublicationOutbox)return {profile:profile.rows[0]};
+      const evidence=await db.query<{verified:boolean}>(`SELECT EXISTS(
+        SELECT 1 FROM public.vitalia_sil_main_email_evidence
+        WHERE account_id=$1 AND email=$2 AND revoked_at IS NULL) AS verified`,
+        [patientId,profile.rows[0].email]);
+      return {profile:{...profile.rows[0],emailVerificationEnabled:true,emailVerified:evidence.rows[0]?.verified===true}};
     },
 
     async patientReports(patientId:string,options:{

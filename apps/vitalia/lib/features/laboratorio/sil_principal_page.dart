@@ -627,8 +627,11 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     _execute(() => _loadOrderPage(offset: 0), showNotice: false);
   }
 
+  bool _preadmissionEnabled = false;
+
   void _resetLab(String? value) {
     _labId = value;
+    _preadmissionEnabled = false;
     _operatorSites = [];
     _orderSite = '';
     _reviewSite = '';
@@ -1250,8 +1253,10 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _requestInviteEmail.text=suggestedEmail;
     }
     _requestPreviewNotice=preview['state']=='text_ready'
-      ?'Datos sugeridos desde el PDF. Coteja identidad y prestaciones antes de aceptar.'
-      :'El PDF no tiene texto legible. Conservamos el archivo, pero los campos se completan manualmente.';
+      ? (preview['method']=='ocr'
+          ? 'Sugerencias de OCR. Coteja cada campo con el PDF antes de aceptar.'
+          : 'Datos sugeridos desde el PDF. Coteja identidad y prestaciones antes de aceptar.')
+      : 'No se obtuvo texto utilizable. Si el PDF original es legible, completa y coteja los campos manualmente.';
     _requestIdentityChecked=false;
     _requestHumanChecked=false;
   }
@@ -1573,7 +1578,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
        !_reviewPdfDownloaded||!_reviewConfirmed){
       throw const AuthFailure('Selecciona el informe y confirma la revisión del informe.');
     }
-    await widget.api.silMainRequest(
+    final response=await widget.api.silMainRequest(
       '/labs/$lab/orders/$orderId/report/publish',
       body:{'operatorReviewConfirmed':true},
     );
@@ -1583,6 +1588,15 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _reviewConfirmed=false;
       _reviewPdfDownloaded=false;
     });
+    final message = switch (response['notification']) {
+      'pending' => 'Informe publicado. Aviso de correo en cola; consulta el estado en el historial de la orden.',
+      'accepted' => 'Informe publicado. El servidor de correo aceptó el aviso.',
+      'failed' => 'Informe publicado. No se pudo confirmar el envío del aviso.',
+      _ => 'Informe publicado en el portal del paciente.',
+    };
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    }
     await _loadOrders();
     await _loadReviewPage(offset: _reviewOffset);
   }
@@ -2777,6 +2791,14 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     'Nueva admisión',
     'Para personas sin cuenta. No necesitas una orden médica; la persona activará su acceso y creará su contraseña.',
     Icons.person_add_alt_1_outlined, [
+      if (_preadmissionEnabled) ...[
+        FilledButton.tonalIcon(
+          onPressed: _busy ? null : _openPreadmissions,
+          icon: const Icon(Icons.contact_page_outlined),
+          label: const Text('Registrar ficha antes de la activación'),
+        ),
+        const SizedBox(height: 12),
+      ],
       _field(_invitedPatientEmail, 'Correo electrónico del paciente',
           onChanged: (_) => setState(() {
             _verifiedPatient = false;
@@ -2830,6 +2852,19 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
 
     ],
   );
+
+  Future<void> _openPreadmissions() async {
+    final lab = _labId;
+    if (lab == null || _busy || !_preadmissionEnabled) return;
+    await _execute(() async {
+      if (!mounted || _labId != lab) return;
+      await showDialog<void>(
+        context: context, barrierDismissible: false,
+        builder: (_) => _PreadmissionDialog(api: widget.api, lab: lab, onExpired: widget.onExpired),
+      );
+      if (mounted && _labId == lab) await _loadPatients(offset: 0);
+    }, showNotice: false);
+  }
 
   Widget _newOrder() => _section(
     'Crear orden sin derivación PDF',
@@ -3820,14 +3855,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           FilledButton.icon(
             onPressed: _busy || !_reviewConfirmed
                 ? null
-                : () => _execute(() async {
-                    await _publishReport();
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Informe publicado en el portal del paciente.')),
-                      );
-                    }
-                  }, showNotice: false),
+                : () => _execute(() async { await _publishReport(); }, showNotice: false),
             icon: const Icon(Icons.verified_outlined),
             label: const Text('Publicar informe'),
           ),
@@ -3867,6 +3895,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _patientOffset = offset;
       _activePatientSearch = term;
       _morePatients = data['hasMore'] == true;
+      _preadmissionEnabled = data['preadmissionEnabled'] == true;
     });
   }
 
@@ -3907,7 +3936,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   Widget _patientDirectory() => _section(
     'Directorio de pacientes', '',
     Icons.badge_outlined, [
-      _field(_patientSearch, 'Buscar por nombre o correo',
+      _field(_patientSearch, 'Buscar por nombre, correo o RUT verificado',
         onSearch: () => _execute(_searchPatients, showNotice: false)),
       Wrap(
         spacing: 8,
@@ -3955,7 +3984,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           child: OperatorNextStep(
             icon: Icons.person_search_outlined,
             title: 'Sin pacientes en esta búsqueda',
-            message: 'Prueba otro nombre o correo. Si el paciente aún no tiene acceso, usa «Invitar paciente».',
+            message: 'Prueba otro nombre, correo o RUT verificado. Si el paciente aún no tiene acceso, usa «Invitar paciente».',
           ),
         ),
       for (final patient in _patients)
@@ -3963,17 +3992,37 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           icon: Icons.person_outline,
           primary: Text(_patientName(patient),
             style: const TextStyle(fontWeight: FontWeight.w700)),
-          secondary: _patientName(patient) == patient['email']
-              ? null : Text(patient['email'] as String),
-          action: PopupMenuButton<_StationSection>(
-            itemBuilder: _patientActions,
+          secondary: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (_patientName(patient) != patient['email']) Text(patient['email'] as String),
+              if (patient['identityStatus'] case final String status)
+                Text(switch (status) {
+                  'verified' => 'RUT verificado',
+                  'declared' => 'Ficha declarada por la cuenta',
+                  _ => 'Ficha de identidad sin completar',
+                }),
+            ],
+          ),
+          action: PopupMenuButton<String>(
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'profile', child: Text('Revisar ficha e identidad')),
+              PopupMenuItem(value: 'patients', child: Text('Ver órdenes del paciente')),
+              PopupMenuItem(value: 'requests', child: Text('Recibir solicitud')),
+              PopupMenuItem(value: 'orders', child: Text('Crear orden manual')),
+            ],
             child: const SizedBox(
               height: 48,
               child: Center(widthFactor: 1.3, child: Text('Acciones')),
             ),
             tooltip: 'Acciones del paciente: ${_patientName(patient)} (${patient['email']})',
             enabled: !_busy,
-            onSelected: (section) {
+            onSelected: (action) {
+              if (action == 'profile') {
+                _openAdmissionProfile(patient);
+                return;
+              }
+              final section = _StationSection.values.byName(action);
               if (section == _StationSection.patients) {
                 _showPatientOrders(patient);
                 return;
@@ -3994,11 +4043,29 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     ],
   );
 
-  List<PopupMenuEntry<_StationSection>> _patientActions(BuildContext context) => const [
-    PopupMenuItem(value: _StationSection.patients, child: Text('Ver órdenes del paciente')),
-    PopupMenuItem(value: _StationSection.requests, child: Text('Recibir solicitud')),
-    PopupMenuItem(value: _StationSection.orders, child: Text('Crear orden manual')),
-  ];
+  Future<void> _openAdmissionProfile(Map<String,dynamic> patient) async {
+    final lab = _labId;
+    final id = patient['id'];
+    if (lab == null || id is! String || _busy) return;
+    final path = '/labs/$lab/patients/$id/profile';
+    await _execute(() async {
+      final data = await widget.api.silMainRequest(path);
+      if (!mounted || _labId != lab) return;
+      final saved = await showDialog<bool>(
+        context: context, barrierDismissible: false,
+        builder: (_) => _AdmissionProfileDialog(
+          api: widget.api, path: path, initial: data,
+          onExpired: widget.onExpired,
+        ),
+      );
+      if (saved == true && mounted && _labId == lab) {
+        await _loadPatients(offset: _patientOffset);
+        if (mounted && _labId == lab) {
+          setState(() => _notice = 'Ficha actualizada y cotejo registrado en auditoría.');
+        }
+      }
+    }, showNotice: false);
+  }
 
   List<SilWorkspaceTab> _operatorTabs() {
     final pending = _summaryCount(
@@ -4645,4 +4712,302 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     );
     },
   );
+}
+
+
+/// Edición supervisada de una ficha vinculada; no crea cuentas ni cambia correos.
+class _AdmissionProfileDialog extends StatefulWidget {
+  const _AdmissionProfileDialog({required this.api, required this.path,
+    required this.initial, required this.onExpired});
+  final AuthApi api;
+  final String path;
+  final Map<String,dynamic> initial;
+  final VoidCallback onExpired;
+  @override
+  State<_AdmissionProfileDialog> createState() => _AdmissionProfileDialogState();
+}
+class _AdmissionProfileDialogState extends State<_AdmissionProfileDialog> {
+  final _form = GlobalKey<FormState>();
+  late final Map<String,TextEditingController> _fields;
+  late final Map? _profile;
+  late String _reason;
+  bool _confirmed = false, _saving = false;
+  String? _error;
+  static const _labels = {
+    'firstName':'Primer nombre','additionalNames':'Otros nombres',
+    'firstSurname':'Primer apellido','secondSurname':'Segundo apellido',
+    'birthDate':'Fecha de nacimiento (AAAA-MM-DD)','rut':'RUT (si corresponde)',
+    'phone':'Teléfono (opcional)',
+  };
+  @override
+  void initState() {
+    super.initState();
+    _profile = widget.initial['profile'] as Map?;
+    _reason = _profile == null ? 'initial_admission' : 'document_review';
+    _fields = {for (final key in _labels.keys)
+      key: TextEditingController(text: _profile?[key] as String? ?? '')};
+  }
+  @override
+  void dispose() {
+    for (final controller in _fields.values) { controller.dispose(); }
+    super.dispose();
+  }
+  bool get _identityChanged => _labels.keys.where((key) => key != 'phone').any((key) =>
+    (_profile?[key] as String? ?? '') != _fields[key]!.text.trim());
+  Future<void> _save() async {
+    if (_saving || !_confirmed || !_form.currentState!.validate()) return;
+    if (_profile?['rutVerified'] == true && _identityChanged && _reason != 'identity_rectification') {
+      setState(() => _error = 'Selecciona Rectificación de identidad si modificas datos verificados.');
+      return;
+    }
+    setState(() { _saving = true; _error = null; });
+    try {
+      await widget.api.silMainRequest(widget.path, body: {
+        'profile': {
+          'revision': _profile?['revision'],
+          for (final entry in _fields.entries)
+            entry.key: entry.value.text.trim().isEmpty ? null : entry.value.text.trim(),
+        },
+        'identityConfirmed': true, 'reason': _reason,
+      });
+      if (mounted) Navigator.pop(context, true);
+    } on AuthFailure catch (error) {
+      if (!mounted) return;
+      if (error.status == 401) { Navigator.pop(context); widget.onExpired(); return; }
+      setState(() => _error = error.status == 409
+        ? 'No se guardó: la ficha cambió, el RUT ya está asociado o la rectificación no es válida. Revisa los datos o vuelve a abrir la ficha.'
+        : error.message);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+  @override
+  Widget build(BuildContext context) {
+    final history = (widget.initial['history'] as List? ?? []).whereType<Map>();
+    return PopScope(canPop: !_saving, child: AlertDialog(
+      scrollable: true, title: const Text('Ficha e identidad'),
+      content: SizedBox(width: 540, child: Form(key: _form, child: Column(
+        mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(widget.initial['email'] as String? ?? '', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 8),
+          Text(_profile?['rutVerified'] == true ? 'RUT verificado' :
+            'Identidad pendiente de cotejo', style: Theme.of(context).textTheme.labelLarge),
+          const Text('Revisa el documento original en presencia del paciente. Los datos de identidad son compartidos por sus laboratorios vinculados. No cambies la ficha para asignarla a otra persona.'),
+          const SizedBox(height: 12),
+          for (final entry in _labels.entries)
+            Padding(padding: const EdgeInsets.only(bottom: 10), child: TextFormField(
+              controller: _fields[entry.key], enabled: !_saving,
+              maxLength: entry.key == 'rut' ? 20 : entry.key == 'birthDate' ? 10 : entry.key == 'phone' ? 40 : 150,
+              decoration: InputDecoration(labelText: entry.value, counterText: ''),
+              onChanged: (_) => setState(() { _confirmed = false; _error = null; }),
+              validator: (value) {
+                final text = value?.trim() ?? '';
+                if (const {'firstName','firstSurname','birthDate'}.contains(entry.key) && text.isEmpty) return 'Completa este dato.';
+                if (entry.key == 'birthDate' && !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(text)) return 'Usa AAAA-MM-DD.';
+                if (entry.key == 'rut' && _profile?['rut'] != null && text.isEmpty) return 'No elimines el identificador existente.';
+                return null;
+              },
+            )),
+          DropdownButtonFormField<String>(
+            initialValue: _reason, isExpanded: true, decoration: const InputDecoration(labelText: 'Motivo'),
+            items: [
+              if (_profile == null) const DropdownMenuItem(value: 'initial_admission', child: Text('Admisión inicial')),
+              if (_profile != null) ...const [
+                DropdownMenuItem(value: 'document_review', child: Text('Cotejo documental')),
+                DropdownMenuItem(value: 'identity_rectification', child: Text('Rectificación de identidad')),
+              ],
+            ],
+            onChanged: _saving ? null : (value) => setState(() { _reason = value!; _confirmed = false; }),
+          ),
+          CheckboxListTile(contentPadding: EdgeInsets.zero, value: _confirmed,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('Confirmo el cotejo presencial del documento y los datos de esta persona.'),
+            subtitle: const Text('Se registrarán los campos modificados, no sus valores, y el responsable.'),
+            onChanged: _saving ? null : (value) => setState(() => _confirmed = value == true)),
+          if (_error != null) Semantics(liveRegion: true, child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+          if (history.isNotEmpty) ...[
+            const Divider(), Text('Últimos cotejos en este laboratorio', style: Theme.of(context).textTheme.titleSmall),
+            for (final row in history) ListTile(dense: true, contentPadding: EdgeInsets.zero,
+              title: Text(switch (row['reason']) {
+                'initial_admission' => 'Admisión inicial',
+                'identity_rectification' => 'Rectificación de identidad',
+                _ => 'Cotejo documental',
+              }),
+              subtitle: Text('${row['actorEmail'] ?? ''} · ${row['createdAt'] ?? ''}\nCampos: ${(row['changedFields'] as List? ?? []).map((key) => _labels[key] ?? (key == 'rutVerification' ? 'Verificación del RUT' : key)).join(', ')}'),
+            ),
+          ],
+        ],
+      ))),
+      actions: [
+        TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Cancelar')),
+        FilledButton(onPressed: _saving || !_confirmed ? null : _save,
+          child: Text(_saving ? 'Guardando…' : 'Guardar y verificar')),
+      ],
+    ));
+  }
+}
+
+
+class _PreadmissionDialog extends StatefulWidget {
+  const _PreadmissionDialog({required this.api,required this.lab,required this.onExpired});
+  final AuthApi api;
+  final String lab;
+  final VoidCallback onExpired;
+  @override
+  State<_PreadmissionDialog> createState() => _PreadmissionDialogState();
+}
+
+class _PreadmissionDialogState extends State<_PreadmissionDialog> {
+  final _form = GlobalKey<FormState>();
+  static const _labels = {
+    'email':'Correo electrónico','firstName':'Primer nombre','additionalNames':'Otros nombres',
+    'firstSurname':'Primer apellido','secondSurname':'Segundo apellido',
+    'birthDate':'Fecha de nacimiento (AAAA-MM-DD)','rut':'RUT (si corresponde)','phone':'Teléfono',
+  };
+  final _fields = {for (final key in _labels.keys) key: TextEditingController()};
+  bool _busy = true, _confirmed = false;
+  String? _message, _editingId, _editingRevision;
+  List<Map> _pending = [];
+  String get _path => '/labs/${widget.lab}/preadmissions';
+  @override
+  void initState() { super.initState(); _load(); }
+  @override
+  void dispose() {
+    for (final controller in _fields.values) { controller.dispose(); }
+    super.dispose();
+  }
+  Future<void> _refresh() async {
+    final result = await widget.api.silMainRequest(_path);
+    if (mounted) setState(() => _pending = (result['admissions'] as List).whereType<Map>().toList());
+  }
+  Future<void> _load() async {
+    try { await _refresh(); }
+    on AuthFailure catch (error) { _handle(error); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+  void _handle(AuthFailure error) {
+    if (!mounted) return;
+    if (error.status == 401) { Navigator.pop(context); widget.onExpired(); return; }
+    setState(() => _message = error.status == 409
+      ? 'Existe una ficha, cuenta o RUT asociado, o cambió el estado. Revisa las admisiones pendientes.'
+      : error.message);
+  }
+  Future<void> _save() async {
+    if (_busy || !_confirmed || !_form.currentState!.validate()) return;
+    setState(() { _busy = true; _message = null; });
+    try {
+      final editing = _editingId != null;
+      final result = await widget.api.silMainRequest(editing ? '$_path/$_editingId' : _path, body: {
+        if (!editing) 'email':_fields['email']!.text.trim().toLowerCase(),
+        if (editing) 'revision':_editingRevision,
+        'identityConfirmed':true,
+        'profile': {for (final entry in _fields.entries.where((e) => e.key != 'email'))
+          entry.key:entry.value.text.trim().isEmpty ? null : entry.value.text.trim()},
+      });
+      if (!mounted) return;
+      for (final controller in _fields.values) { controller.clear(); }
+      setState(() {
+        _confirmed = false;
+        _editingId = null;
+        _editingRevision = null;
+        _message = editing ? 'Ficha pendiente rectificada y cotejo registrado.' : result['delivery'] == 'accepted'
+          ? 'Ficha registrada. Gmail aceptó la invitación; el código se envió únicamente al paciente.'
+          : 'Ficha pendiente, pero no se confirmó el envío. Cancela la admisión y vuelve a registrarla cuando el correo esté disponible.';
+      });
+      await _refresh();
+    } on AuthFailure catch (error) { _handle(error); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+  Future<void> _edit(Map row) async {
+    if (_busy) return;
+    setState(() { _busy = true; _message = null; });
+    try {
+      final result = await widget.api.silMainRequest('$_path/${row['id']}');
+      if (!mounted) return;
+      final data = result['admission'] as Map;
+      for (final entry in _fields.entries) {
+        entry.value.text = data[entry.key] as String? ?? '';
+      }
+      setState(() {
+        _editingId = data['id'] as String;
+        _editingRevision = data['revision'] as String;
+        _confirmed = false;
+        _message = 'Editando ficha pendiente. El correo de la invitación no puede modificarse.';
+      });
+    } on AuthFailure catch (error) { _handle(error); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+  void _clearEdit() {
+    for (final controller in _fields.values) { controller.clear(); }
+    setState(() {
+      _editingId = null; _editingRevision = null; _confirmed = false; _message = null;
+    });
+  }
+  Future<void> _cancel(Map row) async {
+    final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Cancelar admisión'),
+      content: const Text('Se invalidará la invitación y se retirarán los datos personales pendientes.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx,false), child: const Text('Volver')),
+        FilledButton(onPressed: () => Navigator.pop(ctx,true), child: const Text('Cancelar admisión')),
+      ],
+    ));
+    if (!mounted || confirm != true || _busy) return;
+    setState(() { _busy = true; _message = null; });
+    try {
+      await widget.api.silMainRequest('$_path/${row['id']}/cancel',body:{});
+      await _refresh();
+      if (mounted) {
+        if (_editingId == row['id']) _clearEdit();
+        setState(() => _message = 'Admisión cancelada e invitación invalidada.');
+      }
+    } on AuthFailure catch (error) { _handle(error); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+  @override
+  Widget build(BuildContext context) => PopScope(canPop: !_busy, child: AlertDialog(
+    scrollable: true, title: const Text('Admisión previa a la activación'),
+    content: SizedBox(width: 580,child: Form(key:_form,child:Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min,
+      children:[
+        const Text('Registra la ficha después de cotejar el documento original. El paciente recibirá el código exclusivamente por correo. No se necesita una orden médica.'),
+        const SizedBox(height:12),
+        for (final entry in _labels.entries) Padding(padding:const EdgeInsets.only(bottom:8),child:TextFormField(
+          controller:_fields[entry.key],enabled:!_busy && !(_editingId != null && entry.key == 'email'),
+          maxLength:entry.key=='email'?254:entry.key=='rut'?20:entry.key=='birthDate'?10:entry.key=='phone'?40:150,
+          keyboardType:entry.key=='email'?TextInputType.emailAddress:null,
+          decoration:InputDecoration(labelText:entry.value,counterText:''),
+          onChanged:(_) => setState(() { _confirmed=false; }),
+          validator:(value){
+            final text=value?.trim()??'';
+            if(const {'email','firstName','firstSurname','birthDate'}.contains(entry.key)&&text.isEmpty)return 'Completa este dato.';
+            if(entry.key=='email'&&(!text.contains('@')||text.contains(' ')))return 'Revisa el correo.';
+            if(entry.key=='birthDate'&&!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(text))return 'Usa AAAA-MM-DD.';
+            return null;
+          },
+        )),
+        CheckboxListTile(value:_confirmed,contentPadding:EdgeInsets.zero,
+          title:const Text('Confirmo el cotejo presencial de identidad y el correo indicado por el paciente.'),
+          onChanged:_busy?null:(value)=>setState(()=>_confirmed=value==true)),
+        FilledButton(onPressed:_busy||!_confirmed?null:_save,
+          child:Text(_editingId == null ? 'Registrar ficha y enviar invitación' : 'Guardar rectificación')),
+        if (_editingId != null)
+          TextButton(onPressed:_busy?null:_clearEdit,child:const Text('Salir de la edición')),
+        if(_busy)const LinearProgressIndicator(),
+        if(_message!=null)Semantics(liveRegion:true,child:Text(_message!)),
+        const Divider(height:28),
+        Text('Admisiones pendientes',style:Theme.of(context).textTheme.titleMedium),
+        if(_pending.isEmpty)const Text('No hay admisiones pendientes.'),
+        for(final row in _pending) ListTile(contentPadding:EdgeInsets.zero,
+          title:Text('${row['name']??''}'),
+          subtitle:Text('${row['email']??''}\nVence: ${row['expiresAt']??''}'),
+          trailing:Wrap(spacing:4,children:[
+            IconButton(tooltip:'Editar ficha pendiente',onPressed:_busy?null:()=>_edit(row),icon:const Icon(Icons.edit_outlined)),
+            TextButton(onPressed:_busy?null:()=>_cancel(row),child:const Text('Cancelar')),
+          ])),
+      ],
+    ))),
+    actions:[TextButton(onPressed:_busy?null:()=>Navigator.pop(context),child:const Text('Cerrar'))],
+  ));
 }

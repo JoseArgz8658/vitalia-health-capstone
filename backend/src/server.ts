@@ -1,5 +1,7 @@
 import {createSilService} from './sil/service';
 import {createSilMainService} from './sil/main-service';
+import {verifyPublicationNoticeSchema} from './sil/publication-worker';
+import {evaluationApi048,verifyEvaluation048Role} from './database/evaluation-048-access';
 import {createCareHistoryService} from './care/history';
 import {createCareInboxService} from './care/inbox';
 import {createCareUploadService} from './care/upload';
@@ -37,6 +39,7 @@ import {readEmailRecoveryConfig} from './sil/patient-email-recovery';
 import { access } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { verifyEvaluationSchema } from './database/evaluation-047';
+import { verifyEvaluation048History } from './database/evaluation-048-upgrade';
 import { evaluationDatabase, isEvaluationInstance, nativeApp, nativeRuntime,
   verifyNativeIdentity } from './database/evaluation-047-native';
 
@@ -45,6 +48,7 @@ async function main(): Promise<void> {
   let storage: S3Client | undefined;
   let server: Server | undefined;
   let closing: Promise<void> | undefined;
+  let stopPreadmissionMaintenance:(()=>Promise<void>)|undefined;
   function shutdown(code = 0): Promise<void> {
     process.exitCode = Math.max(Number(process.exitCode ?? 0), code);
     if (!closing) closing = (async () => {
@@ -56,6 +60,7 @@ async function main(): Promise<void> {
           current.close(() => { clearTimeout(timer); resolve(); });
         });
       }
+      await stopPreadmissionMaintenance?.();
       storage?.destroy();
       if (pool) {
         try { await pool.end(); }
@@ -142,7 +147,22 @@ async function main(): Promise<void> {
     const authenticate = await createCredentialAuthenticator(database,{guardPatientSession:process.env.VITALIA_SIL_MAIN_MODE==='YES'});
     const mainRegistration=process.env.VITALIA_SIL_MAIN_MODE==='YES';
     const mailConfig=mainRegistration?readEmailRecoveryConfig(process.env):null;
+    const publicationOutbox=mainRegistration&&process.env.VITALIA_SIL_PUBLICATION_OUTBOX==='YES';
+    const preadmissionEnabled=mainRegistration&&process.env.VITALIA_SIL_PREADMISSION==='YES';
+    // Las extensiones no se activan por mera presencia accidental de tablas.
+    if(publicationOutbox||preadmissionEnabled){
+      // El candidato 048 para Docker exige roles separados. 047 no cambia.
+      if(!evaluation||native||process.env.VITALIA_RUNTIME!=='container'||
+        dbConfig.user!==evaluationApi048)throw new Error('048 requiere identidad Docker restringida.');
+      await verifyPublicationNoticeSchema(database);
+      await verifyEvaluation048Role(database,evaluationApi048);
+      const auditSchema=await database.query<{ok:boolean}>(
+        "SELECT to_regclass('public.vitalia_sil_main_patient_profile_audit') IS NOT NULL AS ok");
+      if(auditSchema.rows[0]?.ok!==true)throw new Error('Falta auditoría de autoservicio 048.');
+      if(process.env.VITALIA_048_WORKER_PASSWORD)throw new Error('La API no debe recibir la credencial del worker.');
+    }
     const register = createPatientRegistrar(database,{demoOnly:evaluation,
+      persistVerifiedEmail:publicationOutbox,
       emailVerifier:mainRegistration?createRegistrationEmailVerifier(mailConfig):undefined,
       // Reserved synthetic identities remain available for offline 047 tests only.
       syntheticRegistration:evaluation&&!mailConfig});
@@ -153,18 +173,25 @@ async function main(): Promise<void> {
       find: (token:string) => findSessionAccount(database, token),
       revoke: (token:string) => revokeSession(database, token),
     };
-    const silMain = createSilMainService(database,{allowLocalModel:!evaluation});
+    const silMain = createSilMainService(database,{
+      allowLocalModel:!evaluation||(!native&&process.env.VITALIA_047_OLLAMA==='YES'),
+      allowRequestOcr:process.env.VITALIA_SIL_REQUEST_OCR==='YES',
+      // Solo se habilitará tras migración aprobada; 047 sigue sin esta capacidad.
+      allowPreadmission:preadmissionEnabled,
+      allowPublicationOutbox:publicationOutbox,
+    });
     if (evaluation && !native) {
       if (process.env.VITALIA_RUNTIME !== 'container' ||
           process.env.VITALIA_SIL_MAIN_MODE !== 'YES') {
         throw new Error('La evaluación local solo admite el SIL principal en contenedor.');
       }
       const identity = await database.query<{dedicated:boolean}>(`SELECT
-        current_database()='vitalia_evaluacion_047' AND current_user='vitalia_eval047'
+        current_database()='vitalia_evaluacion_047' AND current_user=$1
         AND to_regclass('public.vitalia_evaluation_047') IS NOT NULL
         AND to_regclass('public.vitalia_sil_main_staff_sites') IS NOT NULL
         AND EXISTS (SELECT FROM public.vitalia_schema_migrations
-          WHERE version='047_sil_main_staff_sites') AS dedicated`);
+          WHERE version='047_sil_main_staff_sites') AS dedicated`,
+        [publicationOutbox||preadmissionEnabled?evaluationApi048:'vitalia_eval047']);
       if (identity.rows[0]?.dedicated !== true) {
         throw new Error('La evaluación requiere la base dedicada con esquema 047.');
       }
@@ -175,12 +202,27 @@ async function main(): Promise<void> {
       if (marker.rows[0]?.ok !== true) {
         throw new Error('La API y la base corresponden a instalaciones diferentes.');
       }
+      // Verificar todas las huellas antes de servir tráfico. No permitir iniciar
+      // una base 048 como 047 con el propietario ni activar un candidato incompleto.
+      if (!isEvaluationInstance(instance)) throw new Error('Identidad Docker inválida.');
+      const tx = await database.connect();
+      try {
+        await tx.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        if (publicationOutbox || preadmissionEnabled) await verifyEvaluation048History(tx, instance);
+        else await verifyEvaluationSchema(tx, instance);
+        await tx.query('COMMIT');
+      } catch (error) {
+        await tx.query('ROLLBACK');
+        throw error;
+      } finally {
+        tx.release();
+      }
     }
     if (evaluation) {
       // El SIL principal guarda sus PDF en PostgreSQL. Las rutas legadas
       // que requieren S3 quedan sin registrar en la evaluación dedicada.
       server = createApp(auth,register,undefined,undefined,undefined,undefined,
-        undefined,undefined,undefined,createProfileService(documentDatabase(database)),
+        undefined,undefined,undefined,createProfileService(documentDatabase(database),{protectVerifiedIdentity:mainRegistration,auditPatientChanges:publicationOutbox||preadmissionEnabled}),
         undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,
         undefined,silMain,nativeWeb).listen(config.PORT, config.HOST);
     } else {
@@ -189,9 +231,22 @@ async function main(): Promise<void> {
       await checkPrivateBucket(storage, storageConfig);
       const careUpload = createCareUploadService(documentDatabase(database));
       const documents = createDocumentService(documentDatabase(database), s3DocumentStorage(storage, storageConfig), careUpload);
-      server = createApp(auth, register, documents, createProcessingService(database), createAssignmentService(documentDatabase(database)), createProfessionalService(documentDatabase(database), s3DocumentStorage(storage, storageConfig)), createReviewService(documentDatabase(database)), createExplanationService(documentDatabase(database), createExplanationGenerator()), createExamAssistantService(documentDatabase(database), createExamAssistant()), createProfileService(documentDatabase(database)), createInstitutionService(documentDatabase(database)), createOnboardingService(documentDatabase(database)), createTeamService(documentDatabase(database)), createCredentialVerificationService(documentDatabase(database)), createCareCatalogService(database), careUpload, createCareInboxService(documentDatabase(database), s3DocumentStorage(storage, storageConfig)), createCareHistoryService(documentDatabase(database)), createSilService(database), silMain).listen(config.PORT, config.HOST);
+      server = createApp(auth, register, documents, createProcessingService(database), createAssignmentService(documentDatabase(database)), createProfessionalService(documentDatabase(database), s3DocumentStorage(storage, storageConfig)), createReviewService(documentDatabase(database)), createExplanationService(documentDatabase(database), createExplanationGenerator()), createExamAssistantService(documentDatabase(database), createExamAssistant()), createProfileService(documentDatabase(database),{protectVerifiedIdentity:mainRegistration}), createInstitutionService(documentDatabase(database)), createOnboardingService(documentDatabase(database)), createTeamService(documentDatabase(database)), createCredentialVerificationService(documentDatabase(database)), createCareCatalogService(database), careUpload, createCareInboxService(documentDatabase(database), s3DocumentStorage(storage, storageConfig)), createCareHistoryService(documentDatabase(database)), createSilService(database), silMain).listen(config.PORT, config.HOST);
     }
-    server.on('listening', () => console.info('Vitalia API iniciada en el entorno local.'));
+    server.on('listening', () => {
+      console.info('Vitalia API iniciada en el entorno local.');
+      if(preadmissionEnabled){
+        let running:Promise<number|void>|undefined;
+        const sweep=()=>{
+          if(running)return;
+          running=silMain.sweepExpiredPreadmissions().catch(()=>{
+            console.error('No se pudo completar el vencimiento de admisiones.');
+          }).finally(()=>{running=undefined;});
+        };
+        const timer=setInterval(sweep,60000);timer.unref();sweep();
+        stopPreadmissionMaintenance=async()=>{clearInterval(timer);await running;};
+      }
+    });
     server.on('error', () => {
       console.error('No se pudo iniciar el servidor. Revisa el puerto y la dirección configurados.');
       void shutdown(1);

@@ -35,11 +35,19 @@ export class DuplicateEmailError extends Error {
 // Esta función siempre crea un paciente; el llamador no puede elegir un rol privilegiado.
 export async function insertPatientAccount(
   db: Queryable, email: string, passwordHash: string,
+  verifiedRegistration=false,
 ): Promise<AccountSummary> {
   const normalized = normalizeEmail(email);
   if (!hashSchema.safeParse(passwordHash).success) throw new Error('Hash de contraseña inválido.');
   try {
     const result = await db.query<AccountRow>(
+      verifiedRegistration?`WITH account AS (
+       INSERT INTO public.vitalia_accounts (id,email,password_hash,role_code)
+       VALUES ($1,$2,$3,'paciente') RETURNING id,email,role_code,created_at
+      ), evidence AS (
+       INSERT INTO public.vitalia_sil_main_email_evidence(account_id,email,method)
+       SELECT id,email,'registration_otp' FROM account RETURNING account_id
+      ) SELECT account.* FROM account JOIN evidence ON evidence.account_id=account.id`:
       `INSERT INTO public.vitalia_accounts (id, email, password_hash, role_code)
        VALUES ($1, $2, $3, 'paciente')
        RETURNING id, email, role_code, created_at`,

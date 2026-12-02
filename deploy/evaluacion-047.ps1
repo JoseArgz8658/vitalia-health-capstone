@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Preflight','Preparar','ActualizarAplicacion','Iniciar','Verificar','Credenciales','PersonalizarCredenciales','Documentos','Detener','ReemplazarEscenario')]
+    [ValidateSet('Preflight','Preparar','ActualizarAplicacion','Iniciar','PrepararIA','Verificar','Credenciales','PersonalizarCredenciales','Documentos','Detener','ReemplazarEscenario','Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048')]
     [string]$Accion = 'Preflight',
     [string]$FlutterCommand = 'flutter',
     [string]$CorreoAdministrador,
@@ -13,7 +13,7 @@ $ErrorActionPreference = 'Stop'
 if ($Accion -eq 'ReemplazarEscenario' -and $Confirmacion -cne 'REEMPLAZAR SOLO 047') {
     throw 'Para reemplazar todos los datos de 047 indica -Confirmacion "REEMPLAZAR SOLO 047".'
 }
-if ($NuevaSerie -and $Accion -ne 'Documentos') { throw '-NuevaSerie requiere -Accion Documentos.' }
+if ($NuevaSerie -and $Accion -notin @('Documentos','Documentos048')) { throw '-NuevaSerie requiere Documentos o Documentos048.' }
 if ($Accion -eq 'PersonalizarCredenciales' -and
     (!$CorreoAdministrador -or !$CorreoOperador -or !$CorreoPaciente)) {
     throw 'Indica -CorreoAdministrador, -CorreoOperador y -CorreoPaciente.'
@@ -28,6 +28,7 @@ $state = Join-Path $env:LOCALAPPDATA 'Vitalia\Evaluacion047'
 $vault = Join-Path $state 'clave.dpapi'
 $accessVault = Join-Path $state 'accesos.dpapi'
 $web = Join-Path $state 'web'
+$localModelMarker = Join-Path $state 'ollama.activo'
 $compose = @('compose','--project-directory',$root,'--project-name',$project,
     '--env-file',(Join-Path $PSScriptRoot 'evaluacion-047.env'),
     '-f',(Join-Path $root 'compose.evaluacion-047.yaml'))
@@ -100,11 +101,15 @@ $hmac = [Security.Cryptography.HMACSHA256]::new($keyBytes)
 try {
     $instance = (Get-VitaliaHex ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($key)))).Substring(0,32)
     $password = Get-VitaliaHex ($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes('vitalia-evaluacion-047:postgres')))
+    if ($Accion -in @('Iniciar048','PrepararIA048')) {
+        $apiPassword048 = Get-VitaliaHex ($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes('vitalia-evaluacion-047:048-api')))
+        $workerPassword048 = Get-VitaliaHex ($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes('vitalia-evaluacion-047:048-worker')))
+    }
 } finally {
     $sha.Dispose()
     $hmac.Dispose()
 }
-$runtime = @{ VITALIA_047_INSTANCE = $instance; VITALIA_047_PASSWORD = $password; VITALIA_047_WEB = $web }
+$runtime = @{ VITALIA_047_INSTANCE = $instance; VITALIA_047_PASSWORD = $password; VITALIA_047_WEB = $web; VITALIA_047_OLLAMA = $(if (Test-Path -LiteralPath $localModelMarker -PathType Leaf) { "YES" } else { "NO" }) }
 $saved = @{}
 try {
     foreach ($name in $runtime.Keys) {
@@ -112,7 +117,11 @@ try {
         [Environment]::SetEnvironmentVariable($name,$runtime[$name],'Process')
     }
 
-    $config = (Invoke-VitaliaDocker ($compose + @('--profile','maintenance','config','--format','json'))) -join "`n" | ConvertFrom-Json
+    $configurationProfiles = @('--profile','maintenance')
+    if ($Accion -in @('PrepararIA','PrepararIA048') -or $env:VITALIA_047_OLLAMA -eq 'YES') {
+        $configurationProfiles += @('--profile','ia')
+    }
+    $config = (Invoke-VitaliaDocker ($compose + $configurationProfiles + @('config','--format','json'))) -join "`n" | ConvertFrom-Json
     Assert-VitaliaEvaluationConfiguration $config $instance
     if ($hasVolume) {
         $metadata = ([object[]](Invoke-VitaliaDocker @('volume','inspect',$volume) | Out-String | ConvertFrom-Json))[0]
@@ -126,7 +135,15 @@ try {
     Assert-VitaliaEvaluationContainers $existing $instance
 
     if ($Accion -eq 'Detener') {
+        # Los contenedores ya fueron comprobados por identidad y proyecto.
+        $workers = @($existing | Where-Object {
+            $_.State.Running -and $_.Config.Labels.'com.docker.compose.service' -ceq 'publication-worker'
+        })
+        foreach ($worker in $workers) { Invoke-VitaliaDocker @('stop','--time','30',$worker.Id) }
         Invoke-VitaliaDocker ($compose + @('stop','web','api','postgres'))
+        if (@($existing | Where-Object { $_.Config.Labels.'com.docker.compose.service' -eq 'ollama' }).Count -gt 0) {
+            Invoke-VitaliaDocker ($compose + @('--profile','ia','stop','ollama'))
+        }
         return
     }
     $ownedWeb = @($existing | Where-Object {
@@ -173,6 +190,149 @@ try {
             [Environment]::SetEnvironmentVariable('VITALIA_047_KEY',$old,'Process')
             [Environment]::SetEnvironmentVariable('VITALIA_047_RESET_PROOF',$previousProof,'Process')
         }
+    }
+
+    function Write-VitaliaFixtureDocuments($fixtures) {
+        $directory = Join-Path $state 'documentos'
+        if ($NuevaSerie) { $directory = Join-Path $directory ([guid]::NewGuid().ToString('N')) }
+        $null = New-Item -ItemType Directory -Path $directory -Force
+        foreach ($name in @('solicitud-evaluacion.pdf','informe-evaluacion.pdf')) {
+            $path = Join-Path $directory $name
+            if (!(Test-Path -LiteralPath $path)) {
+                $file = [IO.File]::Open($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
+                try {
+                    $bytes = [Convert]::FromBase64String($fixtures.$name)
+                    $file.Write($bytes,0,$bytes.Length)
+                } finally { $file.Dispose() }
+            }
+        }
+        Write-Host "PDF ficticios disponibles en: $directory"
+    }
+
+    if ($Accion -in @('Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048')) {
+        if (!$hasVolume -or !$hasKey) { throw 'No existe una instalación identificada de Vitalia.' }
+        if ($Accion -eq 'Iniciar048') {
+            Assert-VitaliaEvaluationResume $hasVolume $web
+            Invoke-VitaliaDocker ($compose + @('up','-d','--no-build','--pull','never',
+                '--wait','--wait-timeout','120','postgres'))
+        } elseif (@($existing | Where-Object {
+            $_.Config.Labels.'com.docker.compose.service' -eq 'postgres' -and $_.State.Running
+        }).Count -ne 1) {
+            throw 'La consulta 048 requiere PostgreSQL en ejecución; no se iniciará ni modificará ningún servicio.'
+        }
+        # La imagen debe contener el candidato. No se construye ni descarga desde esta acción.
+        $null = Invoke-VitaliaDocker @('image','inspect','vitalia-backend-evaluacion-047:local')
+        $oldKey = $env:VITALIA_047_KEY
+        try {
+            $env:VITALIA_047_KEY = $key
+            $args048 = $compose + @('run','--rm','--no-deps','-T','-e','VITALIA_047_KEY',
+                '-e','VITALIA_047_INSTANCE','--entrypoint','node','prepare',
+                'dist/database/evaluation-048-upgrade.js','--status')
+            $status048 = Invoke-VitaliaDocker $args048 | Out-String | ConvertFrom-Json
+        } finally {
+            [Environment]::SetEnvironmentVariable('VITALIA_047_KEY',$oldKey,'Process')
+        }
+        if ($Accion -eq 'Estado048') {
+            if ($status048.schema -notin @(47,48) -or $status048.changed) { throw 'Estado 048 no verificable.' }
+            $status048 | ConvertTo-Json -Compress
+            return
+        }
+        if ($status048.schema -ne 48 -or !$status048.verified -or $status048.changed) {
+            throw 'Esta acción requiere una migración 048 ya aplicada y verificada. No se migró la base.'
+        }
+        if ($Accion -eq 'Documentos048') {
+            $oldKey = $env:VITALIA_047_KEY
+            try {
+                $env:VITALIA_047_KEY = $key
+                $fixtures = Invoke-VitaliaDocker ($compose + @('run','--rm','--no-deps','-T',
+                    '-e','VITALIA_047_KEY','-e','VITALIA_047_INSTANCE','--entrypoint','node','prepare',
+                    'dist/database/evaluation-048-upgrade.js','--fixtures')) | Out-String | ConvertFrom-Json
+            } finally {
+                [Environment]::SetEnvironmentVariable('VITALIA_047_KEY',$oldKey,'Process')
+            }
+            Write-VitaliaFixtureDocuments $fixtures
+            return
+        }
+        if ($Accion -in @('Verificar048','Credenciales048')) {
+            $oldKey = $env:VITALIA_047_KEY
+            try {
+                $env:VITALIA_047_KEY = $key
+                $credentials = Invoke-VitaliaDocker ($compose + @('run','--rm','--no-deps','-T',
+                    '-e','VITALIA_047_KEY','-e','VITALIA_047_INSTANCE','--entrypoint','node','prepare',
+                    'dist/database/evaluation-048-upgrade.js','--credentials')) | Out-String | ConvertFrom-Json
+            } finally {
+                [Environment]::SetEnvironmentVariable('VITALIA_047_KEY',$oldKey,'Process')
+            }
+            $personalized = Get-VitaliaPersonalizedAccess
+            if ($null -ne $personalized) {
+                foreach ($role in @('administrador','operador','paciente')) {
+                    $credentials.$role.email = $personalized.$role.email
+                    $credentials.$role.password = $personalized.$role.password
+                }
+            }
+            if ($Accion -eq 'Credenciales048') {
+                $credentials | ConvertTo-Json -Depth 4
+                return
+            }
+            foreach ($service in @('postgres','api','web','publication-worker')) {
+                $running = @($existing | Where-Object {
+                    $_.State.Running -and $_.Config.Labels.'com.docker.compose.service' -ceq $service
+                })
+                if ($running.Count -ne 1) { throw "Falta un servicio activo de Vitalia 048: $service." }
+                if ($service -eq 'api' -or $service -eq 'publication-worker') {
+                    $expectedRole = if ($service -eq 'api') { 'vitalia_eval048_api' } else { 'vitalia_eval048_worker' }
+                    if ($running[0].Config.Env -cnotcontains "PGUSER=$expectedRole") {
+                        throw "El servicio $service no tiene su rol restringido."
+                    }
+                }
+                if ($service -eq 'publication-worker' -and $running[0].State.Health.Status -cne 'healthy') {
+                    throw 'El worker de notificaciones no está saludable; esto no verifica entrega Gmail.'
+                }
+            }
+            Test-VitaliaEvaluationAccess $credentials
+            Write-Host 'Vitalia 048 verificada: esquema, servicios restringidos y cuatro accesos.'
+            Write-Host 'La aceptación de Gmail requiere una prueba separada.'
+            return
+        }
+        foreach ($name in @('VITALIA_048_API_PASSWORD','VITALIA_048_WORKER_PASSWORD')) {
+            $saved[$name] = [Environment]::GetEnvironmentVariable($name,'Process')
+        }
+        $env:VITALIA_048_API_PASSWORD = $apiPassword048
+        $env:VITALIA_048_WORKER_PASSWORD = $workerPassword048
+        $runtime048 = $compose + @('-f',(Join-Path $root 'compose.evaluacion-048.yaml'))
+        $config048 = Invoke-VitaliaDocker ($runtime048 + $configurationProfiles + @('config','--format','json')) |
+            Out-String | ConvertFrom-Json
+        Assert-VitaliaEvaluationConfiguration $config048 $instance
+        if ($config048.services.api.environment.PGUSER -cne 'vitalia_eval048_api' -or
+            $config048.services.api.environment.PGPASSWORD -cne $apiPassword048 -or
+            $config048.services.api.environment.VITALIA_048_WORKER_PASSWORD -or
+            $config048.services.'publication-worker'.environment.PGUSER -cne 'vitalia_eval048_worker' -or
+            $config048.services.'publication-worker'.environment.PGPASSWORD -cne $workerPassword048 -or
+            $config048.services.api.environment.VITALIA_SIL_PREADMISSION -cne 'YES' -or
+            $config048.services.api.environment.VITALIA_SIL_PUBLICATION_OUTBOX -cne 'YES') {
+            throw 'Configuración restringida 048 incorrecta.'
+        }
+        if ($Accion -eq 'PrepararIA048') {
+            Assert-VitaliaEvaluationResume $hasVolume $web
+            Invoke-VitaliaDocker ($runtime048 + @('--profile','ia','up','-d','--no-deps','--wait','--wait-timeout','60','ollama'))
+            Invoke-VitaliaDocker ($runtime048 + @('--profile','ia','exec','-T','ollama','ollama','pull','qwen3:4b-instruct'))
+            $env:VITALIA_047_OLLAMA = 'YES'
+            Invoke-VitaliaDocker ($runtime048 + @('up','-d','--no-build','--pull','never',
+                '--wait','--wait-timeout','120','api','web','publication-worker'))
+            Set-Content -LiteralPath $localModelMarker -Value 'YES'
+            Write-Host 'Ollama preparado para Vitalia 048; verifica los accesos y la fuente de IA.'
+            return
+        }
+        if ($env:VITALIA_047_OLLAMA -eq 'YES') {
+            try {
+                Invoke-VitaliaDocker ($runtime048 + @('--profile','ia','up','-d','--no-deps','--pull','never','ollama'))
+            } catch { Write-Warning 'Ollama no inició. Vitalia conserva la orientación de catálogo.' }
+        }
+        Invoke-VitaliaDocker ($runtime048 + @('up','-d','--no-build','--pull','never',
+            '--wait','--wait-timeout','120','api','web','publication-worker'))
+        Write-Host 'Vitalia 048 iniciada en http://127.0.0.1:5173 con roles restringidos.'
+        Write-Host 'Ejecuta -Accion Verificar048 para comprobar los accesos.'
+        return
     }
 
     if ($Accion -eq 'ActualizarAplicacion') {
@@ -278,10 +438,29 @@ try {
         Invoke-VitaliaDocker ($compose + @('up','-d','--wait','--wait-timeout','120','api','web'))
     }
 
+    if ($Accion -eq 'PrepararIA') {
+        Assert-VitaliaEvaluationResume $hasVolume $web
+        $null = Invoke-VitaliaPrepare '--status'
+        Invoke-VitaliaDocker ($compose + @('--profile','ia','up','-d','--no-deps','--wait','--wait-timeout','60','ollama'))
+        Invoke-VitaliaDocker ($compose + @('--profile','ia','exec','-T','ollama','ollama','pull','qwen3:4b-instruct'))
+        $env:VITALIA_047_OLLAMA = 'YES'
+        Invoke-VitaliaDocker ($compose + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','api','web'))
+        Set-Content -LiteralPath $localModelMarker -Value 'YES'
+        Write-Host 'Ollama local preparado. En el portal, una respuesta generativa admitida indica Modelo de IA local.'
+        return
+    }
+
     if ($Accion -eq 'Iniciar') {
         Assert-VitaliaEvaluationResume $hasVolume $web
         Invoke-VitaliaDocker ($compose + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','postgres'))
         $null = Invoke-VitaliaPrepare '--status'
+        if ($env:VITALIA_047_OLLAMA -eq 'YES') {
+            try {
+                Invoke-VitaliaDocker ($compose + @('--profile','ia','up','-d','--no-deps','--pull','never','ollama'))
+            } catch {
+                Write-Warning 'Ollama no inició. Vitalia continúa con la orientación de catálogo.'
+            }
+        }
         Invoke-VitaliaDocker ($compose + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','api','web'))
         Write-Host 'Vitalia disponible en http://127.0.0.1:5173.'
         return
@@ -333,20 +512,7 @@ try {
 
     if ($Accion -eq 'Documentos') {
         $fixtures = Invoke-VitaliaPrepare '--fixtures' | Out-String | ConvertFrom-Json
-        $directory = Join-Path $state 'documentos'
-        if ($NuevaSerie) { $directory = Join-Path $directory ([guid]::NewGuid().ToString('N')) }
-        $null = New-Item -ItemType Directory -Path $directory -Force
-        foreach ($name in @('solicitud-evaluacion.pdf','informe-evaluacion.pdf')) {
-            $path = Join-Path $directory $name
-            if (!(Test-Path -LiteralPath $path)) {
-                $file = [IO.File]::Open($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
-                try {
-                    $bytes = [Convert]::FromBase64String($fixtures.$name)
-                    $file.Write($bytes,0,$bytes.Length)
-                } finally { $file.Dispose() }
-            }
-        }
-        Write-Host "PDF ficticios disponibles en: $directory"
+        Write-VitaliaFixtureDocuments $fixtures
         return
     }
     $credentials = Invoke-VitaliaPrepare '--credentials' | Out-String | ConvertFrom-Json

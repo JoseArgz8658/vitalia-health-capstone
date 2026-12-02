@@ -13,13 +13,46 @@ import { evaluationDatabase as database, evaluationSecrets, grantNativeAppAccess
 const owner = 'vitalia_eval047';
 const administratorId = 'e4047000-0000-4000-8000-000000000047';
 const administratorEmail = 'administracion@evaluacion.example.invalid';
+// Credenciales determinísticas exclusivamente para las identidades de evaluación.
+export function evaluationAccessCredentials(derive:(purpose:string)=>string){
+  return {
+    administrador:{email:administratorEmail,password:derive('administrator'),mode:'administrador'},
+    operador:{email:evaluationEmails.reviewer,password:derive('operator'),mode:'operador_laboratorio'},
+    operadorBahia:{email:evaluationEmails.secondaryReviewer,password:derive('operator'),mode:'operador_laboratorio'},
+    paciente:{email:evaluationEmails.longitudinalPatient,password:derive('patient'),mode:'paciente'},
+  };
+}
+export function evaluationFixtureDocuments(currentFixturePatientEmail:string) {
+  const date = new Date().toISOString().slice(0,10);
+  const series = randomBytes(8).toString('hex');
+  return {
+    'solicitud-evaluacion.pdf':pdf([
+      'Solicitud ficticia para uso academico',
+      'Serie academica: '+series,
+      'Paciente: Francisca Valenzuela',
+      'Correo: '+currentFixturePatientEmail,
+      'Profesional solicitante: Profesionista Ficticia',
+      'Fecha de solicitud: '+date,
+      'Glicemia',
+    ]).toString('base64'),
+    'informe-evaluacion.pdf':pdf([
+      'Informe ficticio para uso academico',
+      'Serie academica: '+series,
+      'Paciente: Francisca Valenzuela',
+      'Fecha: '+date,
+      'Glucosa: 98.4 mg/dL',
+      'Autorizacion externa ficticia: AUT-EVAL-047',
+    ]).toString('base64'),
+  };
+}
+
 const table = 'public.vitalia_evaluation_047';
 const migrationPath = resolve(__dirname, '../../database/migrations');
 
 const checksum = (sql: string) =>
   createHash('sha256').update(sql.replace(/\r\n/g, '\n')).digest('hex');
 
-async function readPlan() {
+export async function readPlan() {
   const filenames = (await readdir(migrationPath)).filter(name =>
     /^\d{3}_[a-z_]+\.sql$/.test(name)).sort();
   const numbers = Array.from({length:47}, (_, i) => i + 1)
@@ -252,36 +285,9 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv, inp
       }
       await tx.query('SET CONSTRAINTS ALL IMMEDIATE');
       await tx.query('COMMIT');
-      if (command === '--fixtures') {
-        const date = new Date().toISOString().slice(0,10);
-        const series = randomBytes(8).toString('hex');
-        return {
-          'solicitud-evaluacion.pdf':pdf([
-            'Solicitud ficticia para uso academico',
-            'Serie academica: '+series,
-            'Paciente: Francisca Valenzuela',
-            'Correo: '+currentFixturePatientEmail,
-            'Profesional solicitante: Profesionista Ficticia',
-            'Fecha de solicitud: '+date,
-            'Glicemia',
-          ]).toString('base64'),
-          'informe-evaluacion.pdf':pdf([
-            'Informe ficticio para uso academico',
-            'Serie academica: '+series,
-            'Paciente: Francisca Valenzuela',
-            'Fecha: '+date,
-            'Glucosa: 98.4 mg/dL',
-            'Autorizacion externa ficticia: AUT-EVAL-047',
-          ]).toString('base64'),
-        };
-      }
+      if (command === '--fixtures' && currentFixturePatientEmail) return evaluationFixtureDocuments(currentFixturePatientEmail);
       return command === '--custom-credentials' ? {personalized:true,accounts:3} : command === '--credentials' 
-        ? {
-            administrador:{email:administratorEmail,password:passwords.administrator,mode:'administrador'},
-            operador:{email:evaluationEmails.reviewer,password:passwords.operator,mode:'operador_laboratorio'},
-            operadorBahia:{email:evaluationEmails.secondaryReviewer,password:passwords.operator,mode:'operador_laboratorio'},
-            paciente:{email:evaluationEmails.longitudinalPatient,password:passwords.patient,mode:'paciente'},
-          }
+        ? evaluationAccessCredentials(derive)
         : {schema:47, migrations:plan.length, ...inventory};
     } catch (error) {
       await tx.query('ROLLBACK');
