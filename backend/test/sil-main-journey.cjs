@@ -811,10 +811,10 @@ async function browserJourney(order, base, sampleOrder, samplePdf, site) {
       }
       const education = page.getByRole('button',{name:'Entender mis resultados',exact:true}).first();
       await education.click();
-      await page.getByText('Preguntas sobre este informe',{exact:true}).waitFor();
+      await page.getByText('Entiende tus exámenes',{exact:true}).waitFor();
       const reference = page.locator('[flt-semantics-identifier="sil-education-reference"]');
       await (await reach(page,reference,'pregunta sobre rango de referencia')).click();
-      const askEducation = page.getByRole('button',{name:'Preguntar al asistente',exact:true});
+      const askEducation = page.getByRole('button',{name:'Consultar',exact:true});
       await reach(page,askEducation,'enviar pregunta educativa');
       const chatReply = page.waitForResponse(reply=>reply.request().method()==='POST' &&
         reply.url().endsWith('/patient/reports/'+publishedId+'/chat'));
