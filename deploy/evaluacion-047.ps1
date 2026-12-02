@@ -135,6 +135,11 @@ try {
     Assert-VitaliaEvaluationContainers $existing $instance
 
     if ($Accion -eq 'Detener') {
+        # Los contenedores ya fueron comprobados por identidad y proyecto.
+        $workers = @($existing | Where-Object {
+            $_.State.Running -and $_.Config.Labels.'com.docker.compose.service' -ceq 'publication-worker'
+        })
+        foreach ($worker in $workers) { Invoke-VitaliaDocker @('stop','--time','30',$worker.Id) }
         Invoke-VitaliaDocker ($compose + @('stop','web','api','postgres'))
         if (@($existing | Where-Object { $_.Config.Labels.'com.docker.compose.service' -eq 'ollama' }).Count -gt 0) {
             Invoke-VitaliaDocker ($compose + @('--profile','ia','stop','ollama'))
@@ -229,7 +234,9 @@ try {
         Assert-VitaliaEvaluationConfiguration $config048 $instance
         if ($config048.services.api.environment.PGUSER -cne 'vitalia_eval048_api' -or
             $config048.services.api.environment.PGPASSWORD -cne $apiPassword048 -or
-            $config048.services.api.environment.VITALIA_048_WORKER_PASSWORD -cne $workerPassword048 -or
+            $config048.services.api.environment.VITALIA_048_WORKER_PASSWORD -or
+            $config048.services.'publication-worker'.environment.PGUSER -cne 'vitalia_eval048_worker' -or
+            $config048.services.'publication-worker'.environment.PGPASSWORD -cne $workerPassword048 -or
             $config048.services.api.environment.VITALIA_SIL_PREADMISSION -cne 'YES' -or
             $config048.services.api.environment.VITALIA_SIL_PUBLICATION_OUTBOX -cne 'YES') {
             throw 'Configuración restringida 048 incorrecta.'
@@ -240,7 +247,7 @@ try {
             } catch { Write-Warning 'Ollama no inició. Vitalia conserva la orientación de catálogo.' }
         }
         Invoke-VitaliaDocker ($runtime048 + @('up','-d','--no-build','--pull','never',
-            '--wait','--wait-timeout','120','api','web'))
+            '--wait','--wait-timeout','120','api','web','publication-worker'))
         Write-Host 'Vitalia 048 iniciada en http://127.0.0.1:5173 con roles restringidos.'
         return
     }
