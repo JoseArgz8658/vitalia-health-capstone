@@ -15,7 +15,7 @@ import {DocumentInputError} from '../documents/file-validation';
 import {SilEducationNotFound,SilEducationBusy,SilEducationUnavailable}
   from './patient-education';
 import {
-  administrativeAuditActions,SilMainAccessDenied,SilMainNotFound,SilMainConflict,type SilMainServices
+  admissionProfileInput,administrativeAuditActions,SilMainAccessDenied,SilMainNotFound,SilMainConflict,type SilMainServices
 } from './main-service';
 
 const identityEvidence=z.union([
@@ -341,6 +341,35 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
     }).strict().safeParse(req.query);
     if(!page.success){res.status(400).json({error:{code:'INVALID_PAGE'}});return;}
     res.json(await main.listPatients(req.params.labId as string,res.locals.account.id,page.data));
+  });
+
+  const admissionPath='/labs/:labId/patients/:patientId/profile';
+  router.get(admissionPath,staff,labPath,async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    if(res.locals.account.role!=='operador_laboratorio'){
+      res.status(403).json({error:{code:'FORBIDDEN'}});return;
+    }
+    const id=uuid.safeParse(req.params.patientId);
+    if(!id.success||Object.keys(req.query).length){
+      res.status(400).json({error:{code:'INVALID_PROFILE'}});return;
+    }
+    res.json(await main.getAdmissionProfile(req.params.labId as string,res.locals.account.id,id.data));
+  });
+  router.post(admissionPath,staff,labPath,async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    if(res.locals.account.role!=='operador_laboratorio'){
+      res.status(403).json({error:{code:'FORBIDDEN'}});return;
+    }
+    const id=uuid.safeParse(req.params.patientId);
+    const data=z.object({
+      profile:admissionProfileInput,identityConfirmed:z.literal(true),
+      reason:z.enum(['initial_admission','document_review','identity_rectification']),
+    }).strict().safeParse(req.body);
+    if(!id.success||!data.success||!data.data.profile.birthDate||Object.keys(req.query).length){
+      res.status(400).json({error:{code:'INVALID_PROFILE'}});return;
+    }
+    res.json(await main.saveAdmissionProfile(req.params.labId as string,res.locals.account.id,
+      id.data,data.data.profile,data.data.reason));
   });
 
   router.post('/labs/:labId/patients',staff,labPath,async(req,res)=>{

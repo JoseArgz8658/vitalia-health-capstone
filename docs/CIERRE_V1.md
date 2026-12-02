@@ -71,9 +71,18 @@ Windows, la clave DPAPI y el volumen PostgreSQL 047.
 
 ## Brechas y exclusiones
 
-La ficha se guarda en el esquema 047 con control de versión. Quedan pendientes
-la auditoría por campo, la edición supervisada desde admisión y el flujo para
-que el laboratorio certifique o rectifique formalmente los datos declarados.
+La ficha se guarda en el esquema 047 con control de versión. En Pacientes → Acciones →
+Revisar ficha e identidad, un operador del laboratorio vinculado puede completar,
+cotejar y rectificar una ficha sin orden médica, después de que la cuenta esté
+activada o vinculada. El cotejo presencial exige confirmación y motivo; un RUT
+válido se marca verificado solamente después de ese cotejo humano. Los datos
+compartidos de identidad no deben reasignarse a otra persona. Las rectificaciones
+de identidad ya verificada exigen el motivo explícito correspondiente. Cada cotejo
+actualiza la evidencia del vínculo y registra en auditoría 047 el subtipo
+profile_identity_reviewed con responsable, fecha, referencia, motivo y nombres
+de campos cambiados (no sus valores). La consulta de los últimos diez eventos
+se limita al laboratorio. No se crea una ficha antes de activar la cuenta; ese
+caso y la auditoría de cambios autónomos del paciente requieren un diseño adicional.
 Confirmar la asociación al laboratorio y verificar un RUT son acciones distintas.
 
 El rol de aplicación de Docker necesita revisión de privilegios y separación

@@ -1039,6 +1039,32 @@ async function main() {
     const unlinkedDirectory=await (await call('uploader','GET',
       base+'/patients?search='+encodeURIComponent(selfRegistered.email),200)).json();
     assert.deepEqual(unlinkedDirectory.patients,[]);
+    const profileId=selfDirectory.patients[0].id;
+    const profilePath=otherLab+'/patients/'+profileId+'/profile';
+    const missing=await (await call('reviewer','GET',profilePath,200)).json();
+    assert.equal(missing.profile,null);
+    await call('uploader','GET',profilePath,403);
+    await call('uploader','GET',base+'/patients/'+profileId+'/profile',404);
+    await call('admin','GET',profilePath,403);
+    const identity={revision:null,firstName:'Persona',additionalNames:null,
+      firstSurname:'Ensayo',secondSurname:null,birthDate:'1990-01-01',phone:null,rut:'99999999-9'};
+    const admission={profile:identity,reason:'initial_admission',identityConfirmed:true};
+    await call('reviewer','POST',profilePath,400,{json:{...admission,identityConfirmed:false}});
+    const completed=await (await call('reviewer','POST',profilePath,200,{json:admission})).json();
+    assert.equal(completed.profile.rutVerified,true);
+    assert.equal(completed.history[0].reason,'initial_admission');
+    assert.ok(completed.history[0].changedFields.includes('rutVerification'));
+    await call('reviewer','POST',profilePath,409,{json:admission});
+    const corrected={...identity,revision:completed.profile.revision,firstName:'Persona Rectificada'};
+    await call('reviewer','POST',profilePath,409,{json:{profile:corrected,reason:'document_review',identityConfirmed:true}});
+    const finalProfile=await (await call('reviewer','POST',profilePath,200,{json:{
+      profile:corrected,reason:'identity_rectification',identityConfirmed:true,
+    }})).json();
+    assert.equal(finalProfile.profile.firstName,'Persona Rectificada');
+    assert.equal(finalProfile.history[0].reason,'identity_rectification');
+    assert.deepEqual(finalProfile.history[0].changedFields,['firstName']);
+    assert.ok(!JSON.stringify(finalProfile.history).includes(identity.rut));
+    assert.ok(!JSON.stringify(finalProfile.history).includes(corrected.firstName));
     const expiringCode=await requestCode();
     await api('POST',patientCode,409,{token:selfToken,json:{}});
     await db.query(`UPDATE public.vitalia_sil_main_patient_link_codes

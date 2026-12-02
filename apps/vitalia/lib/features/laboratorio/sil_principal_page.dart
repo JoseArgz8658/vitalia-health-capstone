@@ -3978,15 +3978,25 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                 }),
             ],
           ),
-          action: PopupMenuButton<_StationSection>(
-            itemBuilder: _patientActions,
+          action: PopupMenuButton<String>(
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'profile', child: Text('Revisar ficha e identidad')),
+              PopupMenuItem(value: 'patients', child: Text('Ver órdenes del paciente')),
+              PopupMenuItem(value: 'requests', child: Text('Recibir solicitud')),
+              PopupMenuItem(value: 'orders', child: Text('Crear orden manual')),
+            ],
             child: const SizedBox(
               height: 48,
               child: Center(widthFactor: 1.3, child: Text('Acciones')),
             ),
             tooltip: 'Acciones del paciente: ${_patientName(patient)} (${patient['email']})',
             enabled: !_busy,
-            onSelected: (section) {
+            onSelected: (action) {
+              if (action == 'profile') {
+                _openAdmissionProfile(patient);
+                return;
+              }
+              final section = _StationSection.values.byName(action);
               if (section == _StationSection.patients) {
                 _showPatientOrders(patient);
                 return;
@@ -4007,11 +4017,29 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     ],
   );
 
-  List<PopupMenuEntry<_StationSection>> _patientActions(BuildContext context) => const [
-    PopupMenuItem(value: _StationSection.patients, child: Text('Ver órdenes del paciente')),
-    PopupMenuItem(value: _StationSection.requests, child: Text('Recibir solicitud')),
-    PopupMenuItem(value: _StationSection.orders, child: Text('Crear orden manual')),
-  ];
+  Future<void> _openAdmissionProfile(Map<String,dynamic> patient) async {
+    final lab = _labId;
+    final id = patient['id'];
+    if (lab == null || id is! String || _busy) return;
+    final path = '/labs/$lab/patients/$id/profile';
+    await _execute(() async {
+      final data = await widget.api.silMainRequest(path);
+      if (!mounted || _labId != lab) return;
+      final saved = await showDialog<bool>(
+        context: context, barrierDismissible: false,
+        builder: (_) => _AdmissionProfileDialog(
+          api: widget.api, path: path, initial: data,
+          onExpired: widget.onExpired,
+        ),
+      );
+      if (saved == true && mounted && _labId == lab) {
+        await _loadPatients(offset: _patientOffset);
+        if (mounted && _labId == lab) {
+          setState(() => _notice = 'Ficha actualizada y cotejo registrado en auditoría.');
+        }
+      }
+    }, showNotice: false);
+  }
 
   List<SilWorkspaceTab> _operatorTabs() {
     final pending = _summaryCount(
@@ -4658,4 +4686,138 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     );
     },
   );
+}
+
+
+/// Edición supervisada de una ficha vinculada; no crea cuentas ni cambia correos.
+class _AdmissionProfileDialog extends StatefulWidget {
+  const _AdmissionProfileDialog({required this.api, required this.path,
+    required this.initial, required this.onExpired});
+  final AuthApi api;
+  final String path;
+  final Map<String,dynamic> initial;
+  final VoidCallback onExpired;
+  @override
+  State<_AdmissionProfileDialog> createState() => _AdmissionProfileDialogState();
+}
+class _AdmissionProfileDialogState extends State<_AdmissionProfileDialog> {
+  final _form = GlobalKey<FormState>();
+  late final Map<String,TextEditingController> _fields;
+  late final Map? _profile;
+  late String _reason;
+  bool _confirmed = false, _saving = false;
+  String? _error;
+  static const _labels = {
+    'firstName':'Primer nombre','additionalNames':'Otros nombres',
+    'firstSurname':'Primer apellido','secondSurname':'Segundo apellido',
+    'birthDate':'Fecha de nacimiento (AAAA-MM-DD)','rut':'RUT (si corresponde)',
+    'phone':'Teléfono (opcional)',
+  };
+  @override
+  void initState() {
+    super.initState();
+    _profile = widget.initial['profile'] as Map?;
+    _reason = _profile == null ? 'initial_admission' : 'document_review';
+    _fields = {for (final key in _labels.keys)
+      key: TextEditingController(text: _profile?[key] as String? ?? '')};
+  }
+  @override
+  void dispose() {
+    for (final controller in _fields.values) { controller.dispose(); }
+    super.dispose();
+  }
+  bool get _identityChanged => _labels.keys.where((key) => key != 'phone').any((key) =>
+    (_profile?[key] as String? ?? '') != _fields[key]!.text.trim());
+  Future<void> _save() async {
+    if (_saving || !_confirmed || !_form.currentState!.validate()) return;
+    if (_profile?['rutVerified'] == true && _identityChanged && _reason != 'identity_rectification') {
+      setState(() => _error = 'Selecciona Rectificación de identidad si modificas datos verificados.');
+      return;
+    }
+    setState(() { _saving = true; _error = null; });
+    try {
+      await widget.api.silMainRequest(widget.path, body: {
+        'profile': {
+          'revision': _profile?['revision'],
+          for (final entry in _fields.entries)
+            entry.key: entry.value.text.trim().isEmpty ? null : entry.value.text.trim(),
+        },
+        'identityConfirmed': true, 'reason': _reason,
+      });
+      if (mounted) Navigator.pop(context, true);
+    } on AuthFailure catch (error) {
+      if (!mounted) return;
+      if (error.status == 401) { Navigator.pop(context); widget.onExpired(); return; }
+      setState(() => _error = error.status == 409
+        ? 'No se guardó: la ficha cambió, el RUT ya está asociado o la rectificación no es válida. Revisa los datos o vuelve a abrir la ficha.'
+        : error.message);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+  @override
+  Widget build(BuildContext context) {
+    final history = (widget.initial['history'] as List? ?? []).whereType<Map>();
+    return PopScope(canPop: !_saving, child: AlertDialog(
+      scrollable: true, title: const Text('Ficha e identidad'),
+      content: SizedBox(width: 540, child: Form(key: _form, child: Column(
+        mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(widget.initial['email'] as String? ?? '', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 8),
+          Text(_profile?['rutVerified'] == true ? 'RUT verificado' :
+            'Identidad pendiente de cotejo', style: Theme.of(context).textTheme.labelLarge),
+          const Text('Revisa el documento original en presencia del paciente. Los datos de identidad son compartidos por sus laboratorios vinculados. No cambies la ficha para asignarla a otra persona.'),
+          const SizedBox(height: 12),
+          for (final entry in _labels.entries)
+            Padding(padding: const EdgeInsets.only(bottom: 10), child: TextFormField(
+              controller: _fields[entry.key], enabled: !_saving,
+              maxLength: entry.key == 'rut' ? 20 : entry.key == 'birthDate' ? 10 : entry.key == 'phone' ? 40 : 150,
+              decoration: InputDecoration(labelText: entry.value, counterText: ''),
+              onChanged: (_) => setState(() { _confirmed = false; _error = null; }),
+              validator: (value) {
+                final text = value?.trim() ?? '';
+                if (const {'firstName','firstSurname','birthDate'}.contains(entry.key) && text.isEmpty) return 'Completa este dato.';
+                if (entry.key == 'birthDate' && !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(text)) return 'Usa AAAA-MM-DD.';
+                if (entry.key == 'rut' && _profile?['rut'] != null && text.isEmpty) return 'No elimines el identificador existente.';
+                return null;
+              },
+            )),
+          DropdownButtonFormField<String>(
+            initialValue: _reason, isExpanded: true, decoration: const InputDecoration(labelText: 'Motivo'),
+            items: [
+              if (_profile == null) const DropdownMenuItem(value: 'initial_admission', child: Text('Admisión inicial')),
+              if (_profile != null) ...const [
+                DropdownMenuItem(value: 'document_review', child: Text('Cotejo documental')),
+                DropdownMenuItem(value: 'identity_rectification', child: Text('Rectificación de identidad')),
+              ],
+            ],
+            onChanged: _saving ? null : (value) => setState(() { _reason = value!; _confirmed = false; }),
+          ),
+          CheckboxListTile(contentPadding: EdgeInsets.zero, value: _confirmed,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('Confirmo el cotejo presencial del documento y los datos de esta persona.'),
+            subtitle: const Text('Se registrarán los campos modificados, no sus valores, y el responsable.'),
+            onChanged: _saving ? null : (value) => setState(() => _confirmed = value == true)),
+          if (_error != null) Semantics(liveRegion: true, child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+          if (history.isNotEmpty) ...[
+            const Divider(), Text('Últimos cotejos en este laboratorio', style: Theme.of(context).textTheme.titleSmall),
+            for (final row in history) ListTile(dense: true, contentPadding: EdgeInsets.zero,
+              title: Text(switch (row['reason']) {
+                'initial_admission' => 'Admisión inicial',
+                'identity_rectification' => 'Rectificación de identidad',
+                _ => 'Cotejo documental',
+              }),
+              subtitle: Text('${row['actorEmail'] ?? ''} · ${row['createdAt'] ?? ''}\nCampos: ${(row['changedFields'] as List? ?? []).map((key) => _labels[key] ?? (key == 'rutVerification' ? 'Verificación del RUT' : key)).join(', ')}'),
+            ),
+          ],
+        ],
+      ))),
+      actions: [
+        TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Cancelar')),
+        FilledButton(onPressed: _saving || !_confirmed ? null : _save,
+          child: Text(_saving ? 'Guardando…' : 'Guardar y verificar')),
+      ],
+    ));
+  }
 }
