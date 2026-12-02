@@ -89,10 +89,10 @@ void main() {
     await tester.tap(find.text('Nueva ficha'));
     await tester.pumpAndSettle();
     for (final (label, value) in [
-      ('Nombres ficticios', 'Paciente'),
-      ('Apellidos ficticios', 'De prueba'),
-      ('Nacimiento ficticio (AAAA-MM-DD)', '1990-01-01'),
-      ('Correo ficticio', 'alta@example.invalid'),
+      ('Nombres', 'Paciente'),
+      ('Apellidos', 'De prueba'),
+      ('Fecha de nacimiento (AAAA-MM-DD)', '1990-01-01'),
+      ('Correo electrónico', 'alta@example.invalid'),
     ]) {
       final field = find.widgetWithText(TextFormField, label);
       await tester.ensureVisible(field);
