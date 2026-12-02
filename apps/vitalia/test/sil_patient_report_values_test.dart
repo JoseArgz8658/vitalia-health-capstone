@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vitalia_health/features/laboratorio/sil_patient_report_values.dart';
@@ -43,13 +45,12 @@ void main() {
   });
 
   testWidgets('no expone datos clínicos si falla la consulta autenticada', (tester) async {
+    // El error llega después de que FutureBuilder registra su listener.
+    final pending = Completer<Map<String, dynamic>>();
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: SilPatientReportValues(
-          overview: Future<Map<String, dynamic>>.error(StateError('acceso denegado')),
-        ),
-      ),
+      home: Scaffold(body: SilPatientReportValues(overview: pending.future)),
     ));
+    pending.completeError(StateError('acceso denegado'));
     await tester.pumpAndSettle();
     expect(find.textContaining('No fue posible consultar los datos'), findsOneWidget);
     expect(find.textContaining('acceso denegado'), findsNothing);
