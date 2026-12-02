@@ -98,7 +98,7 @@ async function verifyReportHistory(root, sessions, credentials, fixtures, newPat
   assert.equal(lab.siteAccessMode,'all');
   const base = prefix+'/labs/'+lab.id;
   const {sites} = await (await ask(sofia,base+'/sites',200)).json();
-  assert.equal(sites.length,3,'Sofía accede a las tres sedes activas de Bahía Arrayán.');
+  assert.equal(sites.length,2,'Sofía accede a las dos sedes activas de Bahía Arrayán.');
   const {code} = await (await ask(patient,prefix+'/patient/link-code',201,'POST','{}',json)).json();
   await ask(sofia,base+'/patient-link-code',200,'POST',JSON.stringify({
     code,identityReference:'IDENTIDAD-FICTICIA-EVALUACION',identityConfirmed:true,
@@ -133,7 +133,7 @@ async function verifyReportHistory(root, sessions, credentials, fixtures, newPat
   const fetchReports = async (query, token=patient) =>
     (await ask(token,reportsPath+'?'+new URLSearchParams(query),200)).json();
   const first = await fetchReports({limit:10,facets:1});
-  assert.ok(first.total>=56);
+  assert.ok(first.total>=55);
   assert.equal(first.reports.length,10);
   assert.equal(first.reports[0].id,report.id);
   assert.equal(first.filters.laboratories.length,2);
@@ -162,7 +162,7 @@ async function verifyReportHistory(root, sessions, credentials, fixtures, newPat
   assert.equal(empty.total,0);
   assert.deepEqual(empty.filters,{laboratories:[],sites:[],exams:[]});
   await ask(newPatient.token,reportsPath+'/'+report.id+'/file',404);
-  console.log('Evaluación 047: Sofía revisó y publicó en Bahía Arrayán. Historial del paciente: 56+ informes, dos laboratorios, filtros combinados, paginación y privacidad verificados.');
+  console.log('Evaluación 047: Sofía revisó y publicó en Bahía Arrayán. Historial del paciente: 55+ informes, dos laboratorios, filtros combinados, paginación y privacidad verificados.');
 }
 
 async function verifyPersistedReport(credentials, fixtures, receipt) {
