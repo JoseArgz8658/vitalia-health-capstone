@@ -9,6 +9,7 @@ import '../documentos_reales/guardar_documento.dart';
 import 'clave_recuperacion_sil_dialog.dart';
 import 'resumen_informes_sil_page.dart';
 import 'sil_workspace.dart';
+import 'sil_patient_report_values.dart';
 import 'portal_ayuda_sil.dart';
 
 /// Solo demostración local: consulta privada de PDFs autorizados externamente.
@@ -40,6 +41,8 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
   final _question = TextEditingController();
   final _filter = TextEditingController();
   final Map<String, List<Map<String, String>>> _conversations = {};
+  // Una lectura por informe y sesión: no descarga el PDF en el navegador.
+  final Map<String, Future<Map<String, dynamic>>> _reportMeasurementRequests = {};
   String? _activeChatReport;
   final _educationAnchor = GlobalKey();
   String? _expandedReportId;
@@ -584,9 +587,19 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
             style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 6),
         Text('Orden ${report['orderNumber']} · ${report['issuingLaboratory']}'),
-        const SizedBox(height: 6),
+        const SizedBox(height: 10),
+        if (_mainSil) ...[
+          SilPatientReportValues(
+            overview: _reportMeasurementRequests.putIfAbsent(
+              id,
+              () => widget.api.silMainRequest('/patient/reports/overview',
+                  body: {'reportIds': [id]}),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         const Text(
-          'Escribe tu pregunta o elige un ejemplo. Usa Lectura fácil para explicaciones más directas. Evita escribir datos personales.',
+          'Consulta las cifras detectadas del informe o pregunta qué significan los exámenes. Evita escribir datos personales.',
         ),
         const SizedBox(height: 12),
         SwitchListTile(
@@ -689,7 +702,7 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
         ),
         const SizedBox(height: 8),
         Text(
-          'Coteja las cifras detectadas con el PDF. El asistente explica conceptos generales. '
+          'Las cifras provienen del PDF publicado y no del modelo de IA. Coteja los valores con el original. '
           'Cada pregunta se responde por separado y el historial solo se muestra durante tu sesión.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
