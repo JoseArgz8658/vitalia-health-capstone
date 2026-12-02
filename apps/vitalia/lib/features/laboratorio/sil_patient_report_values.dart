@@ -15,9 +15,9 @@ class SilPatientReportValues extends StatelessWidget {
       future: overview,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
-          return const Semantics(
+          return Semantics(
             liveRegion: true,
-            child: Padding(
+            child: const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
               child: Row(
                 children: [
