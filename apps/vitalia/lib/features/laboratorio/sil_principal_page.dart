@@ -129,6 +129,18 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     for (final order in _orders) order['id']: order,
   }.values;
 
+  Iterable<Map<String, dynamic>> get _uploadChoices {
+    if (_uploadSearchLoaded) return _uploadOrderResults;
+    final registered = _workflowOrders
+        .where((order) => order['status'] == 'registered')
+        .toList();
+    return {
+      for (final order in registered.take(10)) order['id']: order,
+      for (final order in registered.where((row) => row['id'] == _uploadOrderId))
+        order['id']: order,
+    }.values;
+  }
+
   final _codes = <String>{'glicemia'};
   bool _busy = false;
   String? _notice;
@@ -3314,11 +3326,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
             helperText: 'El informe se vinculará a la orden seleccionada.',
           ),
           items: [
-            for (final order in (_uploadSearchLoaded
-                ? _uploadOrderResults
-                : _workflowOrders.where((v) => v['status'] == 'registered').take(10)).where(
-              (v) => v['status'] == 'registered',
-            ))
+            for (final order in _uploadChoices)
               DropdownMenuItem<String>(
                 value: order['id'] as String,
                 child: Text(
@@ -3541,7 +3549,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                     color: Theme.of(context).colorScheme.onPrimaryContainer),
                 const SizedBox(width: 10),
                 Expanded(child: Text(
-                  'Revisión abierta · ${_folio(selected!)}',
+                  'Revisión abierta · ${selected == null ? 'Informe seleccionado' : _folio(selected)}',
                   style: TextStyle(
                     color: Theme.of(context).colorScheme.onPrimaryContainer,
                     fontWeight: FontWeight.w700,
