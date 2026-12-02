@@ -48,3 +48,34 @@ test('envío requiere configuración explícita y excluye dominios reservados',a
   fetchMock.mockRejectedValueOnce(new Error('network'));
   expect(await sendEmailRecoveryCode(config,address,'code',fetchMock)).toBe(false);
 });
+
+test('Gmail exige configuración explícita, TLS y no recurre a Resend',async()=>{
+  const env={VITALIA_RECOVERY_PROVIDER:'gmail',
+    VITALIA_RECOVERY_SIGNING_KEY:key.toString('hex'),
+    VITALIA_RECOVERY_GMAIL_USER:'notificaciones@gmail.com',
+    VITALIA_RECOVERY_GMAIL_APP_PASSWORD:'abcd efgh ijkl mnop'};
+  expect(readEmailRecoveryConfig({...env,VITALIA_RECOVERY_GMAIL_APP_PASSWORD:''})).toBeNull();
+  expect(readEmailRecoveryConfig({...env,VITALIA_RECOVERY_GMAIL_USER:'otro@laboratorio.cl'})).toBeNull();
+  expect(readEmailRecoveryConfig({...env,VITALIA_RECOVERY_PROVIDER:'unknown'})).toBeNull();
+  const config=readEmailRecoveryConfig(env);
+  const sendMail=jest.fn().mockResolvedValue({accepted:[address]});
+  const close=jest.fn();
+  const create=jest.fn().mockReturnValue({sendMail,close});
+  const fetchMock=jest.fn();
+  expect(await sendEmailRecoveryCode(config,address,'code',fetchMock,create)).toBe(true);
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({
+    host:'smtp.gmail.com',port:587,requireTLS:true,debug:false,
+    tls:{minVersion:'TLSv1.2',rejectUnauthorized:true},
+  }));
+  expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
+    from:{name:'Vitalia Health',address:config.from},to:[{name:'',address}],
+  }));
+  expect(JSON.stringify(sendMail.mock.calls)).not.toContain(config.appPassword);
+  expect(close).toHaveBeenCalledTimes(1);
+  sendMail.mockRejectedValueOnce(new Error('auth failed'));
+  expect(await sendEmailRecoveryCode(config,address,'code',fetchMock,create)).toBe(false);
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(await sendEmailRecoveryCode(config,'a@example.invalid','code',fetchMock,create)).toBe(false);
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(create).toHaveBeenCalledTimes(2);
+});
