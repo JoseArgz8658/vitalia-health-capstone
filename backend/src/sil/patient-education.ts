@@ -123,11 +123,11 @@ export function createSilPatientEducation(
       // Una lectura de cifras pedida por el paciente se obtiene únicamente del
       // PDF publicado que ya fue autorizado; nunca del modelo generativo.
       const clinicalInterpretation=/\b(?:normal|anormal|alt[oa]s?|baj[oa]s?|grave|diabetes|riesgo|diagnos|enfermedad|interpret)\b/.test(normalized);
-      const wantsReportData=/^(?:(?:que|cuales) (?:datos|informacion)(?:\s+(?:tengo|hay|aparecen|puedo ver|tiene (?:este|el) informe))?|que (?:dice|trae) (?:el|mi|este) informe|datos de (?:mi|este) (?:examen|informe))[?.!\s]*$/.test(normalized);
+      const wantsReportData=/^[¿¡\s]*(?:(?:que|cuales) (?:datos|informacion)(?:\s+(?:tengo|hay|aparecen|puedo ver|tiene (?:este|el) informe))?|que (?:dice|trae) (?:el|mi|este) informe|datos de (?:mi|este) (?:examen|informe))[?.!\s]*$/.test(normalized);
       const wantsMeasurements=!clinicalInterpretation && (
         /\b(?:mis resultados|mis cifras|mis valores|que (?:resultado|valor|cifra) (?:tengo|obtuve)|cuant[oa]s? (?:me )?(?:salio|salieron|tengo)|(?:cuanto|cuantos|cuanta|cuantas) (?:me )?salio|resultados? (?:de este|del|de mi) (?:examen|informe))\b/.test(normalized) ||
-        /^(?:(?:los|mis|que|cuales son (?:mis|los))\s+)?(?:valores|cifras|resultados|mediciones|niveles|numeros)(?:\s+(?:de|del|de mi|en este)\s+(?:examen|informe))?[?.!\s]*$/.test(normalized) ||
-        /\b(?:muestra|dime|indica|ensena|ensename|ver|consultar|conocer)\b.{0,38}\b(?:valores|cifras|resultados|mediciones)\b/.test(normalized)
+        /^[¿¡\s]*(?:(?:los|mis|que|cuales son (?:mis|los))\s+)?(?:valores|cifras|resultados|mediciones|niveles|numeros)(?:\s+(?:de|del|de mi|en este)\s+(?:examen|informe))?[?.!\s]*$/.test(normalized) ||
+        /(?:\b(?:muestra|dime|indica|ensena|ensename|ver|consultar|conocer)\b.{0,38}\b(?:valores|cifras|resultados|mediciones)\b|\b(?:que|cuales)\s+valores\s+(?:tengo|muestra|aparecen|hay|salieron)\b)/.test(normalized)
       );
       if(overview&&(wantsObservation||wantsMeasurements||wantsReportData)){
         const {reports:[document]}=await overview(patientId,[reportId]);
