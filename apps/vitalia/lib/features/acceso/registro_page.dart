@@ -11,13 +11,15 @@ class RegistroPage extends StatefulWidget {
 }
 
 class _RegistroPageState extends State<RegistroPage> {
-  static const _restrictedRegistration =
-      bool.fromEnvironment('VITALIA_EVALUATION_047');
+  static const _mainRegistration =
+      bool.fromEnvironment('VITALIA_SIL_MAIN_MODE');
 
   final _form = GlobalKey<FormState>();
   final _email = TextEditingController();
   final _password = TextEditingController();
   final _confirmation = TextEditingController();
+  final _code = TextEditingController();
+  bool _awaitingCode = false;
   bool _busy = false;
   String? _message;
   bool _processed = false;
@@ -27,6 +29,7 @@ class _RegistroPageState extends State<RegistroPage> {
     _email.dispose();
     _password.dispose();
     _confirmation.dispose();
+    _code.dispose();
     super.dispose();
   }
 
@@ -39,25 +42,50 @@ class _RegistroPageState extends State<RegistroPage> {
       _message = null;
     });
     try {
-      await widget.api.register(_email.text, _password.text);
+      if (_awaitingCode) {
+        await widget.api.completeRegistration(_email.text, _password.text, _code.text);
+      } else {
+        await widget.api.register(_email.text, _password.text);
+      }
       if (mounted)
         setState(() {
           _processed = true;
+          _awaitingCode = false;
           _message =
               'Solicitud recibida. Si este correo es nuevo, inicia sesión con la '
               'contraseña que acabas de ingresar. Si ya tenías una cuenta, usa la '
               'contraseña anterior o la opción «Olvidé mi contraseña», si está disponible. '
               'Para ver tus informes, el laboratorio debe verificar y vincular tu cuenta.';
         });
+    } on RegistrationVerificationRequired catch (e) {
+      if (mounted) setState(() { _awaitingCode = true; _message = e.message; });
     } on AuthFailure catch (e) {
       if (mounted) setState(() => _message = e.message);
     } finally {
       if (mounted) {
-        _password.clear();
-        _confirmation.clear();
+        if (!_awaitingCode) {
+          _password.clear();
+          _confirmation.clear();
+          _code.clear();
+        }
         setState(() => _busy = false);
       }
     }
+  }
+
+  void _changeEmailOrPassword() {
+    setState(() { _awaitingCode = false; _code.clear(); _password.clear(); _confirmation.clear(); _message = null; });
+  }
+
+  Future<void> _resend() async {
+    if (_busy || !_awaitingCode) return;
+    setState(() { _busy = true; _message = null; _code.clear(); });
+    try { await widget.api.register(_email.text, _password.text); }
+    on RegistrationVerificationRequired catch (e) {
+      if (mounted) setState(() => _message = e.message);
+    } on AuthFailure catch (e) {
+      if (mounted) setState(() => _message = e.message);
+    } finally { if (mounted) setState(() => _busy = false); }
   }
 
   @override
@@ -98,8 +126,8 @@ class _RegistroPageState extends State<RegistroPage> {
                                     Theme.of(context).textTheme.headlineSmall),
                             const SizedBox(height: 8),
                             const Text(
-                                _restrictedRegistration
-                                    ? 'Usa un correo habilitado para el registro. Si recibiste una invitación, vuelve al acceso y activa tu cuenta.'
+                                _mainRegistration
+                                    ? 'Registra tu correo y confirma el código que recibirás. Si recibiste una invitación, puedes activar tu cuenta desde el acceso.'
                                     : 'Crea tu cuenta para reunir tus exámenes y consultar su revisión profesional.',
                                 textAlign: TextAlign.center),
                             const SizedBox(height: 24),
@@ -108,7 +136,7 @@ class _RegistroPageState extends State<RegistroPage> {
                                   identifier: 'patient-registration-email',
                                   child: TextFormField(
                                       controller: _email,
-                                      enabled: !_busy,
+                                      enabled: !_busy && !_awaitingCode,
                                       autocorrect: false,
                                       keyboardType: TextInputType.emailAddress,
                                       textInputAction: TextInputAction.next,
@@ -123,7 +151,7 @@ class _RegistroPageState extends State<RegistroPage> {
                                   identifier: 'patient-registration-password',
                                   child: TextFormField(
                                       controller: _password,
-                                      enabled: !_busy,
+                                      enabled: !_busy && !_awaitingCode,
                                       obscureText: _hidden,
                                       autocorrect: false,
                                       enableSuggestions: false,
@@ -155,7 +183,7 @@ class _RegistroPageState extends State<RegistroPage> {
                                   identifier: 'patient-registration-confirmation',
                                   child: TextFormField(
                                       controller: _confirmation,
-                                      enabled: !_busy,
+                                      enabled: !_busy && !_awaitingCode,
                                       obscureText: _hidden,
                                       autocorrect: false,
                                       enableSuggestions: false,
@@ -167,6 +195,28 @@ class _RegistroPageState extends State<RegistroPage> {
                                       validator: (v) => v == _password.text
                                           ? null
                                           : 'Las contraseñas no coinciden.')),
+                              if (_awaitingCode) ...[
+                                const SizedBox(height: 20),
+                                Semantics(identifier: 'patient-registration-code',
+                                  child: TextFormField(
+                                    controller: _code, enabled: !_busy,
+                                    keyboardType: TextInputType.number,
+                                    autofillHints: const [AutofillHints.oneTimeCode],
+                                    maxLength: 8,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Código de verificación',
+                                      helperText: '8 dígitos · Vence en 10 minutos.'),
+                                    validator: (value) => RegExp(r'^\d{8}$').hasMatch(value?.trim() ?? '')
+                                      ? null : 'Ingresa los 8 dígitos del correo.',
+                                    onFieldSubmitted: (_) => _register(),
+                                  )),
+                                Wrap(alignment: WrapAlignment.spaceBetween, children: [
+                                  TextButton(onPressed: _busy ? null : _resend,
+                                    child: const Text('Reenviar código')),
+                                  TextButton(onPressed: _busy ? null : _changeEmailOrPassword,
+                                    child: const Text('Cambiar datos')),
+                                ]),
+                              ],
                               const SizedBox(height: 24),
                             ],
                             if (_message != null) ...[
@@ -202,7 +252,7 @@ class _RegistroPageState extends State<RegistroPage> {
                                         Flexible(
                                             child: Text(_busy
                                                 ? 'Procesando…'
-                                                : 'Crear cuenta')),
+                                                : _awaitingCode ? 'Verificar y crear cuenta' : 'Crear cuenta')),
                                       ])),
                             const SizedBox(height: 8),
                             TextButton(
