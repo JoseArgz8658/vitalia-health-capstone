@@ -319,7 +319,7 @@ class _SilAdminSitesState extends State<SilAdminSites> {
 
   @override
   Widget build(BuildContext context) => SilWorkspaceSurface(
-    padding: const EdgeInsets.all(20),
+    padding: const EdgeInsets.all(14),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -335,7 +335,7 @@ class _SilAdminSitesState extends State<SilAdminSites> {
             ),
           ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 10),
         FutureBuilder<Map<String, dynamic>>(
           future: _sites,
           builder: (context, snapshot) {
@@ -370,7 +370,9 @@ class _SilAdminSitesState extends State<SilAdminSites> {
                 ),
                 for (final site in sites) ...[
                   ListTile(
-                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    visualDensity: VisualDensity.compact,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                     title: Wrap(
                       spacing: 10,
                       runSpacing: 4,
@@ -380,7 +382,7 @@ class _SilAdminSitesState extends State<SilAdminSites> {
                             style: Theme.of(context).textTheme.labelMedium),
                       ],
                     ),
-                    leading: const Icon(Icons.location_on_outlined),
+                    leading: const Icon(Icons.location_on_outlined, size: 20),
                     subtitle: Text([
                       [site['address'], site['commune'], site['region']].whereType<String>().join(', '),
                       [site['phone'], site['email']].whereType<String>().join(' · '),
