@@ -1,7 +1,7 @@
 import {createSilService} from './sil/service';
 import {createSilMainService} from './sil/main-service';
-import {createPublicationNoticeProcessor,verifyPublicationNoticeSchema} from './sil/publication-worker';
-import {evaluationApi048,evaluationWorker048,verifyEvaluation048Role} from './database/evaluation-048-access';
+import {verifyPublicationNoticeSchema} from './sil/publication-worker';
+import {evaluationApi048,verifyEvaluation048Role} from './database/evaluation-048-access';
 import {createCareHistoryService} from './care/history';
 import {createCareInboxService} from './care/inbox';
 import {createCareUploadService} from './care/upload';
@@ -45,11 +45,9 @@ import { evaluationDatabase, isEvaluationInstance, nativeApp, nativeRuntime,
 
 async function main(): Promise<void> {
   let pool: Pool | undefined;
-  let publicationPool: Pool | undefined;
   let storage: S3Client | undefined;
   let server: Server | undefined;
   let closing: Promise<void> | undefined;
-  let stopPublicationNotices:(()=>Promise<void>)|undefined;
   let stopPreadmissionMaintenance:(()=>Promise<void>)|undefined;
   function shutdown(code = 0): Promise<void> {
     process.exitCode = Math.max(Number(process.exitCode ?? 0), code);
@@ -62,12 +60,8 @@ async function main(): Promise<void> {
           current.close(() => { clearTimeout(timer); resolve(); });
         });
       }
-      await stopPublicationNotices?.();
       await stopPreadmissionMaintenance?.();
       storage?.destroy();
-      if(publicationPool){
-        try{await publicationPool.end();}catch{process.exitCode=1;}
-      }
       if (pool) {
         try { await pool.end(); }
         catch { console.error('No se pudo cerrar PostgreSQL.'); process.exitCode = 1; }
@@ -162,13 +156,7 @@ async function main(): Promise<void> {
         dbConfig.user!==evaluationApi048)throw new Error('048 requiere identidad Docker restringida.');
       await verifyPublicationNoticeSchema(database);
       await verifyEvaluation048Role(database,evaluationApi048);
-      if(publicationOutbox){
-        const password=process.env.VITALIA_048_WORKER_PASSWORD;
-        if(!password||password===dbConfig.password)throw new Error('Falta credencial separada del worker.');
-        publicationPool=createDatabasePool({...dbConfig,user:evaluationWorker048,password});
-        await checkDatabaseAvailability(publicationPool);
-        await verifyEvaluation048Role(publicationPool,evaluationWorker048);
-      }
+      if(process.env.VITALIA_048_WORKER_PASSWORD)throw new Error('La API no debe recibir la credencial del worker.');
     }
     const register = createPatientRegistrar(database,{demoOnly:evaluation,
       persistVerifiedEmail:publicationOutbox,
@@ -244,10 +232,6 @@ async function main(): Promise<void> {
     }
     server.on('listening', () => {
       console.info('Vitalia API iniciada en el entorno local.');
-      if(publicationOutbox){
-        const processor=createPublicationNoticeProcessor(publicationPool!);
-        stopPublicationNotices=processor.start();
-      }
       if(preadmissionEnabled){
         let running:Promise<number|void>|undefined;
         const sweep=()=>{
