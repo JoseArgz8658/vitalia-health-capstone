@@ -196,3 +196,26 @@ su configuración. Los GRANT se ensayan bajo SET LOCAL ROLE y se revierten con
 el candidato. Todavía no hay aprovisionamiento de roles en Docker ni cambio
 del script de actualización del usuario. Se exige probar los recorridos completos
 con conexiones reales de cada rol antes de aprobar la migración.
+
+## J. Procedimiento candidato de actualización Docker
+
+El módulo evaluation-048-upgrade proporciona un preflight de solo lectura y
+un núcleo transaccional de instalación. El CLI candidato no se conecta a
+ningún host distinto de postgres ni a bases sin la identidad y credencial
+047 dedicadas. Exige PostgreSQL 16, propietario esperado, checksum íntegro
+del historial 047, ausencia de otras conexiones, aprobación explícita,
+confirmación de la instancia y la protección histórica de respaldo verificable.
+No genera copias ni cierra conexiones. El candidato crea las tablas, roles
+restringidos con credenciales SCRAM derivadas por propósito, permisos y entrada
+048 del historial en una sola transacción. No reconstruye ni cambia filas
+históricas; una falla revierte el bloque completo. Una segunda invocación
+verifica la huella 048 sin reaprovisionar roles. El ensayo en CI invoca el núcleo
+con credenciales sintéticas y verifica el rollback de filas, ledger y roles.
+
+**No ejecutar todavía en el computador del usuario.** El actualizador de
+PowerShell, el Compose y las verificaciones del instalador 047 siguen siendo
+estrictamente 047; hay que integrarlos para pasar las credenciales derivadas a
+API/worker sin imprimirlas, verificar privilegios mediante conexiones reales,
+arrancar y recorrer los tres roles antes de promover esta versión. La opción
+histórica de respaldo no se elimina ni se inventa una huella. Sin cumplir esa
+protección no hay aplicación autorizada. Mantener 047 operativo hasta entonces.

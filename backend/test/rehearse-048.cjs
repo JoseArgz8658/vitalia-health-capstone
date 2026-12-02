@@ -246,6 +246,25 @@ async function main(){
       await tx.query('ROLLBACK');
     }
     assert.deepEqual(await snapshot(),before,'El rollback no preservó el estado 047');
+    // Ejercitar el mismo núcleo que el candidato de actualización. El entorno
+    // legado sintético tiene otro historial 012, por eso no invocamos el CLI
+    // de instalación Docker real. Mantener todo dentro de rollback.
+    const {installCandidate048,readCandidate048}=require('../dist/database/evaluation-048-upgrade');
+    await tx.query('BEGIN');
+    try{
+      await installCandidate048(tx,'a'.repeat(32),purpose=>createHash('sha256').update('ci-only:'+purpose).digest('hex'));
+      const ledger=(await tx.query("SELECT checksum FROM public.vitalia_schema_migrations WHERE version='048_sil_admissions_notices'")).rows;
+      assert.deepEqual(ledger,[{checksum:(await readCandidate048()).checksum}]);
+      const installed=await snapshot();
+      for(const [table,value] of Object.entries(before)){
+        if(table!=='vitalia_schema_migrations')assert.deepEqual(installed[table],value,'Instalación alteró filas históricas: '+table);
+      }
+      await tx.query('SET LOCAL ROLE vitalia_eval048_api');
+      assert.equal((await tx.query("SELECT count(*)::text AS total FROM public.vitalia_sil_main_pending_admissions")).rows[0].total,'0');
+      await tx.query('RESET ROLE');
+    }finally{await tx.query('ROLLBACK');}
+    assert.deepEqual(await snapshot(),before,'El ensayo del actualizador alteró el estado 047');
+    assert.equal((await tx.query("SELECT count(*)::text AS total FROM pg_roles WHERE rolname IN ('vitalia_eval048_api','vitalia_eval048_worker')")).rows[0].total,'0');
     console.log('048 candidato: DDL aditivo, aislamiento referencial, retención, auditoría inmutable, evidencia de buzón, aviso único, lease/reintento e incertidumbre probados; rollback preservó 047.');
   }finally{tx.release();await db.end();}
 }

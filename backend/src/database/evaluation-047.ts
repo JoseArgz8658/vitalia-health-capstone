@@ -19,7 +19,7 @@ const migrationPath = resolve(__dirname, '../../database/migrations');
 const checksum = (sql: string) =>
   createHash('sha256').update(sql.replace(/\r\n/g, '\n')).digest('hex');
 
-async function readPlan() {
+export async function readPlan() {
   const filenames = (await readdir(migrationPath)).filter(name =>
     /^\d{3}_[a-z_]+\.sql$/.test(name)).sort();
   const numbers = Array.from({length:47}, (_, i) => i + 1)

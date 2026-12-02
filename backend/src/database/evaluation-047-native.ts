@@ -80,7 +80,7 @@ export async function grantNativeAppAccess(tx: PoolClient, role: typeof nativeAp
   await tx.query(`GRANT USAGE ON SEQUENCE public.vitalia_sil_main_order_seq TO ${role}`);
 }
 
-function postgresVerifier(password: string) {
+export function postgresVerifier(password: string) {
   const salt = randomBytes(16);
   const iterations = 4096;
   const secret = pbkdf2Sync(password, salt, iterations, 32, 'sha256');
