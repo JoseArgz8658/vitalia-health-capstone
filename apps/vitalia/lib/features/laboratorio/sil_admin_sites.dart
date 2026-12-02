@@ -100,17 +100,24 @@ class _SilAdminSitesState extends State<SilAdminSites> {
     };
     final key = GlobalKey<FormState>();
     var checkingAddress = false;
+    var saving = false;
+    String? saveError;
     String? addressStatus;
     String addressDraft = values['address']!;
     final accepted = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (dialog) => StatefulBuilder(
-        builder: (context, update) => AlertDialog(
+        builder: (context, update) => PopScope(
+          canPop: !saving && !checkingAddress,
+          child: AlertDialog(
           title: Text(site == null ? 'Nueva sede' : 'Editar sede'),
           scrollable: true,
           content: SizedBox(
             width: 560,
-            child: Form(
+            child: IgnorePointer(
+              ignoring: saving,
+              child: Form(
               key: key,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -267,33 +274,62 @@ class _SilAdminSitesState extends State<SilAdminSites> {
                     ),
                   if (addressStatus != null)
                     Semantics(liveRegion: true, child: Text(addressStatus!)),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Text('La región y comuna se validan siempre. La dirección exacta se verifica cuando Google Maps está configurado.'),
+                  ),
+                  if (saveError != null)
+                    Padding(padding: const EdgeInsets.only(top: 10),
+                      child: Semantics(liveRegion: true, child: Text(saveError!,
+                        style: TextStyle(color: Theme.of(context).colorScheme.error)))),
+
                 ],
+              ),
               ),
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancelar')),
+            TextButton(onPressed: saving ? null : () => Navigator.pop(dialog, false), child: const Text('Cancelar')),
             FilledButton(
-              onPressed: checkingAddress ? null : () {
+              onPressed: checkingAddress || saving ? null : () async {
                 final form = key.currentState!;
                 if (!form.validate()) return;
                 form.save();
-                Navigator.pop(dialog, true);
+                final body = <String, dynamic>{
+                  if (site != null) 'siteId': site['id'],
+                  'region': region!['name'], 'commune': commune!['name'],
+                  for (final entry in values.entries)
+                    if (entry.value.isNotEmpty) entry.key: entry.value,
+                };
+                update(() { saving = true; saveError = null; });
+                try {
+                  await widget.api.silMainRequest(_path, body: body);
+                  if (dialog.mounted) Navigator.pop(dialog, true);
+                } on AuthFailure catch (error) {
+                  if (!dialog.mounted) return;
+                  if (error.status == 401) {
+                    Navigator.pop(dialog, false);
+                    widget.onExpired();
+                    return;
+                  }
+                  update(() => saveError = error.status == 409
+                    ? 'Ya existe una sede con ese nombre en el laboratorio.' : error.message);
+                } finally {
+                  if (dialog.mounted) update(() => saving = false);
+                }
               },
-              child: const Text('Guardar sede'),
+              child: Text(saving ? 'Guardando…' : 'Guardar sede'),
             ),
           ],
+          ),
         ),
       ),
     );
     if (accepted != true || !mounted) return;
-    await _save(_path, {
-      if (site != null) 'siteId': site['id'],
-      'region': region!['name'],
-      'commune': commune!['name'],
-      for (final entry in values.entries)
-        if (entry.value.isNotEmpty) entry.key: entry.value,
-    });
+    _refresh();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Sede actualizada.')),
+    );
   }
 
   Future<void> _toggle(Map site) async {
