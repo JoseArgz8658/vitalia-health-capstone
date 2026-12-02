@@ -36,6 +36,35 @@ Si PostgreSQL escucha en otro puerto, o Flutter de desarrollo ya ocupa el 5173, 
 
 Puedes utilizar `-FlutterCommand 'C:\flutter\bin\flutter.bat'` y `-PsqlCommand 'C:\Program Files\PostgreSQL\16\bin\psql.exe'` al preparar. `-NoAbrir` inicia la aplicación sin abrir una ventana de Edge.
 
+
+## Reemplazar la carga anterior de 132 pacientes
+
+Esta opción se usa únicamente si ya existe la evaluación **nativa** 047 creada
+por el mismo instalador y se quiere conservar la aplicación, pero **no** los
+datos antiguos. Desde el checkout actualizado de `develop`, con la aplicación
+047 detenida y PostgreSQL 16 activo:
+
+```powershell
+.\deploy\evaluacion-047-nativa.ps1 -Accion Detener
+.\deploy\evaluacion-047-nativa.ps1 -Accion ReemplazarEscenario -Confirmacion 'REEMPLAZAR SOLO 047'
+.\deploy\evaluacion-047-nativa.ps1 -Accion Iniciar
+.\deploy\evaluacion-047-nativa.ps1 -Accion Verificar
+```
+
+La acción reconstruye **únicamente la base nativa `vitalia_evaluacion_047`**
+en una transacción. Comprueba que la base y sus roles pertenecen a la
+instancia identificada, que tiene migraciones íntegras y una carga sintética
+reconocida; aborta si hay sesiones concurrentes o esquemas ajenos.
+Elimina los antiguos pacientes, órdenes, informes y auditorías 047, y genera
+2 laboratorios, 4 sedes, 7 operadores, 20 pacientes, 100 órdenes,
+12 solicitudes pendientes y 66 informes publicados. Conserva el
+configurado Windows/DPAPI y las contraseñas derivadas de la clave local.
+**No modifica otras bases**, incluida PostgreSQL 046, y no crea respaldos.
+La reconstrucción no es una migración de datos clínicos reales; las cuentas
+y sesiones nuevas sustituyen las anteriores. Si el esquema no se reconoce,
+no se elimina ningún dato.
+
+
 ## Accesos y pruebas
 
 **Credenciales** entrega las cuentas ficticias para administración, operación y paciente. Usa direcciones nuevas terminadas en `@example.invalid` para el registro público. **Documentos** genera la solicitud y el informe de ensayo en `%LOCALAPPDATA%\Vitalia\Evaluacion047Nativa\documentos`.
