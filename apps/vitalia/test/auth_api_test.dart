@@ -66,6 +66,32 @@ void main() {
     );
   });
 
+  test('registro público distingue solicitud del código de confirmación', () async {
+    final requests = <Map<String, dynamic>>[];
+    final api = AuthApi(
+      client: MockClient((request) async {
+        expect(request.url.path, '/api/auth/register');
+        requests.add(jsonDecode(request.body) as Map<String,dynamic>);
+        return switch (requests.length) {
+          1 => http.Response('{"verificationRequired":true}', 202),
+          2 => http.Response('{"error":{"code":"REGISTRATION_CODE_INVALID"}}', 422),
+          _ => http.Response('{"message":"Solicitud de registro procesada."}', 202),
+        };
+      }),
+    );
+    addTearDown(api.close);
+    const email = 'registro@laboratorio.cl';
+    const password = 'contraseña-larga';
+    await expectLater(api.register(email,password),
+      throwsA(isA<RegistrationVerificationRequired>()));
+    expect(requests.single, {'email':email,'password':password});
+    await expectLater(api.completeRegistration(email,password,'00000000'),
+      throwsA(isA<AuthFailure>().having((e)=>e.status,'status',422)));
+    await api.completeRegistration(email,password,'12345678');
+    expect(requests.last, {'email':email,'password':password,'verificationCode':'12345678'});
+    expect(api.hasSession,isFalse);
+  });
+
   test('registro descarta un 200 inesperado del proxy', () async {
     final api = AuthApi(
       client: MockClient((_) async => http.Response('<html></html>', 200)),

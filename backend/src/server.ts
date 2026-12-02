@@ -31,7 +31,9 @@ import { createDatabasePool } from './database/pool';
 import { checkDatabaseAvailability } from './database/availability';
 import { createCredentialAuthenticator } from './auth/credentials';
 import { issueSession, findSessionAccount, revokeSession } from './auth/sessions';
-import { createPatientRegistrar,readEvaluationRegistrationEmails } from './auth/registration';
+import { createPatientRegistrar } from './auth/registration';
+import {createRegistrationEmailVerifier} from './auth/registration-email-verifier';
+import {readEmailRecoveryConfig} from './sil/patient-email-recovery';
 import { access } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { verifyEvaluationSchema } from './database/evaluation-047';
@@ -138,10 +140,12 @@ async function main(): Promise<void> {
       }
     }
     const authenticate = await createCredentialAuthenticator(database,{guardPatientSession:process.env.VITALIA_SIL_MAIN_MODE==='YES'});
+    const mainRegistration=process.env.VITALIA_SIL_MAIN_MODE==='YES';
+    const mailConfig=mainRegistration?readEmailRecoveryConfig(process.env):null;
     const register = createPatientRegistrar(database,{demoOnly:evaluation,
-      allowedEvaluationEmails:evaluation
-        ?readEvaluationRegistrationEmails(process.env.VITALIA_047_REGISTRATION_EMAIL_ALLOWLIST)
-        :undefined});
+      emailVerifier:mainRegistration?createRegistrationEmailVerifier(mailConfig):undefined,
+      // Reserved synthetic identities remain available for offline 047 tests only.
+      syntheticRegistration:evaluation&&!mailConfig});
     const auth = {
       authenticate,
       issue: (id: Parameters<typeof issueSession>[1],

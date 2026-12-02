@@ -70,6 +70,13 @@ export async function sendEmailRecoveryCode(config:EmailRecoveryConfig,email:str
   const text='Ingresa este código en la opción Olvidé mi contraseña de Vitalia Health.\n\n'+
     code+'\n\nVence en 15 minutos y deja de servir al cambiar tu contraseña. '+
     'Si no solicitaste este cambio, ignora el mensaje. No compartas el código.';
+  return sendPatientEmail(config,email,subject,text,send,createTransport);
+}
+
+export async function sendPatientEmail(config:EmailRecoveryConfig,email:string,
+  subject:string,text:string,send:typeof fetch=fetch,
+  createTransport:typeof nodemailer.createTransport=nodemailer.createTransport):Promise<boolean>{
+  if(!deliverableRecoveryAddress(email))return false;
   try {
     if(config.provider==='gmail'){
       const transport=createTransport({
