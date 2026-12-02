@@ -26,7 +26,7 @@ async function typeInFocusedEditor(input, value) {
 
 async function openRegistration(page, button, root, email, password) {
   await page.goto(root, {waitUntil:'domcontentloaded'});
-  await button('Crear cuenta de paciente').click();
+  await button('Registrarse').click();
   for (const [field, value] of [
     ['email', email], ['password', password], ['confirmation', password],
   ]) {
@@ -94,7 +94,7 @@ async function registerInEdge(browser, email, root = tlsRoot) {
 
     stage = 'volver al formulario de acceso del paciente';
     await button('Volver a iniciar sesión').click();
-    await button('Crear cuenta de paciente').waitFor();
+    await button('Registrarse').waitFor();
     stage = 'completar el acceso con las mismas credenciales';
     await typeIn(page, page.getByRole('textbox').first(), email);
     await page.keyboard.press('Tab');
