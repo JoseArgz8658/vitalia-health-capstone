@@ -126,7 +126,7 @@ void main() {
     addTearDown(api.close);
     await t.pumpWidget(VitaliaMvpApp(api: api));
     await t.pumpAndSettle();
-    await _tapMobile(t, 'Crear cuenta');
+    await _tapMobile(t, 'Registrarse');
     final fields = find.byType(TextFormField);
     Future<void> enter(int index, String value) async {
       await t.ensureVisible(fields.at(index));
