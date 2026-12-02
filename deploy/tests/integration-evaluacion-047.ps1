@@ -265,6 +265,8 @@ async function main(){
     await db.query('SELECT * FROM public.vitalia_sil_main_pending_admissions LIMIT 1');
     await assert.rejects(db.query('DELETE FROM public.vitalia_sil_main_audit WHERE false'),{code:'42501'});
     await assert.rejects(db.query('CREATE TABLE public.forbidden_ci_048(id int)'),{code:'42501'});
+    await assert.rejects(db.query('SELECT * FROM public.vitalia_sil_main_patient_profile_audit'),{code:'42501'});
+    await assert.rejects(db.query('DELETE FROM public.vitalia_sil_main_patient_profile_audit WHERE false'),{code:'42501'});
     await assert.rejects(db.query('SELECT * FROM public.vitalia_sil_main_claim_notices(1)'),{code:'42501'});
   }else{
     assert.equal(role,'vitalia_eval048_worker');
@@ -272,6 +274,7 @@ async function main(){
     await assert.rejects(db.query('SELECT password_hash FROM public.vitalia_accounts LIMIT 1'),{code:'42501'});
     await assert.rejects(db.query('SELECT pdf_data FROM public.vitalia_sil_main_reports LIMIT 1'),{code:'42501'});
     await assert.rejects(db.query('SELECT * FROM public.vitalia_sil_main_pending_admissions'),{code:'42501'});
+    await assert.rejects(db.query('SELECT * FROM public.vitalia_sil_main_patient_profile_audit'),{code:'42501'});
   }
 }
 main().catch(()=>{console.error('Falló la comprobación de roles 048.');process.exitCode=1;})
@@ -281,6 +284,33 @@ main().catch(()=>{console.error('Falló la comprobación de roles 048.');process
     if ($LASTEXITCODE -ne 0) { throw 'Falló la conexión API restringida 048.' }
     $checkRoles | & docker @runtime048 exec -T publication-worker node -
     if ($LASTEXITCODE -ne 0) { throw 'Falló la conexión worker restringida 048.' }
+    # Guardar ficha a través de la API autenticada; solo se registra el nombre del campo.
+    $account048 = $afterResetCredentials.paciente
+    $login048 = Invoke-RestMethod 'http://127.0.0.1:5173/api/auth/login' -Method Post -ContentType 'application/json' -Body (
+        @{email=$account048.email;password=$account048.password;mode=$account048.mode} | ConvertTo-Json -Compress)
+    $patient048 = [guid]::Parse($login048.user.id).ToString()
+    $headers048 = @{Authorization="Bearer $($login048.token)"}
+    try {
+        $profile048 = (Invoke-RestMethod 'http://127.0.0.1:5173/api/profile' -Headers $headers048).profile
+        if (!$profile048) { throw 'Falta la ficha de la cuenta sintética.' }
+        $body048 = @{}
+        foreach ($field in @('revision','firstName','additionalNames','firstSurname','secondSurname','birthDate','phone','rut','preferredCommuneCode')) {
+            $body048[$field] = $profile048.$field
+        }
+        $body048.phone = if ($profile048.phone -ceq '+56000000001') { '+56000000002' } else { '+56000000001' }
+        $saved048 = (Invoke-RestMethod 'http://127.0.0.1:5173/api/profile' -Method Post -Headers $headers048 -ContentType 'application/json' -Body ($body048 | ConvertTo-Json -Compress)).profile
+        if ($saved048.phone -cne $body048.phone) { throw 'No se guardó el contacto.' }
+        $body048.revision = $saved048.revision
+        $null = Invoke-RestMethod 'http://127.0.0.1:5173/api/profile' -Method Post -Headers $headers048 -ContentType 'application/json' -Body ($body048 | ConvertTo-Json -Compress)
+        $audit048 = @(Invoke-CheckDocker ($ownerArgs + @('psql','-U','vitalia_eval047','-d','vitalia_evaluacion_047','-XAt','-v','ON_ERROR_STOP=1','-c',
+            "SELECT action || ':' || array_to_string(changed_fields,',') FROM public.vitalia_sil_main_patient_profile_audit WHERE patient_id='$patient048'")))
+        if ($audit048.Count -ne 1 -or $audit048[0] -cne 'updated:phone') {
+            throw 'La auditoría no contiene exactamente el cambio efectivo esperado.'
+        }
+    } finally {
+        $null = Invoke-RestMethod 'http://127.0.0.1:5173/api/auth/logout' -Method Post -Headers $headers048
+    }
+    Write-Host '048: edición autónoma de ficha, auditoría sin valores y ausencia de duplicados verificados.'
     # El portal permanece operativo aun sin procesador SMTP.
     Invoke-CheckDocker ($runtime048 + @('stop','publication-worker'))
     Test-VitaliaEvaluationAccess $afterResetCredentials -InitialDataset
