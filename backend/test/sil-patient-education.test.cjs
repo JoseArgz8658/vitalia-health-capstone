@@ -193,6 +193,60 @@ test('el asistente lee las cifras autorizadas sin enviarlas al modelo',async()=>
 });
 
 
+test.each([
+  '¿Qué datos tengo?',
+  '¿Cuáles son mis resultados?',
+  'valores',
+  '¿Qué valores muestra mi informe?',
+  '¿Cuánto me salió la glicemia?',
+])('muestra las cifras auténticas del PDF para %s, sin enviar valores al modelo',async question=>{
+  const model=jest.fn();
+  const overview=jest.fn(async(patientId,reportIds)=>{
+    expect(patientId).toBe(patient);
+    expect(reportIds).toEqual([report]);
+    return {reports:[{
+      orderNumber:'VH-000017',
+      measurements:[
+        {analyte:'Glucosa',value:102.5,unit:'mg/dL',explanation:'Mide la glucosa en sangre.'},
+        {analyte:'HbA1c',value:5.4,unit:'%',explanation:null},
+      ],
+      observation:null,reference:'SOL-17',
+    }]};
+  });
+  const db=reportRows();
+  const service=createSilPatientEducation(db,model,overview,'main');
+  const answer=await service.ask(patient,report,question);
+  expect(answer).toMatchObject({source:'informe',approved:false});
+  expect(answer.answer).toContain('Glucosa: 102,5 mg/dL');
+  expect(answer.answer).toContain('HbA1c: 5,4 %');
+  expect(answer.answer).toMatch(/PDF publicado/);
+  expect(answer.answer).not.toMatch(/pulsa «Descargar PDF» para ver las cifras/i);
+  expect(overview).toHaveBeenCalledTimes(1);
+  expect(model).not.toHaveBeenCalled();
+});
+
+test('si el PDF no permite una lectura inequívoca, no inventa cifras',async()=>{
+  const model=jest.fn();
+  const overview=jest.fn(async()=>({
+    reports:[{orderNumber:'VH-000017',measurements:[],observation:null,reference:null}],
+  }));
+  const response=await createSilPatientEducation(reportRows(),model,overview,'main')
+    .ask(patient,report,'¿Qué datos tengo?');
+  expect(response.source).toBe('informe');
+  expect(response.answer).toMatch(/No pude identificar valores numéricos/);
+  expect(response.answer).not.toMatch(/102|mg\/dL|5,4/);
+  expect(model).not.toHaveBeenCalled();
+});
+
+test('un informe no publicado no ejecuta extracción ni revela cifras',async()=>{
+  const overview=jest.fn();
+  const model=jest.fn();
+  await expect(createSilPatientEducation(reportRows(false),model,overview,'main')
+    .ask(patient,report,'¿Qué datos tengo?')).rejects.toBeInstanceOf(SilEducationNotFound);
+  expect(overview).not.toHaveBeenCalled();
+  expect(model).not.toHaveBeenCalled();
+});
+
 describe('asistente SIL principal: alcance de los analitos del informe publicado',()=>{
   const mainRows=[
     {code:'glicemia',name:'Glicemia',analytes:['Glucosa']},
