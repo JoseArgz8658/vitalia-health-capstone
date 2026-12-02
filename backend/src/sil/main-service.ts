@@ -752,6 +752,9 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
         const current=await admissionProfile(tx,patientId);
         if((current?.revision??null)!==value.revision)throw new SilMainConflict();
         if(current?.rut&&!value.rut)throw new SilMainConflict();
+        // No reasignar resultados históricos cambiando el RUT ya acreditado.
+        // Ese caso requiere una investigación y procedimiento de rectificación separados.
+        if(current?.rutVerified&&current.rut!==value.rut)throw new SilMainConflict();
         if((!current&&reason!=='initial_admission')||(current&&reason==='initial_admission'))
           throw new SilMainConflict();
         const keys=['firstName','additionalNames','firstSurname','secondSurname','birthDate','phone','rut'] as const;
@@ -1045,10 +1048,23 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
       readingPdf=true;
       try {
         const reading=await readPdfText(bytes);
-        if(reading.status!=='text_ready'||!reading.text){
-          return {state:reading.status==='needs_ocr'?'needs_ocr':'unreadable',items:[]};
+        if(reading.status==='text_ready'&&reading.text){
+          return {...suggestMainResults(reading.text,barcodes,analytes),method:'pdf',requiresReview:true};
         }
-        return suggestMainResults(reading.text,barcodes,analytes);
+        if(reading.status!=='needs_ocr'||!allowRequestOcr){
+          return {state:reading.status==='needs_ocr'?'needs_ocr':'unreadable',items:[],requiresReview:true};
+        }
+        // Un escaneo no acredita identidad ni exactitud numérica. Los códigos
+        // de muestra y unidades deben coincidir exactamente, sin correcciones OCR.
+        const scanned=await readOcr(bytes,'pdf',20000);
+        if(scanned.status!=='requires_review'||!scanned.text?.trim()){
+          return {state:'needs_ocr',items:[],method:'ocr',requiresReview:true};
+        }
+        if(!scanned.pages.length||scanned.incidents.length||
+           scanned.pages.some(page=>!Number.isFinite(page.confidence)||page.confidence<70)){
+          return {state:'ocr_low_confidence',items:[],method:'ocr',requiresReview:true};
+        }
+        return {...suggestMainResults(scanned.text,barcodes,analytes),method:'ocr',requiresReview:true};
       } finally {
         readingPdf=false;
       }

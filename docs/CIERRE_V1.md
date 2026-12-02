@@ -66,8 +66,11 @@ Windows, la clave DPAPI y el volumen PostgreSQL 047.
   límites de tamaño, páginas y tiempo. Una sugerencia OCR debe cotejarse
   con el original. Si se agota el tiempo o no se obtiene texto utilizable,
   permanece el ingreso manual con cotejo obligatorio. El OCR nuevo cubre
-  solicitudes y derivaciones pendientes. La prelectura de cifras y resultados
-  sigue utilizando texto del PDF como en la versión anterior.
+  solicitudes, derivaciones pendientes y vista previa de resultados. En resultados
+  se exige coincidencia exacta de códigos de muestra, analitos y unidades; un
+  escaneo de baja confianza o sin texto no genera sugerencias. No se persisten
+  cifras durante la prelectura y el operador debe cotejar el PDF antes de aplicar
+  las sugerencias. La revisión posterior sigue siendo obligatoria.
 
 ## Brechas y exclusiones
 
@@ -77,7 +80,9 @@ cotejar y rectificar una ficha sin orden médica, después de que la cuenta est�
 activada o vinculada. El cotejo presencial exige confirmación y motivo; un RUT
 válido se marca verificado solamente después de ese cotejo humano. Los datos
 compartidos de identidad no deben reasignarse a otra persona. Las rectificaciones
-de identidad ya verificada exigen el motivo explícito correspondiente. Cada cotejo
+de identidad ya verificada exigen el motivo explícito correspondiente; el RUT
+verificado no se puede sustituir mediante este editor, ya que los informes
+históricos pertenecen a la cuenta. Cada cotejo
 actualiza la evidencia del vínculo y registra en auditoría 047 el subtipo
 profile_identity_reviewed con responsable, fecha, referencia, motivo y nombres
 de campos cambiados (no sus valores). La consulta de los últimos diez eventos

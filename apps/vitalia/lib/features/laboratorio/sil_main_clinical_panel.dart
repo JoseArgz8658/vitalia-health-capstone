@@ -145,10 +145,13 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
           'El PDF no tiene texto utilizable. Puedes transcribir los valores.',
         'unreadable' =>
           'No se pudo leer el PDF. Puedes transcribir los valores.',
+        'ocr_low_confidence' =>
+          'El escaneo no tiene calidad suficiente para proponer cifras. Coteja el original e ingresa los valores manualmente.',
         _ when _suggestions.isEmpty =>
           'No se encontraron valores con una unidad inequívoca. Completa los campos manualmente.',
-        _ =>
-          'Coteja cada sugerencia con el PDF original. Completa los campos sin sugerencia manualmente.',
+        _ => preview['method'] == 'ocr'
+          ? 'Lectura OCR: comprueba cuidadosamente cada cifra y unidad contra el original. No se ha guardado ningún resultado.'
+          : 'Coteja cada sugerencia con el PDF original. Completa los campos sin sugerencia manualmente.',
       };
     });
   }
