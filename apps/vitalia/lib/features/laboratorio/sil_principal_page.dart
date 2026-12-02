@@ -1250,8 +1250,10 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _requestInviteEmail.text=suggestedEmail;
     }
     _requestPreviewNotice=preview['state']=='text_ready'
-      ?'Datos sugeridos desde el PDF. Coteja identidad y prestaciones antes de aceptar.'
-      :'El PDF no tiene texto legible. Conservamos el archivo, pero los campos se completan manualmente.';
+      ? (preview['method']=='ocr'
+          ? 'Sugerencias de OCR. Coteja cada campo con el PDF antes de aceptar.'
+          : 'Datos sugeridos desde el PDF. Coteja identidad y prestaciones antes de aceptar.')
+      : 'No se obtuvo texto utilizable. Si el PDF original es legible, completa y coteja los campos manualmente.';
     _requestIdentityChecked=false;
     _requestHumanChecked=false;
   }
@@ -1573,7 +1575,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
        !_reviewPdfDownloaded||!_reviewConfirmed){
       throw const AuthFailure('Selecciona el informe y confirma la revisión del informe.');
     }
-    await widget.api.silMainRequest(
+    final response=await widget.api.silMainRequest(
       '/labs/$lab/orders/$orderId/report/publish',
       body:{'operatorReviewConfirmed':true},
     );
@@ -1583,6 +1585,14 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _reviewConfirmed=false;
       _reviewPdfDownloaded=false;
     });
+    final message = switch (response['notification']) {
+      'accepted' => 'Informe publicado. El servidor de correo aceptó el aviso.',
+      'failed' => 'Informe publicado. No se pudo confirmar el envío del aviso.',
+      _ => 'Informe publicado en el portal del paciente.',
+    };
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    }
     await _loadOrders();
     await _loadReviewPage(offset: _reviewOffset);
   }
@@ -3820,14 +3830,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           FilledButton.icon(
             onPressed: _busy || !_reviewConfirmed
                 ? null
-                : () => _execute(() async {
-                    await _publishReport();
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Informe publicado en el portal del paciente.')),
-                      );
-                    }
-                  }, showNotice: false),
+                : () => _execute(() async { await _publishReport(); }, showNotice: false),
             icon: const Icon(Icons.verified_outlined),
             label: const Text('Publicar informe'),
           ),

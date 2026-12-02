@@ -10,10 +10,12 @@ class PerfilPage extends StatefulWidget {
     required this.api,
     required this.onExpired,
     this.isPatient = false,
+    this.silIdentity = false,
   });
   final AuthApi api;
   final VoidCallback onExpired;
   final bool isPatient;
+  final bool silIdentity;
   @override
   State<PerfilPage> createState() => _PerfilPageState();
 }
@@ -192,7 +194,9 @@ class _PerfilPageState extends State<PerfilPage> {
     padding: const EdgeInsets.only(bottom: 18),
     child: TextFormField(
       controller: _fields[key],
-      enabled: !_busy && _loaded && !(key == 'rut' && _verified),
+      enabled: !_busy && _loaded && !(_verified &&
+          (key == 'rut' || (widget.silIdentity &&
+            const {'firstName','additionalNames','firstSurname','secondSurname','birthDate'}.contains(key)))),
       keyboardType: keyboard,
       maxLength: key == 'phone'
           ? 40
@@ -353,7 +357,7 @@ class _PerfilPageState extends State<PerfilPage> {
                   ),
                 ),
               ],
-              if (_loaded && _savedProfile != null && widget.isPatient)
+              if (_loaded && _savedProfile != null && widget.isPatient && !widget.silIdentity)
                 MedidasPanel(
                   api: widget.api,
                   onExpired: widget.onExpired,

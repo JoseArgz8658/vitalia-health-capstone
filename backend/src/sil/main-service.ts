@@ -3,6 +3,8 @@ import {hashPassword} from '../auth/password';
 import {type Pool,type PoolClient} from 'pg';
 import {createSilPatientRecoveryDemo} from './patient-recovery-demo';
 import {readPdfText} from '../pdf/reader';
+import {readOcr} from '../ocr/reader';
+import {normalizeRut} from '../profiles/validation';
 import {suggestMainResults} from './main-results-preview';
 import {suggestMedicalRequestFields} from './medical-request-intake';
 import {suggestReferralIdentity} from './main-referral-identity';
@@ -40,7 +42,14 @@ type AdministrativeAuditFilter={
 };
 type Queryable=Pick<Pool,'query'>;
 
-export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
+export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequestOcr=false} = {}) {
+  async function readRequest(bytes:Buffer){
+    const direct=await readPdfText(bytes);
+    if(direct.status!=='needs_ocr'||!allowRequestOcr)return direct;
+    const recognized=await readOcr(bytes,'pdf',20000);
+    if(recognized.status!=='requires_review'||!recognized.text?.trim())return direct;
+    return {...direct,status:'text_ready' as const,text:recognized.text,method:'ocr' as const};
+  }
   // Reutilizar la lógica educativa validada, pero con consultas SQL propias
   // del SIL principal. No se lee ninguna tabla *_demo.
   const mainOverview=createSilPatientReportOverview(db,undefined,'main');
@@ -746,16 +755,21 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
       return transaction(async tx=>{
         await operator(labId,operatorId,tx);
         const result=await tx.query(
-          `SELECT a.id,a.email,p.first_name AS "givenNames",p.first_surname AS "familyNames"
+          `SELECT a.id,a.email,concat_ws(' ',p.first_name,p.additional_names) AS "givenNames",
+             concat_ws(' ',p.first_surname,p.second_surname) AS "familyNames"
            FROM public.vitalia_sil_main_patients lp
            JOIN public.vitalia_accounts a ON a.id=lp.patient_id
            JOIN public.vitalia_account_roles r
              ON r.account_id=a.id AND r.role_code='paciente' AND r.active
            LEFT JOIN public.vitalia_people p ON p.account_id=a.id
            WHERE lp.lab_id=$1 AND lp.active
-             AND strpos(lower(concat_ws(' ',a.email,p.first_name,p.first_surname)),lower($2))>0
+             AND (strpos(lower(concat_ws(' ',a.email,p.first_name,p.additional_names,
+                  p.first_surname,p.second_surname)),lower($2))>0
+               OR EXISTS (SELECT 1 FROM public.vitalia_person_identifiers ri
+                 WHERE ri.person_id=p.id AND ri.country_code='CL' AND ri.identifier_type='RUT'
+                   AND ri.verification_status='verified' AND ri.normalized_value=$5))
            ORDER BY a.email,a.id LIMIT $3 OFFSET $4`,
-          [labId,search,limit+1,offset]);
+          [labId,search,limit+1,offset,normalizeRut(search)]);
         return {patients:result.rows.slice(0,limit),hasMore:result.rows.length>limit};
       });
     },
@@ -1048,11 +1062,12 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
       if(readingPdf)throw new SilMainConflict();
       readingPdf=true;
       try {
-        const reading=await readPdfText(bytes);
+        const reading=await readRequest(bytes);
         const catalog=await db.query<{code:string;name:string}>(
           'SELECT code,name FROM public.vitalia_sil_exam_catalog WHERE active ORDER BY name');
         return {
           state:reading.status,
+          method: 'method' in reading ? reading.method : 'direct',
           ...suggestMedicalRequestFields(reading.text??'',catalog.rows),
           suggestedPatient:suggestReferralIdentity(reading.text??''),
         };
@@ -1073,7 +1088,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
       let suggestions:Record<string,unknown>;
       let extractionStatus:'text_ready'|'needs_ocr'|'rejected';
       try {
-        const reading=await readPdfText(bytes);
+        const reading=await readRequest(bytes);
         extractionStatus=reading.status;
         const catalog=await db.query<{code:string;name:string}>(
           'SELECT code,name FROM public.vitalia_sil_exam_catalog WHERE active ORDER BY name');
@@ -1379,10 +1394,28 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
       });
     },
 
+    async reportNotificationRecipient(reportId:string){
+      const recipient=await db.query<{email:string}>(
+        `SELECT a.email FROM public.vitalia_sil_main_reports r
+         JOIN public.vitalia_sil_main_orders o
+           ON o.id=r.order_id AND o.lab_id=r.lab_id AND o.patient_id=r.patient_id
+         JOIN public.vitalia_accounts a ON a.id=r.patient_id
+         JOIN public.vitalia_account_roles ar
+           ON ar.account_id=a.id AND ar.role_code='paciente' AND ar.active
+         JOIN public.vitalia_sil_main_patients p
+           ON p.patient_id=a.id AND p.lab_id=r.lab_id AND p.active
+         JOIN public.vitalia_sil_main_laboratories l ON l.id=r.lab_id AND l.active
+         WHERE r.id=$1 AND r.published_at IS NOT NULL AND o.status='report_published'`,
+        [reportId]);
+      return recipient.rows[0]?.email??null;
+    },
+
     async patientProfile(patientId:string){
       const profile=await db.query(
-        `SELECT a.email,p.first_name AS "givenNames",
-           p.first_surname AS "familyNames",
+        `SELECT a.email,concat_ws(' ',p.first_name,p.additional_names) AS "givenNames",
+           concat_ws(' ',p.first_surname,p.second_surname) AS "familyNames",
+           ri.normalized_value AS identifier,
+           coalesce(ri.verification_status='verified',false) AS "identifierVerified",
            p.birth_date::text AS "birthDate",p.phone,
            p.id IS NOT NULL AS "hasProfile",
            coalesce((
@@ -1394,7 +1427,8 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
            ),'[]'::jsonb) AS associations
          FROM public.vitalia_accounts a
          LEFT JOIN public.vitalia_people p ON p.account_id=a.id
-         LEFT JOIN public.vitalia_patient_profiles pr ON pr.person_id=p.id
+         LEFT JOIN public.vitalia_person_identifiers ri ON ri.person_id=p.id
+           AND ri.country_code='CL' AND ri.identifier_type='RUT'
          WHERE a.id=$1 AND a.role_code='paciente'`,[patientId]);
       if(!profile.rows.length)throw new SilMainNotFound();
       return {profile:profile.rows[0]};

@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Preflight','Preparar','ActualizarAplicacion','Iniciar','Verificar','Credenciales','PersonalizarCredenciales','Documentos','Detener','ReemplazarEscenario')]
+    [ValidateSet('Preflight','Preparar','ActualizarAplicacion','Iniciar','PrepararIA','Verificar','Credenciales','PersonalizarCredenciales','Documentos','Detener','ReemplazarEscenario')]
     [string]$Accion = 'Preflight',
     [string]$FlutterCommand = 'flutter',
     [string]$CorreoAdministrador,
@@ -28,6 +28,7 @@ $state = Join-Path $env:LOCALAPPDATA 'Vitalia\Evaluacion047'
 $vault = Join-Path $state 'clave.dpapi'
 $accessVault = Join-Path $state 'accesos.dpapi'
 $web = Join-Path $state 'web'
+$localModelMarker = Join-Path $state 'ollama.activo'
 $compose = @('compose','--project-directory',$root,'--project-name',$project,
     '--env-file',(Join-Path $PSScriptRoot 'evaluacion-047.env'),
     '-f',(Join-Path $root 'compose.evaluacion-047.yaml'))
@@ -104,7 +105,7 @@ try {
     $sha.Dispose()
     $hmac.Dispose()
 }
-$runtime = @{ VITALIA_047_INSTANCE = $instance; VITALIA_047_PASSWORD = $password; VITALIA_047_WEB = $web }
+$runtime = @{ VITALIA_047_INSTANCE = $instance; VITALIA_047_PASSWORD = $password; VITALIA_047_WEB = $web; VITALIA_047_OLLAMA = $(if (Test-Path -LiteralPath $localModelMarker -PathType Leaf) { "YES" } else { "NO" }) }
 $saved = @{}
 try {
     foreach ($name in $runtime.Keys) {
@@ -127,6 +128,9 @@ try {
 
     if ($Accion -eq 'Detener') {
         Invoke-VitaliaDocker ($compose + @('stop','web','api','postgres'))
+        if (@($existing | Where-Object { $_.Config.Labels.'com.docker.compose.service' -eq 'ollama' }).Count -gt 0) {
+            Invoke-VitaliaDocker ($compose + @('--profile','ia','stop','ollama'))
+        }
         return
     }
     $ownedWeb = @($existing | Where-Object {
@@ -278,10 +282,29 @@ try {
         Invoke-VitaliaDocker ($compose + @('up','-d','--wait','--wait-timeout','120','api','web'))
     }
 
+    if ($Accion -eq 'PrepararIA') {
+        Assert-VitaliaEvaluationResume $hasVolume $web
+        $null = Invoke-VitaliaPrepare '--status'
+        Invoke-VitaliaDocker ($compose + @('--profile','ia','up','-d','--no-deps','ollama'))
+        Invoke-VitaliaDocker ($compose + @('--profile','ia','exec','-T','ollama','ollama','pull','qwen3:4b-instruct'))
+        $env:VITALIA_047_OLLAMA = 'YES'
+        Invoke-VitaliaDocker ($compose + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','api','web'))
+        Set-Content -LiteralPath $localModelMarker -Value 'YES'
+        Write-Host 'Ollama local preparado. En el portal, una respuesta generativa admitida indica Modelo de IA local.'
+        return
+    }
+
     if ($Accion -eq 'Iniciar') {
         Assert-VitaliaEvaluationResume $hasVolume $web
         Invoke-VitaliaDocker ($compose + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','postgres'))
         $null = Invoke-VitaliaPrepare '--status'
+        if ($env:VITALIA_047_OLLAMA -eq 'YES') {
+            try {
+                Invoke-VitaliaDocker ($compose + @('--profile','ia','up','-d','--no-deps','--pull','never','ollama'))
+            } catch {
+                Write-Warning 'Ollama no inició. Vitalia continúa con la orientación de catálogo.'
+            }
+        }
         Invoke-VitaliaDocker ($compose + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','api','web'))
         Write-Host 'Vitalia disponible en http://127.0.0.1:5173.'
         return

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../core/auth_api.dart';
 import '../../core/tema_vitalia.dart';
 import '../documentos_reales/guardar_documento.dart';
+import '../perfil/perfil_page.dart';
 import 'clave_recuperacion_sil_dialog.dart';
 import 'resumen_informes_sil_page.dart';
 import 'sil_workspace.dart';
@@ -226,6 +227,15 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
     );
   }
 
+  Future<void> _editIdentity() async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => PerfilPage(api: widget.api, onExpired: widget.onExpired,
+        isPatient: true, silIdentity: true),
+    ));
+    if (!mounted || !widget.api.hasSession) return;
+    setState(() => _profileRequest = widget.api.silRequest('/patient/profile'));
+  }
+
   void _openProfile() {
     final request = _profileRequest;
     showDialog<void>(
@@ -359,7 +369,10 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
                                 const SizedBox(height: 10),
                                 _profileField(
                                   Icons.badge_outlined,
-                                  'Identificador DEMO',
+                                  _mainSil
+                                      ? (profile?['identifierVerified'] == true
+                                          ? 'RUT verificado' : 'RUT declarado')
+                                      : 'Identificador de evaluación',
                                   identifier,
                                 ),
                               ],
@@ -429,6 +442,15 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
                             spacing: 8,
                             runSpacing: 7,
                             children: [
+                              if (_mainSil && !expired)
+                                TextButton.icon(
+                                  onPressed: () {
+                                    Navigator.pop(dialogContext);
+                                    _editIdentity();
+                                  },
+                                  icon: const Icon(Icons.edit_outlined),
+                                  label: const Text('Completar o editar ficha'),
+                                ),
                               if (!expired)
                                 OutlinedButton.icon(
                                   onPressed: () {

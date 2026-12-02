@@ -39,6 +39,16 @@ services:
     environment: *database
     entrypoint: [node, dist/database/evaluation-047.js]
     command: [--prepare]
+  ollama:
+    image: ollama/ollama:0.40.0
+    profiles: [ia]
+    labels: *evaluation
+    environment:
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes:
+      - ollama_evaluacion_047:/root/.ollama
   api:
     <<: *backend
     environment:
@@ -47,7 +57,9 @@ services:
       PORT: "3000"
       VITALIA_047_REGISTRATION_EMAIL_ALLOWLIST: ${VITALIA_047_REGISTRATION_EMAIL_ALLOWLIST:-}
       VITALIA_EVALUATION_047: "YES"
-      VITALIA_RECOVERY_PROVIDER: ${VITALIA_RECOVERY_PROVIDER:-resend}
+      VITALIA_047_OLLAMA: ${VITALIA_047_OLLAMA:-NO}
+      VITALIA_SIL_REQUEST_OCR: ${VITALIA_SIL_REQUEST_OCR:-YES}
+      VITALIA_RECOVERY_PROVIDER: ${VITALIA_RECOVERY_PROVIDER:-gmail}
       VITALIA_RECOVERY_GMAIL_USER: ${VITALIA_RECOVERY_GMAIL_USER:-}
       VITALIA_RECOVERY_GMAIL_APP_PASSWORD: ${VITALIA_RECOVERY_GMAIL_APP_PASSWORD:-}
       VITALIA_RECOVERY_SIGNING_KEY: ${VITALIA_RECOVERY_SIGNING_KEY:-}
@@ -94,4 +106,7 @@ services:
 volumes:
   postgres_evaluacion_047:
     name: vitalia-evaluacion-047-postgres-data
+    labels: *evaluation
+  ollama_evaluacion_047:
+    name: vitalia-evaluacion-047-ollama-data
     labels: *evaluation

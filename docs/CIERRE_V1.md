@@ -1,0 +1,82 @@
+# Vitalia Health v1.0.0 · Candidato de cierre
+
+Fecha de revisión: 2 de diciembre de 2026. Base de trabajo: `develop` en
+`bc7aef5`. La [matriz de evidencias](evidencias/matriz_evidencias.csv) conserva
+las ejecuciones históricas. Las columnas de v1 describen el alcance actual y la
+evidencia aún necesaria.
+
+## Actualización en Windows
+
+Desde un checkout del commit aprobado, con Docker Desktop iniciado:
+
+```powershell
+.\deploy\evaluacion-047.ps1 -Accion Preflight
+.\deploy\evaluacion-047.ps1 -Accion ActualizarAplicacion
+.\deploy\evaluacion-047.ps1 -Accion Verificar
+Start-Process msedge 'http://127.0.0.1:5173'
+```
+
+**ActualizarAplicacion** actualiza frontend y API sobre la instancia dedicada
+existente. Estos cambios no incorporan migraciones. Mantén el mismo usuario de
+Windows, la clave DPAPI y el volumen PostgreSQL 047.
+[Instalación y recuperación del entorno anterior](PRESENTACION_WINDOWS_047.md).
+
+## Ensayo por rol
+
+1. **Administración.** Abre `/#/administracion`. Revisa el laboratorio, sus sedes
+   y el alcance de un operador. Cambia un permiso en la evaluación y revisa la
+   auditoría administrativa.
+2. **Paciente.** En **Mi cuenta → Mi perfil → Completar o editar ficha**, guarda
+   nombres, apellidos, fecha de nacimiento y contacto aun sin orden. El RUT
+   declarado no acredita identidad. El editor bloquea cambios de identidad si
+   el RUT ya está verificado. El correo de acceso se conserva separado.
+3. **Operador.** Abre `/#/laboratorio`. Usa un código de vinculación o una
+   invitación tras el cotejo. Recibe la solicitud, revisa las propuestas del
+   extractor y selecciona el paciente. Registra la orden, adjunta un informe
+   autorizado, revisa el original y publica. El directorio busca por nombres
+   completos, correo y RUT exacto verificado en el laboratorio activo.
+4. **Paciente.** Abre **Mis informes**. Filtra, descarga y compara. Abre
+   **Entender mis resultados** y distingue la fuente de la respuesta. Reinicia
+   la evaluación y verifica que el informe y su evento de auditoría persistan.
+
+## Correo, IA y documentos
+
+- Gmail es el proveedor predeterminado de Compose 047. Conserva las variables
+  de Gmail SMTP ya configuradas en el equipo. El aviso de publicación usa el
+  correo de la cuenta activa vinculada y, en 047, solo los destinatarios
+  incluidos explícitamente en `VITALIA_047_REGISTRATION_EMAIL_ALLOWLIST`. El
+  aviso se intenta después de confirmar la publicación y carece de datos
+  clínicos, adjuntos o enlaces. «Aceptado» indica que SMTP aceptó el mensaje.
+  El fallo SMTP se informa al operador sin revertir la publicación. El
+  intento es único por publicación y carece de cola duradera y reintento.
+  [Registro verificado](SIL_REGISTRO_VERIFICADO.md).
+- Con Vitalia ya iniciada, ejecuta **PrepararIA** desde el instalador 047.
+  Descarga `qwen3:4b-instruct` en un volumen propio de Ollama y reinicia los
+  servicios web/API para habilitarlo. La API de Ollama queda en la red de
+  Compose. Usa «Explícame qué se mide aquí como si fuera mi primer examen»
+  en un informe con glicemia y HbA1c y registra la fuente mostrada. Las
+  respuestas de catálogo se mantienen y el modelo carece de acceso al PDF y
+  a las cifras. La inferencia y el tiempo de respuesta requieren comprobación
+  en el equipo real. El procedimiento web local funciona en el puerto 5173.
+- La prelectura usa OCR local ante un PDF sin capa de texto y conserva los
+  límites de tamaño, páginas y tiempo. Una sugerencia OCR debe cotejarse
+  con el original. Si se agota el tiempo o no se obtiene texto utilizable,
+  permanece el ingreso manual con cotejo obligatorio. El OCR nuevo cubre
+  solicitudes y derivaciones pendientes. La prelectura de cifras y resultados
+  sigue utilizando texto del PDF como en la versión anterior.
+
+## Brechas y exclusiones
+
+La ficha se guarda en el esquema 047 con control de versión. Quedan pendientes
+la auditoría por campo, la edición supervisada desde admisión y el flujo para
+que el laboratorio certifique o rectifique formalmente los datos declarados.
+Confirmar la asociación al laboratorio y verificar un RUT son acciones distintas.
+
+El rol de aplicación de Docker necesita revisión de privilegios y separación
+del propietario. El aviso por correo aún requiere un ensayo Gmail de extremo a
+extremo con una bandeja autorizada. La inferencia real, el rendimiento bajo carga
+y el uso con dispositivos físicos también requieren validaciones propias.
+
+La autorización de un informe se coteja externamente. Firma criptográfica,
+Google Maps, Tailscale como requisito de presentación, campañas, rol Validador
+y conexión directa con analizadores permanecen fuera del alcance del candidato.

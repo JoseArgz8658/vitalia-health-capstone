@@ -1,7 +1,7 @@
 import {fork} from 'node:child_process';
 import {join} from 'node:path';
 import {imageDimensions,OCR_LIMITS,type OcrResult} from './contract';
-export async function readOcr(input:Uint8Array,source:OcrResult['source']):Promise<OcrResult>{
+export async function readOcr(input:Uint8Array,source:OcrResult['source'],timeoutMs:number=OCR_LIMITS.timeoutMs):Promise<OcrResult>{
  const reject=(code:string,message:string):OcrResult=>({status:'rejected',source,text:null,pages:[],incidents:[{code,message}],approved:false});
  if(!['png','jpeg','pdf'].includes(source))throw new Error('Formato OCR no admitido.');
  if(!(input instanceof Uint8Array)||!input.length||input.byteLength>OCR_LIMITS.bytes)return reject('invalid_size','Documento vacío o mayor de 10 MiB.');
@@ -19,7 +19,7 @@ export async function readOcr(input:Uint8Array,source:OcrResult['source']):Promi
   const child=fork(join(__dirname,'reader-process.js'),[],{serialization:'advanced',stdio:['ignore','ignore','ignore','ipc'],execArgv:['--max-old-space-size=256']});
   let settled=false,result:OcrResult|null=null;
   const finish=(value:OcrResult)=>{if(settled)return;settled=true;clearTimeout(timer);resolve(value);};
-  const timer=setTimeout(()=>{child.kill();finish(reject('ocr_timeout','OCR excedió 60 segundos.'));},OCR_LIMITS.timeoutMs);
+  const timer=setTimeout(()=>{child.kill();finish(reject('ocr_timeout','Se agotó el tiempo disponible para OCR.'));},Math.min(OCR_LIMITS.timeoutMs,timeoutMs));
   child.once('message',(message:OcrResult)=>{result=message;});
   child.once('error',()=>{child.kill();finish(reject('ocr_error','No se pudo iniciar el OCR.'));});
   child.once('close',(code,signal)=>finish(code===0&&!signal&&result?result:reject('ocr_error','El proceso OCR terminó de forma anormal.')));

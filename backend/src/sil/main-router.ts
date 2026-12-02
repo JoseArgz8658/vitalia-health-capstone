@@ -1,3 +1,4 @@
+import {sendPublicationNotice} from './publication-notice';
 import {randomUUID} from 'node:crypto';
 import {readEmailRecoveryConfig,deliverableRecoveryAddress,sendPatientEmail} from './patient-email-recovery';
 
@@ -80,7 +81,7 @@ const labPath=async(req:express.Request,res:express.Response,next:express.NextFu
  * Todos los recursos de operador se limitan por labId y pertenencia activa.
  */
 export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
-  main:SilMainServices) {
+  main:SilMainServices, notifyPublication=sendPublicationNotice) {
   const router=Router();
   const allowOperatorActivation=createAccountAwareAttemptLimiter();
   // Activación pública solo con invitación de 256 bits ya emitida por admin.
@@ -768,9 +769,16 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
       if(!data.success){
         res.status(400).json({error:{code:'INVALID_PUBLICATION'}});return;
       }
-      res.status(201).json(await main.publishReport(
-        req.params.labId as string,req.params.orderId as string,
-        res.locals.account.id));
+      const published=await main.publishReport(
+        req.params.labId as string,req.params.orderId as string,res.locals.account.id);
+      // Solo la transacción ganadora llega al correo. El fallo SMTP no revierte
+      // la publicación y un reintento HTTP no vuelve a enviar el aviso.
+      let notification:'accepted'|'failed'|'skipped'='failed';
+      try {
+        notification=await notifyPublication(
+          ()=>main.reportNotificationRecipient(published.publication.reportId));
+      } catch { /* La publicación ya está confirmada en PostgreSQL. */ }
+      res.status(201).json({...published,notification});
     });
 
   router.post('/patient/reports/overview',patient,async(req,res)=>{
