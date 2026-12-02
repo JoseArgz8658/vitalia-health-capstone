@@ -4,6 +4,42 @@ const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {registerInEdge} = require('./evaluation-047-registration.cjs');
 const dockerRoot = 'http://127.0.0.1:5173';
+const {evaluationAccessAccounts}=require('../dist/database/seed-sil-demo');
+
+async function verifySeedLogins(root, credentials){
+  const entries=[
+    ...evaluationAccessAccounts.operators.map(item=>({
+      ...item,mode:'operador_laboratorio',password:credentials.operador.password,
+    })),
+    ...evaluationAccessAccounts.patients.map(item=>({
+      ...item,mode:'paciente',password:credentials.paciente.password,
+    })),
+  ];
+  assert.equal(evaluationAccessAccounts.operators.length,7);
+  assert.equal(evaluationAccessAccounts.patients.length,20);
+  for(const entry of entries){
+    const login=await fetch(root+'/api/auth/login',{
+      method:'POST',signal:AbortSignal.timeout(15000),
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({mode:entry.mode,email:entry.email,password:entry.password}),
+    });
+    assert.equal(login.status,200,'Inicio de sesión sintético '+entry.mode);
+    const session=await login.json();
+    assert.equal(session.user.role,entry.mode);
+    const resource=entry.mode==='paciente'?'/api/sil/main/patient/profile':'/api/sil/main/labs';
+    const response=await fetch(root+resource,{
+      signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+session.token},
+    });
+    assert.equal(response.status,200,'Acceso autorizado '+entry.mode);
+    const data=await response.json();
+    const associations=entry.mode==='paciente'
+      ?data.profile.associations.map(item=>item.laboratory)
+      :data.laboratories.map(item=>item.displayName);
+    assert.deepEqual(associations,[entry.laboratory], 'Asociación a laboratorio de la cuenta de evaluación');
+  }
+  console.log('Evaluación 047: acceso real y laboratorio asociado verificados para 7 operadores y 20 pacientes.');
+}
+
 
 async function postanalyticalJourney(root, sessions, credentials, fixtures, newSession) {
   const sil='/api/sil/main';
@@ -265,6 +301,7 @@ async function main(){
         await page.close();
       }
     }
+    await verifySeedLogins(root,credentials);
     const registered=await registerInEdge(browser,registrationEmail,nativeRoot);
     const published = await postanalyticalJourney(root,sessions,credentials,fixtures,registered);
     await require('./evaluation-047-native-journey.cjs').verifyAdministration(root, sessions, createdLab);
