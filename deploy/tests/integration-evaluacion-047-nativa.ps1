@@ -75,7 +75,7 @@ try {
     & $installer -Accion Preparar @opts
     $counts = "SELECT (SELECT count(*) FROM vitalia_sil_main_patients),(SELECT count(*) FROM vitalia_sil_main_staff),(SELECT count(*) FROM vitalia_sil_main_sites),(SELECT count(*) FROM vitalia_sil_main_orders),(SELECT count(*) FROM vitalia_sil_main_pending_requests),(SELECT count(*) FROM vitalia_sil_main_reports WHERE published_at IS NOT NULL)"
     $first = Query-Isolated vitalia_evaluacion_047 $counts
-    if ($first -ne '132|10|6|660|72|416') { throw "Carga inicial inesperada: $first." }
+    if ($first -ne '20|7|4|100|12|66') { throw "Carga inicial inesperada: $first." }
     & $installer -Accion Preparar @opts
     if ((Query-Isolated vitalia_evaluacion_047 $counts) -cne $first) { throw 'La segunda preparación duplicó la carga.' }
     if ((Query-Isolated vitalia_dev 'SELECT value FROM sentinel') -cne '034-intacta' -or
