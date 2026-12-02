@@ -978,7 +978,19 @@ async function main() {
     assert.equal(northAudit.events.filter(event=>event.action==='operator_invited').length,2);
     assert.equal(northAudit.events.filter(event=>event.action==='operator_invitation_revoked').length,1);
     assert.ok(northAudit.events.every(event=>Object.keys(event).sort().join(',')===
-      'action,actorEmail,createdAt,id'));
+      'action,actorEmail,createdAt,id,reviewEnabled,targetKind,targetLabel'));
+    const filtered=await (await call('admin','GET',auditPath+
+      '?action=operator_invited&actor='+encodeURIComponent(credentials.admin.email)+'&days=30&limit=1',200)).json();
+    assert.equal(filtered.events.length,1);
+    assert.equal(filtered.hasMore,true);
+    assert.equal(filtered.events[0].action,'operator_invited');
+    assert.equal(filtered.events[0].actorEmail,credentials.admin.email);
+    assert.equal(filtered.events[0].targetKind,'operator');
+    assert.ok(filtered.events[0].targetLabel.includes('@'));
+    const absent=await (await call('admin','GET',auditPath+'?actor=no-such-auditor',200)).json();
+    assert.deepEqual(absent.events,[]);
+    await call('admin','GET',auditPath+'?action=patient_activated',400);
+    await call('admin','GET',auditPath+'?days=999',400);
     const southAudit=await (await call('admin','GET',otherLab+'/administrative-audit',200)).json();
     assert.ok(southAudit.events.every(event=>event.action!=='operator_invited'));
     await call('patient','GET',auditPath,403);
