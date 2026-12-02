@@ -2183,7 +2183,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           title: Text(invitations ? 'Invitaciones de operadores' : 'Auditoría administrativa'),
           scrollable: true,
           content: SizedBox(
-            width: 550,
+            width: 630,
             child: FutureBuilder<Map<String, dynamic>>(
               future: page,
               builder: (context, snapshot) {
@@ -2207,28 +2207,60 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                 }
                 final data = snapshot.data!;
                 final rows = (data[collection] as List).cast<Map>();
-                final dates = MaterialLocalizations.of(context);
                 String date(Object? value) {
                   final parsed = DateTime.tryParse(value?.toString() ?? '');
                   if (parsed == null) return '—';
                   final local = parsed.toLocal();
-                  return '${dates.formatShortDate(local)} '
-                      '${dates.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
+                  String two(int value) => value.toString().padLeft(2, '0');
+                  return '${two(local.day)}/${two(local.month)}/${local.year}'
+                      ' · ${two(local.hour)}:${two(local.minute)}';
                 }
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          '${rows.length} registros · Página ${offset ~/ size + 1}',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                      ),
+                    ),
                     if (rows.isEmpty) const Text('No hay registros en esta página.'),
                     for (final row in rows)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(invitations
-                            ? row['email'] as String
-                            : _adminHistoryLabel(row['action'] as String)),
-                        subtitle: Text(invitations
-                            ? '${_adminHistoryLabel(row['status'] as String)} · Vence ${date(row['expiresAt'])}'
-                            : '${row['actorEmail']} · ${date(row['createdAt'])}'),
-                        trailing: invitations && row['status'] == 'pending'
+                      Card(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                          leading: CircleAvatar(
+                            backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+                            child: Icon(
+                              invitations ? Icons.mark_email_read_outlined
+                                  : Icons.history_toggle_off_outlined,
+                              color: Theme.of(context).colorScheme.onPrimaryContainer,
+                            ),
+                          ),
+                          title: Text(invitations
+                              ? row['email'] as String
+                              : _adminHistoryLabel(row['action'] as String),
+                              style: const TextStyle(fontWeight: FontWeight.w700)),
+                          subtitle: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const SizedBox(height: 5),
+                              if (invitations)
+                                Text('${_adminHistoryLabel(row['status'] as String)}'
+                                    ' · Vence ${date(row['expiresAt'])}')
+                              else ...[
+                                Text('Responsable: ${row['actorEmail'] ?? '—'}'),
+                                const SizedBox(height: 3),
+                                Text('Fecha: ${date(row['createdAt'])}'),
+                              ],
+                            ],
+                          ),
+                          trailing: invitations && row['status'] == 'pending'
                             ? TextButton(
                                 onPressed: () async {
                                   final confirmed = await showDialog<bool>(
@@ -2261,6 +2293,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                                 child: const Text('Revocar'),
                               )
                             : null,
+                        ),
                       ),
                     if (offset > 0 || data['hasMore'] == true)
                       Wrap(
