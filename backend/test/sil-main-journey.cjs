@@ -1246,11 +1246,24 @@ async function main() {
 
     const inviteEmail='patient-invited@example.invalid';
     const inviteInput={email:inviteEmail,identityReference:'verificacion-ficticia-invitacion',identityConfirmed:true};
+    const invitationStatus=base+'/patient-invitations/status?email='+encodeURIComponent(inviteEmail);
+    assert.equal((await (await call('uploader','GET',invitationStatus,200)).json()).status,'not_found');
+    await call('admin','GET',invitationStatus,403);
+    await call('patient','GET',invitationStatus,403);
+    const autoInviteInput={email:inviteEmail,identityMethod:'in_person_document',identityConfirmed:true};
+    const admission=await (await call('uploader','POST',base+'/patient-invitations',201,{json:autoInviteInput})).json();
+    assert.match(admission.identityReference,/^ADM-PRESENCIAL-[a-f0-9-]{36}$/);
+    assert.equal((await (await call('uploader','GET',invitationStatus,200)).json()).status,'pending');
+    const admitted=await db.query(
+      'SELECT identity_reference FROM public.vitalia_sil_main_patient_invites WHERE lab_id=$1 AND email=$2',
+      [base.slice(6),inviteEmail]);
+    assert.equal(admitted.rows[0].identity_reference,admission.identityReference);
     const oldInvite=await (await call('uploader','POST',base+'/patient-invitations',201,{json:inviteInput})).json();
     const invite=await (await call('uploader','POST',base+'/patient-invitations',201,{json:inviteInput})).json();
     await api('POST','/api/sil/main/patients/activate',403,{json:{email:inviteEmail,code:oldInvite.code,password}});
     const activation={email:inviteEmail,code:invite.code,password};
     await api('POST','/api/sil/main/patients/activate',201,{json:activation});
+    assert.equal((await (await call('uploader','GET',invitationStatus,200)).json()).status,'active');
     await call('uploader','POST',base+'/patient-invitations',409,{json:inviteInput});
     await api('POST','/api/sil/main/patients/activate',403,{json:activation});
     const invited=await (await api('POST','/api/auth/login',200,{json:{
