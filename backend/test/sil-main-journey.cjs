@@ -1249,7 +1249,8 @@ async function main() {
     const invitationStatus=base+'/patient-invitations/status?email='+encodeURIComponent(inviteEmail);
     assert.equal((await (await call('uploader','GET',invitationStatus,200)).json()).status,'not_found');
     await call('admin','GET',invitationStatus,403);
-    await call('patient','GET',invitationStatus,403);
+    // La sesión del paciente de ensayo ya fue cerrada en el recorrido anterior.
+    await call('patient','GET',invitationStatus,401);
     const autoInviteInput={email:inviteEmail,identityMethod:'in_person_document',identityConfirmed:true};
     const admission=await (await call('uploader','POST',base+'/patient-invitations',201,{json:autoInviteInput})).json();
     assert.match(admission.identityReference,/^ADM-PRESENCIAL-[a-f0-9-]{36}$/);
@@ -1269,6 +1270,7 @@ async function main() {
     const invited=await (await api('POST','/api/auth/login',200,{json:{
       mode:'paciente',email:inviteEmail,password,
     }})).json();
+    await api('GET','/api/sil/main'+invitationStatus,403,{token:invited.token});
     const recovery=await (await api('POST','/api/sil/main/patient/recovery/key',201,{
       token:invited.token,json:{currentPassword:password},
     })).json();
