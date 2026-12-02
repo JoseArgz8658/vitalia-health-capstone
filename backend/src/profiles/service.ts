@@ -31,7 +31,7 @@ function translate(error:unknown):never{
  if(code==='42501'||code==='42P01')throw new ProfileError(503,'PROFILE_UNAVAILABLE');
  throw error;
 }
-export function createProfileService(db:DocumentDatabase,{protectVerifiedIdentity=false}={}){return {
+export function createProfileService(db:DocumentDatabase,{protectVerifiedIdentity=false,auditPatientChanges=false}={}){return {
  ...createMeasurementService(db),
  territories:createTerritoryService(db),
  async get(account:AccountSummary){allowed(account);try{return await db.transaction(tx=>read(tx,account));}catch(e){translate(e);}},
@@ -45,7 +45,7 @@ export function createProfileService(db:DocumentDatabase,{protectVerifiedIdentit
    if(owner.rows.length!==1)throw new ProfileError(401,'UNAUTHORIZED');
    const current=(await tx.query<Person>(
     `SELECT id,updated_at::text AS revision,first_name,additional_names,first_surname,
-      second_surname,birth_date::text FROM public.vitalia_people WHERE account_id=$1`,[account.id])).rows[0];
+      second_surname,birth_date::text,phone,preferred_commune_code FROM public.vitalia_people WHERE account_id=$1`,[account.id])).rows[0];
    if((current?.revision??null)!==value.revision)throw new ProfileError(409,'PROFILE_CONFLICT');
    const id=current?.id??randomUUID();
    const existing=current?(await tx.query<Identifier>(`SELECT id,normalized_value,verification_status FROM public.vitalia_person_identifiers
@@ -66,6 +66,18 @@ export function createProfileService(db:DocumentDatabase,{protectVerifiedIdentit
     WHERE id=$1 AND verification_status='not_verified'`,[existing.id,value.rut]);
    if(account.role==='paciente')await tx.query('INSERT INTO public.vitalia_patient_profiles(person_id) VALUES($1) ON CONFLICT DO NOTHING',[id]);
    else await tx.query('INSERT INTO public.vitalia_professional_profiles(person_id) VALUES($1) ON CONFLICT DO NOTHING',[id]);
+   if(auditPatientChanges&&account.role==='paciente'){
+    const previous={
+      firstName:current?.first_name??null,additionalNames:current?.additional_names??null,
+      firstSurname:current?.first_surname??null,secondSurname:current?.second_surname??null,
+      birthDate:current?.birth_date??null,phone:current?.phone??null,
+      preferredCommuneCode:current?.preferred_commune_code??null,rut:existing?.normalized_value??null,
+    };
+    const fields=(Object.keys(previous) as (keyof typeof previous)[]).filter(field=>previous[field]!==value[field]);
+    if(fields.length)await tx.query(`INSERT INTO public.vitalia_sil_main_patient_profile_audit
+      (id,patient_id,action,changed_fields) VALUES($1,$2,$3,$4)`,
+      [randomUUID(),account.id,current?'updated':'created',fields]);
+   }
    return read(tx,account);
   });}catch(e){translate(e);}
  }
