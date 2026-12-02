@@ -156,6 +156,8 @@ async function main(): Promise<void> {
     const silMain = createSilMainService(database,{
       allowLocalModel:!evaluation||(!native&&process.env.VITALIA_047_OLLAMA==='YES'),
       allowRequestOcr:process.env.VITALIA_SIL_REQUEST_OCR==='YES',
+      // Solo se habilitará tras migración aprobada; 047 sigue sin esta capacidad.
+      allowPreadmission:process.env.VITALIA_SIL_PREADMISSION==='YES',
     });
     if (evaluation && !native) {
       if (process.env.VITALIA_RUNTIME !== 'container' ||

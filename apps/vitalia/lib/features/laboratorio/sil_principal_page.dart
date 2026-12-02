@@ -627,8 +627,11 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     _execute(() => _loadOrderPage(offset: 0), showNotice: false);
   }
 
+  bool _preadmissionEnabled = false;
+
   void _resetLab(String? value) {
     _labId = value;
+    _preadmissionEnabled = false;
     _operatorSites = [];
     _orderSite = '';
     _reviewSite = '';
@@ -2787,6 +2790,14 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     'Nueva admisión',
     'Para personas sin cuenta. No necesitas una orden médica; la persona activará su acceso y creará su contraseña.',
     Icons.person_add_alt_1_outlined, [
+      if (_preadmissionEnabled) ...[
+        FilledButton.tonalIcon(
+          onPressed: _busy ? null : _openPreadmissions,
+          icon: const Icon(Icons.contact_page_outlined),
+          label: const Text('Registrar ficha antes de la activación'),
+        ),
+        const SizedBox(height: 12),
+      ],
       _field(_invitedPatientEmail, 'Correo electrónico del paciente',
           onChanged: (_) => setState(() {
             _verifiedPatient = false;
@@ -2840,6 +2851,19 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
 
     ],
   );
+
+  Future<void> _openPreadmissions() async {
+    final lab = _labId;
+    if (lab == null || _busy || !_preadmissionEnabled) return;
+    await _execute(() async {
+      if (!mounted || _labId != lab) return;
+      await showDialog<void>(
+        context: context, barrierDismissible: false,
+        builder: (_) => _PreadmissionDialog(api: widget.api, lab: lab, onExpired: widget.onExpired),
+      );
+      if (mounted && _labId == lab) await _loadPatients(offset: 0);
+    }, showNotice: false);
+  }
 
   Widget _newOrder() => _section(
     'Crear orden sin derivación PDF',
@@ -3870,6 +3894,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _patientOffset = offset;
       _activePatientSearch = term;
       _morePatients = data['hasMore'] == true;
+      _preadmissionEnabled = data['preadmissionEnabled'] == true;
     });
   }
 
@@ -4820,4 +4845,130 @@ class _AdmissionProfileDialogState extends State<_AdmissionProfileDialog> {
       ],
     ));
   }
+}
+
+
+class _PreadmissionDialog extends StatefulWidget {
+  const _PreadmissionDialog({required this.api,required this.lab,required this.onExpired});
+  final AuthApi api;
+  final String lab;
+  final VoidCallback onExpired;
+  @override
+  State<_PreadmissionDialog> createState() => _PreadmissionDialogState();
+}
+
+class _PreadmissionDialogState extends State<_PreadmissionDialog> {
+  final _form = GlobalKey<FormState>();
+  static const _labels = {
+    'email':'Correo electrónico','firstName':'Primer nombre','additionalNames':'Otros nombres',
+    'firstSurname':'Primer apellido','secondSurname':'Segundo apellido',
+    'birthDate':'Fecha de nacimiento (AAAA-MM-DD)','rut':'RUT (si corresponde)','phone':'Teléfono',
+  };
+  final _fields = {for (final key in _labels.keys) key: TextEditingController()};
+  bool _busy = true, _confirmed = false;
+  String? _message;
+  List<Map> _pending = [];
+  String get _path => '/labs/${widget.lab}/preadmissions';
+  @override
+  void initState() { super.initState(); _load(); }
+  @override
+  void dispose() {
+    for (final controller in _fields.values) { controller.dispose(); }
+    super.dispose();
+  }
+  Future<void> _refresh() async {
+    final result = await widget.api.silMainRequest(_path);
+    if (mounted) setState(() => _pending = (result['admissions'] as List).whereType<Map>().toList());
+  }
+  Future<void> _load() async {
+    try { await _refresh(); }
+    on AuthFailure catch (error) { _handle(error); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+  void _handle(AuthFailure error) {
+    if (!mounted) return;
+    if (error.status == 401) { Navigator.pop(context); widget.onExpired(); return; }
+    setState(() => _message = error.status == 409
+      ? 'Existe una ficha, cuenta o RUT asociado, o cambió el estado. Revisa las admisiones pendientes.'
+      : error.message);
+  }
+  Future<void> _save() async {
+    if (_busy || !_confirmed || !_form.currentState!.validate()) return;
+    setState(() { _busy = true; _message = null; });
+    try {
+      final result = await widget.api.silMainRequest(_path, body: {
+        'email':_fields['email']!.text.trim().toLowerCase(),
+        'identityConfirmed':true,
+        'profile': {for (final entry in _fields.entries.where((e) => e.key != 'email'))
+          entry.key:entry.value.text.trim().isEmpty ? null : entry.value.text.trim()},
+      });
+      if (!mounted) return;
+      for (final controller in _fields.values) { controller.clear(); }
+      setState(() {
+        _confirmed = false;
+        _message = result['delivery'] == 'accepted'
+          ? 'Ficha registrada. Gmail aceptó la invitación; el código se envió únicamente al paciente.'
+          : 'Ficha pendiente, pero no se confirmó el envío. Cancela la admisión y vuelve a registrarla cuando el correo esté disponible.';
+      });
+      await _refresh();
+    } on AuthFailure catch (error) { _handle(error); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+  Future<void> _cancel(Map row) async {
+    final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Cancelar admisión'),
+      content: const Text('Se invalidará la invitación y se retirarán los datos personales pendientes.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx,false), child: const Text('Volver')),
+        FilledButton(onPressed: () => Navigator.pop(ctx,true), child: const Text('Cancelar admisión')),
+      ],
+    ));
+    if (!mounted || confirm != true || _busy) return;
+    setState(() { _busy = true; _message = null; });
+    try {
+      await widget.api.silMainRequest('$_path/${row['id']}/cancel',body:{});
+      await _refresh();
+      if (mounted) setState(() => _message = 'Admisión cancelada e invitación invalidada.');
+    } on AuthFailure catch (error) { _handle(error); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+  @override
+  Widget build(BuildContext context) => PopScope(canPop: !_busy, child: AlertDialog(
+    scrollable: true, title: const Text('Admisión previa a la activación'),
+    content: SizedBox(width: 580,child: Form(key:_form,child:Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min,
+      children:[
+        const Text('Registra la ficha después de cotejar el documento original. El paciente recibirá el código exclusivamente por correo. No se necesita una orden médica.'),
+        const SizedBox(height:12),
+        for (final entry in _labels.entries) Padding(padding:const EdgeInsets.only(bottom:8),child:TextFormField(
+          controller:_fields[entry.key],enabled:!_busy,
+          maxLength:entry.key=='email'?254:entry.key=='rut'?20:entry.key=='birthDate'?10:entry.key=='phone'?40:150,
+          keyboardType:entry.key=='email'?TextInputType.emailAddress:null,
+          decoration:InputDecoration(labelText:entry.value,counterText:''),
+          onChanged:(_) => setState(() { _confirmed=false; }),
+          validator:(value){
+            final text=value?.trim()??'';
+            if(const {'email','firstName','firstSurname','birthDate'}.contains(entry.key)&&text.isEmpty)return 'Completa este dato.';
+            if(entry.key=='email'&&(!text.contains('@')||text.contains(' ')))return 'Revisa el correo.';
+            if(entry.key=='birthDate'&&!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(text))return 'Usa AAAA-MM-DD.';
+            return null;
+          },
+        )),
+        CheckboxListTile(value:_confirmed,contentPadding:EdgeInsets.zero,
+          title:const Text('Confirmo el cotejo presencial de identidad y el correo indicado por el paciente.'),
+          onChanged:_busy?null:(value)=>setState(()=>_confirmed=value==true)),
+        FilledButton(onPressed:_busy||!_confirmed?null:_save,child:const Text('Registrar ficha y enviar invitación')),
+        if(_busy)const LinearProgressIndicator(),
+        if(_message!=null)Semantics(liveRegion:true,child:Text(_message!)),
+        const Divider(height:28),
+        Text('Admisiones pendientes',style:Theme.of(context).textTheme.titleMedium),
+        if(_pending.isEmpty)const Text('No hay admisiones pendientes.'),
+        for(final row in _pending) ListTile(contentPadding:EdgeInsets.zero,
+          title:Text('${row['name']??''}'),
+          subtitle:Text('${row['email']??''}\nVence: ${row['expiresAt']??''}'),
+          trailing:TextButton(onPressed:_busy?null:()=>_cancel(row),child:const Text('Cancelar'))),
+      ],
+    ))),
+    actions:[TextButton(onPressed:_busy?null:()=>Navigator.pop(context),child:const Text('Cerrar'))],
+  ));
 }

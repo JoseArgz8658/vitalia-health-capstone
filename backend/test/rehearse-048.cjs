@@ -132,6 +132,45 @@ async function main(){
         if(table==='vitalia_sil_main_patient_invites')continue;
         assert.deepEqual(afterExercise[table],value,'El ensayo alteró una tabla histórica: '+table);
       }
+      // Ensayar el servicio real sobre las tablas candidatas dentro de la
+      // transacción exterior. Cada transacción del servicio es un savepoint.
+      const {createSilMainService,SilMainConflict,SilMainNotFound}=require('../dist/sil/main-service');
+      const adapter={query:(...args)=>tx.query(...args),connect:async()=>({
+        query:(sql,...args)=>{
+          if(sql==='BEGIN')return tx.query('SAVEPOINT service_call');
+          if(sql==='COMMIT')return tx.query('RELEASE SAVEPOINT service_call');
+          if(sql==='ROLLBACK')return tx.query('ROLLBACK TO SAVEPOINT service_call').then(()=>tx.query('RELEASE SAVEPOINT service_call'));
+          return tx.query(sql,...args);
+        },release:()=>{},
+      })};
+      const service=createSilMainService(adapter,{allowPreadmission:true,allowLocalModel:false});
+      const draft={firstName:'Persona',additionalNames:null,firstSurname:'Preadmisión',
+        secondSurname:null,birthDate:'1990-02-03',rut:null,phone:null};
+      const draftEmail='preadmission-service-048@example.invalid';
+      await tx.query('SAVEPOINT service_rehearsal');
+      try{
+        const created=await service.createPreadmission(fixture.lab,fixture.operator,draftEmail,draft);
+        assert.equal((await service.listPreadmissions(fixture.lab,fixture.operator)).admissions[0].id,created.id);
+        await assert.rejects(service.createPreadmission(fixture.lab,fixture.operator,draftEmail,draft),SilMainConflict);
+        await assert.rejects(service.invitePatient(fixture.lab,fixture.operator,draftEmail,'REFERENCE-CI'),SilMainConflict);
+        const disabled=createSilMainService(adapter,{allowPreadmission:false});
+        await assert.rejects(disabled.activatePatient(draftEmail,created.code,'Password-CI-048!'),SilMainConflict);
+        assert.deepEqual(await service.activatePatient(draftEmail,created.code,'Password-CI-048!'),{activated:true});
+        const activated=(await tx.query(`SELECT p.first_name,a.email,ad.state,ad.first_name AS draft_name,
+          e.method FROM public.vitalia_accounts a
+          JOIN public.vitalia_people p ON p.account_id=a.id
+          JOIN public.vitalia_sil_main_pending_admissions ad ON ad.consumed_account_id=a.id
+          JOIN public.vitalia_sil_main_email_evidence e ON e.account_id=a.id AND e.email=a.email
+          WHERE a.email=$1`,[draftEmail])).rows[0];
+        assert.deepEqual(activated,{first_name:'Persona',email:draftEmail,state:'consumed',draft_name:null,method:'invitation_otp'});
+        const another=await service.createPreadmission(fixture.lab,fixture.operator,'cancel-service-048@example.invalid',draft);
+        await service.cancelPreadmission(fixture.lab,fixture.operator,another.id);
+        await assert.rejects(service.activatePatient(another.email,another.code,'Password-CI-048!'));
+        assert.deepEqual((await service.listPreadmissions(fixture.lab,fixture.operator)).admissions,[]);
+      }finally{
+        await tx.query('ROLLBACK TO SAVEPOINT service_rehearsal');
+        await tx.query('RELEASE SAVEPOINT service_rehearsal');
+      }
     } finally {
       await tx.query('ROLLBACK');
     }

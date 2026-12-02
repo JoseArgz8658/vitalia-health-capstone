@@ -8,6 +8,8 @@ import {normalizeRut,profileInput} from '../profiles/validation';
 import {type z} from 'zod';
 export const admissionProfileInput=profileInput.omit({preferredCommuneCode:true});
 type AdmissionProfile=z.infer<typeof admissionProfileInput>;
+export const preadmissionInput=admissionProfileInput.omit({revision:true});
+type Preadmission=z.infer<typeof preadmissionInput>;
 type AdmissionReason='initial_admission'|'document_review'|'identity_rectification';
 import {suggestMainResults} from './main-results-preview';
 import {suggestMedicalRequestFields} from './medical-request-intake';
@@ -46,7 +48,42 @@ type AdministrativeAuditFilter={
 };
 type Queryable=Pick<Pool,'query'>;
 
-export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequestOcr=false} = {}) {
+export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequestOcr=false,allowPreadmission=false} = {}) {
+  async function preadmissionReady(tx:Queryable){
+    if(!allowPreadmission)throw new SilMainConflict();
+    const result=await tx.query<{ready:boolean}>(`SELECT
+      to_regclass('public.vitalia_sil_main_pending_admissions') IS NOT NULL AND
+      to_regclass('public.vitalia_sil_main_admission_audit') IS NOT NULL AND
+      to_regclass('public.vitalia_sil_main_email_evidence') IS NOT NULL AS ready`);
+    if(result.rows[0]?.ready!==true)throw new SilMainConflict();
+  }
+  async function preadmissionAudit(tx:Queryable,labId:string,id:string,actorId:string,
+    action:'created'|'consumed'|'cancelled'|'expired',reason:string,fields:string[]=[]){
+    await tx.query(`INSERT INTO public.vitalia_sil_main_admission_audit
+      (id,lab_id,admission_id,actor_id,action,reason,changed_fields)
+      VALUES($1,$2,$3,$4,$5,$6,$7)`,[randomUUID(),labId,id,actorId,action,reason,fields]);
+  }
+  async function closePreadmission(tx:Queryable,labId:string,id:string,actorId:string,state:'cancelled'|'expired'){
+    // Inhabilitar primero la invitación; mismo orden de bloqueos que activación.
+    const found=await tx.query<{invitationId:string}>(`SELECT invitation_id AS "invitationId"
+      FROM public.vitalia_sil_main_pending_admissions WHERE id=$1 AND lab_id=$2 AND state='pending'`,[id,labId]);
+    if(!found.rows.length)throw new SilMainNotFound();
+    const invitation=await tx.query(`UPDATE public.vitalia_sil_main_patient_invites SET expires_at=LEAST(expires_at,CURRENT_TIMESTAMP)
+      WHERE id=$1 AND lab_id=$2 AND used_at IS NULL RETURNING id`,[found.rows[0].invitationId,labId]);
+    if(!invitation.rows.length)throw new SilMainConflict();
+    const closed=await tx.query(`UPDATE public.vitalia_sil_main_pending_admissions
+      SET state=$3,first_name=NULL,additional_names=NULL,first_surname=NULL,second_surname=NULL,
+      birth_date=NULL,rut=NULL,phone=NULL,revision=revision+1
+      WHERE id=$1 AND lab_id=$2 AND state='pending'
+      AND ($3='cancelled' OR expires_at<=CURRENT_TIMESTAMP) RETURNING id`,[id,labId,state]);
+    if(!closed.rows.length)throw new SilMainConflict();
+    await preadmissionAudit(tx,labId,id,actorId,state,state==='expired'?'expiration':'operator_cancelled');
+  }
+  async function expirePreadmissions(tx:Queryable,labId:string,actorId:string){
+    const expired=await tx.query<{id:string}>(`SELECT id FROM public.vitalia_sil_main_pending_admissions
+      WHERE lab_id=$1 AND state='pending' AND expires_at<=CURRENT_TIMESTAMP ORDER BY id LIMIT 100`,[labId]);
+    for(const row of expired.rows)await closePreadmission(tx,labId,row.id,actorId,'expired');
+  }
   async function readRequest(bytes:Buffer){
     const direct=await readPdfText(bytes);
     if(direct.status!=='needs_ocr'||!allowRequestOcr)return direct;
@@ -886,7 +923,9 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
                OR ri.normalized_value=$5)
            ORDER BY a.email,a.id LIMIT $3 OFFSET $4`,
           [labId,search,limit+1,offset,normalizeRut(search)]);
-        return {patients:result.rows.slice(0,limit),hasMore:result.rows.length>limit};
+        if(allowPreadmission)await preadmissionReady(tx);
+        return {patients:result.rows.slice(0,limit),hasMore:result.rows.length>limit,
+          ...(allowPreadmission?{preadmissionEnabled:true}:{})};
       });
     },
 
@@ -1133,6 +1172,74 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
       });
     },
 
+    async listPreadmissions(labId:string,operatorId:string){
+      return transaction(async tx=>{
+        await operator(labId,operatorId,tx);
+        await preadmissionReady(tx);
+        await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))',['sil-preadmissions:'+labId]);
+        await expirePreadmissions(tx,labId,operatorId);
+        const result=await tx.query(`SELECT p.id,i.email,concat_ws(' ',p.first_name,p.additional_names,p.first_surname,p.second_surname) AS name,
+          p.expires_at AS "expiresAt",p.revision::text AS revision
+          FROM public.vitalia_sil_main_pending_admissions p
+          JOIN public.vitalia_sil_main_patient_invites i ON i.id=p.invitation_id AND i.lab_id=p.lab_id
+          WHERE p.lab_id=$1 AND p.state='pending' AND p.expires_at>CURRENT_TIMESTAMP
+          ORDER BY p.created_at DESC,p.id LIMIT 100`,[labId]);
+        return {admissions:result.rows};
+      });
+    },
+    async createPreadmission(labId:string,operatorId:string,email:string,input:Preadmission){
+      const parsed=preadmissionInput.safeParse(input);
+      if(!parsed.success||!parsed.data.birthDate)throw new SilMainConflict();
+      const value=parsed.data;
+      try{return await transaction(async tx=>{
+        await operator(labId,operatorId,tx);
+        await preadmissionReady(tx);
+        await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))',['sil-preadmissions:'+labId]);
+        await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))',['sil-patient-invite:'+labId+':'+email]);
+        await expirePreadmissions(tx,labId,operatorId);
+        const duplicate=await tx.query(`SELECT 1 FROM public.vitalia_accounts WHERE email=$1
+          UNION ALL SELECT 1 FROM public.vitalia_sil_main_pending_admissions p
+           JOIN public.vitalia_sil_main_patient_invites i ON i.id=p.invitation_id
+           WHERE p.lab_id=$2 AND p.state='pending' AND (i.email=$1 OR ($3::text IS NOT NULL AND p.rut=$3))
+          UNION ALL SELECT 1 FROM public.vitalia_person_identifiers
+           WHERE country_code='CL' AND identifier_type='RUT' AND normalized_value=$3`,[email,labId,value.rut]);
+        if(duplicate.rows.length)throw new SilMainConflict();
+        await tx.query(`UPDATE public.vitalia_sil_main_patient_invites SET expires_at=CURRENT_TIMESTAMP
+          WHERE lab_id=$1 AND email=$2 AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP`,[labId,email]);
+        const code=randomBytes(32).toString('base64url'), invitationId=randomUUID(), id=randomUUID();
+        const reference='PRE-PRESENCIAL-'+randomUUID();
+        const invitation=await tx.query<{expiresAt:Date}>(`INSERT INTO public.vitalia_sil_main_patient_invites
+          (id,lab_id,issued_by,email,token_hash,identity_reference,expires_at)
+          VALUES($1,$2,$3,$4,$5,$6,CURRENT_TIMESTAMP+INTERVAL '24 hours')
+          RETURNING expires_at AS "expiresAt"`,
+          [invitationId,labId,operatorId,email,createHash('sha256').update(code).digest('hex'),reference]);
+        const expiresAt=invitation.rows[0].expiresAt;
+        await tx.query(`INSERT INTO public.vitalia_sil_main_pending_admissions
+          (id,lab_id,invitation_id,created_by,identity_checked_by,first_name,additional_names,first_surname,
+           second_surname,birth_date,rut,phone,expires_at)
+          VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          [id,labId,invitationId,operatorId,value.firstName,value.additionalNames,value.firstSurname,
+            value.secondSurname,value.birthDate,value.rut,value.phone,expiresAt]);
+        await preadmissionAudit(tx,labId,id,operatorId,'created','initial_admission',
+          ['firstName','firstSurname','birthDate','identityVerification',
+            ...(value.additionalNames?['additionalNames']:[]),...(value.secondSurname?['secondSurname']:[]),
+            ...(value.rut?['rut']:[]),...(value.phone?['phone']:[])]);
+        await audit(tx,labId,operatorId,'patient_invited',null,{inviteId:invitationId});
+        return {id,email,code,expiresAt,reference};
+      });}catch(error){
+        if(['23505','23503','23514'].includes((error as {code?:string})?.code??''))throw new SilMainConflict();
+        throw error;
+      }
+    },
+    async cancelPreadmission(labId:string,operatorId:string,id:string){
+      return transaction(async tx=>{
+        await operator(labId,operatorId,tx);
+        await preadmissionReady(tx);
+        await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))',['sil-preadmissions:'+labId]);
+        await closePreadmission(tx,labId,id,operatorId,'cancelled');
+        return {cancelled:true};
+      });
+    },
     async invitePatient(labId:string,operatorId:string,email:string,identityReference:string){
       return transaction(async tx=>{
         await operator(labId,operatorId,tx);
@@ -1140,6 +1247,12 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
           ['sil-patient-invite:'+labId+':'+email]);
         const account=await tx.query('SELECT 1 FROM public.vitalia_accounts WHERE email=$1',[email]);
         if(account.rows.length)throw new SilMainConflict();
+        // No invalidar ni reemplazar mediante invitación tradicional una ficha pendiente.
+        // La marca se conserva incluso si se deshabilita la extensión.
+        const preadmission=await tx.query(`SELECT 1 FROM public.vitalia_sil_main_patient_invites
+          WHERE lab_id=$1 AND email=$2 AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP
+            AND identity_reference LIKE 'PRE-PRESENCIAL-%'`,[labId,email]);
+        if(preadmission.rows.length)throw new SilMainConflict();
         await tx.query(
           `UPDATE public.vitalia_sil_main_patient_invites SET expires_at=CURRENT_TIMESTAMP
            WHERE lab_id=$1 AND email=$2 AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP`,
@@ -1168,6 +1281,20 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
         const invite=data.rows[0];
         if(!invite)throw new SilMainAccessDenied();
         await operator(invite.labId,invite.issuedBy,tx);
+        const pre=invite.reference.startsWith('PRE-PRESENCIAL-');
+        let pending:{id:string;first_name:string;additional_names:string|null;first_surname:string;second_surname:string|null;
+          birth_date:string;rut:string|null;phone:string|null;identity_checked_by:string}|undefined;
+        if(pre){
+          await preadmissionReady(tx);
+          pending=(await tx.query<{id:string;first_name:string;additional_names:string|null;first_surname:string;second_surname:string|null;
+              birth_date:string;rut:string|null;phone:string|null;identity_checked_by:string}>(
+            `SELECT id,first_name,additional_names,first_surname,second_surname,birth_date::text,rut,phone,identity_checked_by
+             FROM public.vitalia_sil_main_pending_admissions
+             WHERE invitation_id=$1 AND lab_id=$2 AND state='pending' AND expires_at>CURRENT_TIMESTAMP FOR UPDATE`,
+             [invite.id,invite.labId])).rows[0];
+          if(!pending)throw new SilMainAccessDenied();
+          await operator(invite.labId,pending.identity_checked_by,tx);
+        }
         const id=randomUUID();
         const created=await tx.query(
           `INSERT INTO public.vitalia_accounts(id,email,role_code,password_hash)
@@ -1178,6 +1305,30 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
           `INSERT INTO public.vitalia_sil_main_patients
            (lab_id,patient_id,verified_by,identity_evidence_reference) VALUES($1,$2,$3,$4)`,
           [invite.labId,id,invite.issuedBy,invite.reference]);
+        if(pending){
+          const personId=randomUUID();
+          try{
+            await tx.query(`INSERT INTO public.vitalia_people
+              (id,account_id,first_name,additional_names,first_surname,second_surname,birth_date,phone)
+              VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+              [personId,id,pending.first_name,pending.additional_names,pending.first_surname,
+                pending.second_surname,pending.birth_date,pending.phone]);
+            if(pending.rut)await tx.query(`INSERT INTO public.vitalia_person_identifiers
+              (id,person_id,country_code,identifier_type,normalized_value,verification_status)
+              VALUES($1,$2,'CL','RUT',$3,'verified')`,[randomUUID(),personId,pending.rut]);
+            await tx.query('INSERT INTO public.vitalia_patient_profiles(person_id) VALUES($1)',[personId]);
+          }catch(error){
+            if(['23505','23503','23514'].includes((error as {code?:string})?.code??''))throw new SilMainConflict();
+            throw error;
+          }
+          // El código de preadmisión se entrega exclusivamente al buzón, no al operador.
+          await tx.query(`INSERT INTO public.vitalia_sil_main_email_evidence(account_id,email,method)
+            VALUES($1,$2,'invitation_otp')`,[id,email]);
+          await tx.query(`UPDATE public.vitalia_sil_main_pending_admissions SET state='consumed',
+            consumed_account_id=$2,first_name=NULL,additional_names=NULL,first_surname=NULL,second_surname=NULL,
+            birth_date=NULL,rut=NULL,phone=NULL,revision=revision+1 WHERE id=$1 AND state='pending'`,[pending.id,id]);
+          await preadmissionAudit(tx,invite.labId,pending.id,id,'consumed','activation');
+        }
         await tx.query('UPDATE public.vitalia_sil_main_patient_invites SET used_at=CURRENT_TIMESTAMP WHERE id=$1',[invite.id]);
         await audit(tx,invite.labId,id,'patient_activated',null,{inviteId:invite.id});
         return {activated:true};

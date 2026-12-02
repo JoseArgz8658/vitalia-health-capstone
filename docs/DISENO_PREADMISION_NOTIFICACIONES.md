@@ -121,3 +121,20 @@ la concurrencia real entre procesos, recepción SMTP ni recuperación por
 reinicio de un worker. La integración de backend, Flutter, permisos de
 ejecución, migrador controlado y prueba de actualización en una instalación
 dedicada quedan pendientes.
+
+## E. Integración candidata de preadmisión
+
+El servicio Express y el formulario Flutter están conectados mediante la opción
+`VITALIA_SIL_PREADMISSION=YES`, apagada por defecto y no incorporada al instalador.
+La API comprueba la presencia de las tablas nuevas antes de operar. En 047 la
+lista de pacientes no anuncia esta capacidad. Crear ficha e invitación es atómico;
+no se devuelve el código al operador, solo se envía por Gmail al destinatario
+permitido. La activación existente consolida la cuenta, persona, ficha, evidencia
+ del buzón y auditoría en una transacción; la invitación tradicional no puede
+reemplazar una preadmisión activa. Se permite listar y cancelar pendientes;
+la expiración se limpia al operar sobre ese laboratorio. No hay todavía edición
+de borradores ni barrido autónomo de expiraciones. En caso de fallo de envío,
+se conserva la ficha pendiente para cancelación y nueva emisión controlada.
+El ensayo de servicio usa savepoints dentro de la transacción de PostgreSQL
+candidato; no transmite mensajes reales ni demuestra entrega Gmail o dos procesos
+concurrentes. El interruptor debe permanecer apagado hasta autorizar el migrador.

@@ -15,7 +15,7 @@ import {DocumentInputError} from '../documents/file-validation';
 import {SilEducationNotFound,SilEducationBusy,SilEducationUnavailable}
   from './patient-education';
 import {
-  admissionProfileInput,administrativeAuditActions,SilMainAccessDenied,SilMainNotFound,SilMainConflict,type SilMainServices
+  admissionProfileInput,preadmissionInput,administrativeAuditActions,SilMainAccessDenied,SilMainNotFound,SilMainConflict,type SilMainServices
 } from './main-service';
 
 const identityEvidence=z.union([
@@ -419,6 +419,57 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
   });
 
   const allowPatientInvite=createLoginAttemptLimiter();
+  const preadmissionPath='/labs/:labId/preadmissions';
+  router.get(preadmissionPath,staff,labPath,async(req,res)=>{
+    if(res.locals.account.role!=='operador_laboratorio'){
+      res.status(403).json({error:{code:'FORBIDDEN'}});return;
+    }
+    if(Object.keys(req.query).length){res.status(400).json({error:{code:'INVALID_PROFILE'}});return;}
+    res.json(await main.listPreadmissions(req.params.labId as string,res.locals.account.id));
+  });
+  router.post(preadmissionPath,staff,labPath,async(req,res)=>{
+    if(res.locals.account.role!=='operador_laboratorio'){
+      res.status(403).json({error:{code:'FORBIDDEN'}});return;
+    }
+    const data=z.object({email:z.string().trim().toLowerCase().pipe(z.email().max(254)),
+      profile:preadmissionInput,identityConfirmed:z.literal(true)}).strict().safeParse(req.body);
+    if(!data.success||!data.data.profile.birthDate||Object.keys(req.query).length){
+      res.status(400).json({error:{code:'INVALID_PROFILE'}});return;
+    }
+    if(!allowPatientInvite(res.locals.account.id)){
+      res.status(429).json({error:{code:'RATE_LIMITED'}});return;
+    }
+    const config=readEmailRecoveryConfig(process.env);
+    const email=data.data.email;
+    // El candidato no expone un código de respaldo: solo control de buzón.
+    // En evaluación solo se admite un destinatario expresamente autorizado.
+    if(config?.provider!=='gmail'||!deliverableRecoveryAddress(email)||
+      (process.env.VITALIA_EVALUATION_047==='YES'&&
+       !(process.env.VITALIA_047_REGISTRATION_EMAIL_ALLOWLIST??'').split(',')
+        .some(item=>item.trim().toLowerCase()===email))){
+      res.status(503).json({error:{code:'PREADMISSION_EMAIL_UNAVAILABLE'}});return;
+    }
+    const result=await main.createPreadmission(req.params.labId as string,res.locals.account.id,email,data.data.profile);
+    let delivery:'accepted'|'failed'='failed';
+    try{
+      const sent=await sendPatientEmail(config,email,'Activa tu cuenta - Vitalia Health',
+        'Abre Vitalia Health, selecciona Activar acceso con invitación e ingresa tu correo y este código:\n\n'+
+        result.code+'\n\nVence en 24 horas. No compartas el código. Si no solicitaste acceso, ignora este mensaje.');
+      if(sent)delivery='accepted';
+    }catch{/* La ficha permanece pendiente y el operador puede cancelarla. */}
+    res.status(201).json({id:result.id,email:result.email,expiresAt:result.expiresAt,
+      identityReference:result.reference,delivery});
+  });
+  router.post(preadmissionPath+'/:id/cancel',staff,labPath,async(req,res)=>{
+    if(res.locals.account.role!=='operador_laboratorio'){
+      res.status(403).json({error:{code:'FORBIDDEN'}});return;
+    }
+    const id=uuid.safeParse(req.params.id);
+    if(!id.success||!z.object({}).strict().safeParse(req.body).success||Object.keys(req.query).length){
+      res.status(400).json({error:{code:'INVALID_PROFILE'}});return;
+    }
+    res.json(await main.cancelPreadmission(req.params.labId as string,res.locals.account.id,id.data));
+  });
   router.get('/labs/:labId/patient-invitations/status',staff,labPath,async(req,res)=>{
     res.set('Cache-Control','private, no-store');
     if(res.locals.account.role!=='operador_laboratorio'){
