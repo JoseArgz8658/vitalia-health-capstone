@@ -11,7 +11,7 @@ class RegistroPage extends StatefulWidget {
 }
 
 class _RegistroPageState extends State<RegistroPage> {
-  static const _fictionalRegistration = silPatientDemo ||
+  static const _restrictedRegistration =
       bool.fromEnvironment('VITALIA_EVALUATION_047');
 
   final _form = GlobalKey<FormState>();
@@ -98,8 +98,8 @@ class _RegistroPageState extends State<RegistroPage> {
                                     Theme.of(context).textTheme.headlineSmall),
                             const SizedBox(height: 8),
                             const Text(
-                                _fictionalRegistration
-                                    ? 'Para esta evaluación, usa un correo nuevo que termine en @example.invalid. Esta dirección solo se usa para iniciar sesión.'
+                                _restrictedRegistration
+                                    ? 'Usa un correo habilitado para el registro. Si recibiste una invitación, vuelve al acceso y activa tu cuenta.'
                                     : 'Crea tu cuenta para reunir tus exámenes y consultar su revisión profesional.',
                                 textAlign: TextAlign.center),
                             const SizedBox(height: 24),
@@ -117,7 +117,7 @@ class _RegistroPageState extends State<RegistroPage> {
                                           prefixIcon: Icon(Icons.mail_outline)),
                                       autofillHints: const [AutofillHints.email],
                                       validator: (value) => validatePatientEmail(
-                                          value, demo: _fictionalRegistration))),
+                                          value, demo: silPatientDemo))),
                               const SizedBox(height: 20),
                               Semantics(
                                   identifier: 'patient-registration-password',
