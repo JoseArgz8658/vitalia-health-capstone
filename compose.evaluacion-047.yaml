@@ -49,6 +49,11 @@ services:
       OLLAMA_MAX_LOADED_MODELS: "1"
     volumes:
       - ollama_evaluacion_047:/root/.ollama
+    healthcheck:
+      test: [CMD, ollama, list]
+      interval: 3s
+      timeout: 5s
+      retries: 12
   api:
     <<: *backend
     environment:

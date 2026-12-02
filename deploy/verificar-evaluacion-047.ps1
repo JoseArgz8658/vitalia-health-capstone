@@ -103,6 +103,22 @@ function Assert-VitaliaEvaluationVolume {
 function Assert-VitaliaEvaluationConfiguration {
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)][string]$Instance)
     $services = $Config.services
+    if ($services.ollama) {
+        $modelMounts = @($services.ollama.volumes)
+        $modelVolume = $Config.volumes.ollama_evaluacion_047
+        if ($services.ollama.ports -or $services.ollama.network_mode -or
+            $services.ollama.privileged -or
+            $services.ollama.image -cne 'ollama/ollama:0.40.0' -or
+            $modelMounts.Count -ne 1 -or $modelMounts[0].type -cne 'volume' -or
+            $modelMounts[0].source -cne 'ollama_evaluacion_047' -or
+            $modelMounts[0].target -cne '/root/.ollama' -or
+            $modelVolume.name -cne 'vitalia-evaluacion-047-ollama-data' -or
+            $modelVolume.external -or $modelVolume.driver_opts -or
+            ($modelVolume.driver -and $modelVolume.driver -cne 'local') -or
+            $modelVolume.labels.'com.vitalia.evaluation.instance' -cne $Instance) {
+            throw 'Ollama debe usar exclusivamente su volumen y red de evaluación, sin puertos publicados.'
+        }
+    }
     $mounts = @($services.postgres.volumes)
     $ports = @($services.web.ports)
     $expected = $Config.volumes.postgres_evaluacion_047

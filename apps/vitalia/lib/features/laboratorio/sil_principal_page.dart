@@ -3910,7 +3910,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   Widget _patientDirectory() => _section(
     'Directorio de pacientes', '',
     Icons.badge_outlined, [
-      _field(_patientSearch, 'Buscar por nombre o correo',
+      _field(_patientSearch, 'Buscar por nombre, correo o RUT verificado',
         onSearch: () => _execute(_searchPatients, showNotice: false)),
       Wrap(
         spacing: 8,
@@ -3958,7 +3958,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           child: OperatorNextStep(
             icon: Icons.person_search_outlined,
             title: 'Sin pacientes en esta búsqueda',
-            message: 'Prueba otro nombre o correo. Si el paciente aún no tiene acceso, usa «Invitar paciente».',
+            message: 'Prueba otro nombre, correo o RUT verificado. Si el paciente aún no tiene acceso, usa «Invitar paciente».',
           ),
         ),
       for (final patient in _patients)
@@ -3966,8 +3966,18 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           icon: Icons.person_outline,
           primary: Text(_patientName(patient),
             style: const TextStyle(fontWeight: FontWeight.w700)),
-          secondary: _patientName(patient) == patient['email']
-              ? null : Text(patient['email'] as String),
+          secondary: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (_patientName(patient) != patient['email']) Text(patient['email'] as String),
+              if (patient['identityStatus'] case final String status)
+                Text(switch (status) {
+                  'verified' => 'RUT verificado',
+                  'declared' => 'Ficha declarada por la cuenta',
+                  _ => 'Ficha de identidad sin completar',
+                }),
+            ],
+          ),
           action: PopupMenuButton<_StationSection>(
             itemBuilder: _patientActions,
             child: const SizedBox(

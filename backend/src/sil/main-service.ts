@@ -756,18 +756,20 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
         await operator(labId,operatorId,tx);
         const result=await tx.query(
           `SELECT a.id,a.email,concat_ws(' ',p.first_name,p.additional_names) AS "givenNames",
-             concat_ws(' ',p.first_surname,p.second_surname) AS "familyNames"
+             concat_ws(' ',p.first_surname,p.second_surname) AS "familyNames",
+             CASE WHEN ri.id IS NOT NULL THEN 'verified'
+               WHEN p.id IS NOT NULL THEN 'declared' ELSE 'missing' END AS "identityStatus"
            FROM public.vitalia_sil_main_patients lp
            JOIN public.vitalia_accounts a ON a.id=lp.patient_id
            JOIN public.vitalia_account_roles r
              ON r.account_id=a.id AND r.role_code='paciente' AND r.active
            LEFT JOIN public.vitalia_people p ON p.account_id=a.id
+           LEFT JOIN public.vitalia_person_identifiers ri ON ri.person_id=p.id
+             AND ri.country_code='CL' AND ri.identifier_type='RUT' AND ri.verification_status='verified'
            WHERE lp.lab_id=$1 AND lp.active
              AND (strpos(lower(concat_ws(' ',a.email,p.first_name,p.additional_names,
                   p.first_surname,p.second_surname)),lower($2))>0
-               OR EXISTS (SELECT 1 FROM public.vitalia_person_identifiers ri
-                 WHERE ri.person_id=p.id AND ri.country_code='CL' AND ri.identifier_type='RUT'
-                   AND ri.verification_status='verified' AND ri.normalized_value=$5))
+               OR ri.normalized_value=$5)
            ORDER BY a.email,a.id LIMIT $3 OFFSET $4`,
           [labId,search,limit+1,offset,normalizeRut(search)]);
         return {patients:result.rows.slice(0,limit),hasMore:result.rows.length>limit};

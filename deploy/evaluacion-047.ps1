@@ -113,7 +113,11 @@ try {
         [Environment]::SetEnvironmentVariable($name,$runtime[$name],'Process')
     }
 
-    $config = (Invoke-VitaliaDocker ($compose + @('--profile','maintenance','config','--format','json'))) -join "`n" | ConvertFrom-Json
+    $configurationProfiles = @('--profile','maintenance')
+    if ($Accion -eq 'PrepararIA' -or $env:VITALIA_047_OLLAMA -eq 'YES') {
+        $configurationProfiles += @('--profile','ia')
+    }
+    $config = (Invoke-VitaliaDocker ($compose + $configurationProfiles + @('config','--format','json'))) -join "`n" | ConvertFrom-Json
     Assert-VitaliaEvaluationConfiguration $config $instance
     if ($hasVolume) {
         $metadata = ([object[]](Invoke-VitaliaDocker @('volume','inspect',$volume) | Out-String | ConvertFrom-Json))[0]
@@ -285,7 +289,7 @@ try {
     if ($Accion -eq 'PrepararIA') {
         Assert-VitaliaEvaluationResume $hasVolume $web
         $null = Invoke-VitaliaPrepare '--status'
-        Invoke-VitaliaDocker ($compose + @('--profile','ia','up','-d','--no-deps','ollama'))
+        Invoke-VitaliaDocker ($compose + @('--profile','ia','up','-d','--no-deps','--wait','--wait-timeout','60','ollama'))
         Invoke-VitaliaDocker ($compose + @('--profile','ia','exec','-T','ollama','ollama','pull','qwen3:4b-instruct'))
         $env:VITALIA_047_OLLAMA = 'YES'
         Invoke-VitaliaDocker ($compose + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','api','web'))

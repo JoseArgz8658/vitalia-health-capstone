@@ -73,3 +73,29 @@ try {
 } finally {
     Remove-Item -LiteralPath $web -Recurse
 }
+
+$modelConfig = [pscustomobject]@{
+    name='vitalia-evaluacion-047'
+    services=[pscustomobject]@{
+        postgres=[pscustomobject]@{environment=@{POSTGRES_DB='vitalia_evaluacion_047'};
+            volumes=@([pscustomobject]@{type='volume';source='postgres_evaluacion_047';target='/var/lib/postgresql/data'})}
+        api=[pscustomobject]@{environment=@{PGDATABASE='vitalia_evaluacion_047'}}
+        prepare=[pscustomobject]@{environment=@{PGDATABASE='vitalia_evaluacion_047'}}
+        web=[pscustomobject]@{ports=@([pscustomobject]@{host_ip='127.0.0.1';published='5173';target=80})}
+        ollama=[pscustomobject]@{image='ollama/ollama:0.40.0';ports=$null;
+            volumes=@([pscustomobject]@{type='volume';source='ollama_evaluacion_047';target='/root/.ollama'})}
+    }
+    volumes=[pscustomobject]@{
+        postgres_evaluacion_047=[pscustomobject]@{name='vitalia-evaluacion-047-postgres-data';
+            labels=@{'com.vitalia.evaluation.instance'=$instance}}
+        ollama_evaluacion_047=[pscustomobject]@{name='vitalia-evaluacion-047-ollama-data';
+            labels=@{'com.vitalia.evaluation.instance'=$instance}}
+    }
+}
+Assert-VitaliaEvaluationConfiguration $modelConfig $instance
+$modelConfig.services.ollama.ports = @([pscustomobject]@{published='11434'})
+Expect-Rejected { Assert-VitaliaEvaluationConfiguration $modelConfig $instance }
+$modelConfig.services.ollama.ports = $null
+$modelConfig.services.ollama.volumes[0].source='postgres_evaluacion_047'
+Expect-Rejected { Assert-VitaliaEvaluationConfiguration $modelConfig $instance }
+Write-Host 'Ollama: rechaza publicación de puertos y montaje del volumen PostgreSQL.'
