@@ -33,7 +33,7 @@ void main() {
       }));
     addTearDown(api.close);
     await api.login(_email, 'clave-ficticia', mode:'administrador');
-    await api.silMainRequest('/labs/$lab/sites/verify-address', body:{'address':'Los Aromos 123'});
+    await api.silMainRequest('/labs/$lab/sites', body:{'address':'Los Aromos 123'});
     await api.silMainRequest('/labs/$lab/staff/sites', body:{'mode':'all'});
     await api.silMainRequest('/labs/$lab/administrative-audit?action=site_created&actor=admin&days=7');
     await api.silMainRequest('/labs/$lab/patient-invitations/status?email=persona%40laboratorio.cl');
@@ -42,6 +42,7 @@ void main() {
     expect(requests[3].url.queryParameters, {'email':'persona@laboratorio.cl'});
     for (final path in [
       '/labs/$lab/sites/unknown',
+      '/labs/$lab/sites/verify-address',
       '/labs/$lab/administrative-audit?email=otra',
       '/labs/$lab/patient-invitations/status',
       '/labs/$lab/patient-invitations/status?email=a&email=b',
