@@ -197,6 +197,7 @@ try { $null = Invoke-CheckDocker ($upgrade + @('--apply')) }
 catch { $denied048 = $true }
 if (!$denied048) { throw '048 se aplicó sin autorización.' }
 $ciDump = '/tmp/vitalia-047-ci-only.dump'
+$hostDump = Join-Path $env:RUNNER_TEMP 'vitalia-047-ci-only.dump'
 $ownerArgs = $compose + @('exec','-T','postgres')
 try {
     # Evidencia real del requisito de respaldo, solo con datos sintéticos en CI.
@@ -204,12 +205,29 @@ try {
     $null = Invoke-CheckDocker ($ownerArgs + @('pg_restore','--list',$ciDump))
     $digest = (Invoke-CheckDocker ($ownerArgs + @('sha256sum',$ciDump)) | Out-String).Trim().Split(' ')[0]
     if ($digest -cnotmatch '^[a-f0-9]{64}$') { throw 'No se obtuvo huella del archivo sintético.' }
+    $postgresId = (Invoke-CheckDocker ($compose + @('ps','-q','postgres')) | Out-String).Trim()
+    if (!$postgresId) { throw 'No se identificó PostgreSQL de CI.' }
+    $null = Invoke-CheckDocker @('cp',"${postgresId}:${ciDump}",$hostDump)
+    # Archivo exclusivamente sintético; el usuario no root de la imagen debe poder leerlo.
+    & chmod 0444 $hostDump
+    if ($LASTEXITCODE -ne 0) { throw 'No se pudo preparar evidencia de CI.' }
+    if ((Get-FileHash -LiteralPath $hostDump -Algorithm SHA256).Hash.ToLowerInvariant() -cne $digest) {
+        throw 'El archivo sintético no coincide con la huella original.'
+    }
     $env:VITALIA_MAIN_SIL_APPLY = 'CONFIRMED_AFTER_ISOLATED_TEST'
     $env:VITALIA_MAIN_BACKUP_SHA256 = $digest
     $env:VITALIA_048_UPGRADE_PROOF = 'ACTUALIZAR_048_' + $env:VITALIA_047_INSTANCE
     $apply048 = $compose + @('run','--rm','--no-deps','-T','-e','VITALIA_047_KEY',
         '-e','VITALIA_047_INSTANCE','-e','VITALIA_MAIN_SIL_APPLY','-e','VITALIA_MAIN_BACKUP_SHA256',
         '-e','VITALIA_048_UPGRADE_PROOF','--entrypoint','node','prepare','dist/database/evaluation-048-upgrade.js')
+    $missing = $false
+    try { $null = Invoke-CheckDocker ($apply048 + @('--apply')) }
+    catch { $missing = $true }
+    if (!$missing) { throw '048 aceptó una huella sin archivo de respaldo.' }
+    $apply048 = $compose + @('run','--rm','--no-deps','-T','-e','VITALIA_047_KEY',
+        '-e','VITALIA_047_INSTANCE','-e','VITALIA_MAIN_SIL_APPLY','-e','VITALIA_MAIN_BACKUP_SHA256',
+        '-e','VITALIA_048_UPGRADE_PROOF','-v',"${hostDump}:/run/vitalia/backup-047.dump:ro",
+        '--entrypoint','node','prepare','dist/database/evaluation-048-upgrade.js')
     $applied = Invoke-CheckDocker ($apply048 + @('--apply')) | Out-String | ConvertFrom-Json
     if ($applied.schema -ne 48 -or !$applied.changed -or !$applied.verified) {
         throw 'Actualización sintética a 048 incorrecta.'
@@ -223,6 +241,7 @@ try {
         [Environment]::SetEnvironmentVariable($variable,$null,'Process')
     }
     $null = Invoke-CheckDocker ($ownerArgs + @('rm','-f',$ciDump))
+    if (Test-Path -LiteralPath $hostDump) { Remove-Item -LiteralPath $hostDump -Force }
 }
 
 $env:VITALIA_048_API_PASSWORD = & node -e "process.stdout.write(require('crypto').createHmac('sha256',Buffer.from(process.env.VITALIA_047_KEY,'hex')).update('vitalia-evaluacion-047:048-api').digest('hex'))"
