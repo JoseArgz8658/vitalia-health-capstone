@@ -1,5 +1,5 @@
 import {createHash,timingSafeEqual} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
+import {open,readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import type {PoolClient} from 'pg';
 import {readDatabaseConfig} from './config';
@@ -31,6 +31,27 @@ export function validateUpgradeIntent(command:string,env:NodeJS.ProcessEnv){
     env.VITALIA_048_UPGRADE_PROOF!=='ACTUALIZAR_048_'+instance))
       throw new Error('Actualización bloqueada: requiere autorización explícita y respaldo verificable previo.');
   return {config,instance,derive:secrets.derive};
+}
+
+// La huella declarada debe corresponder a un archivo pg_dump -Fc existente.
+// La ruta de ejecución es fija y debe montarse en solo lectura por el operador.
+// Esto verifica integridad de los bytes, no la restaurabilidad ni su procedencia.
+export const backupEvidencePath048='/run/vitalia/backup-047.dump';
+export async function verifyBackupEvidence048(expected:string,path=backupEvidencePath048){
+  if(!/^[a-fA-F0-9]{64}$/.test(expected))throw new Error('Huella de respaldo inválida.');
+  const file=await open(path,'r');
+  try{
+    const before=await file.stat();
+    if(!before.isFile()||before.size<=5)throw new Error('Archivo de respaldo inválido.');
+    const header=Buffer.alloc(5);
+    const {bytesRead}=await file.read(header,0,header.length,0);
+    if(bytesRead!==5||header.toString('ascii')!=='PGDMP')throw new Error('Se requiere un respaldo PostgreSQL en formato custom.');
+    const hash=createHash('sha256');
+    for await(const chunk of file.createReadStream({start:0,autoClose:false}))hash.update(chunk);
+    const after=await file.stat();
+    if(before.size!==after.size||before.mtimeMs!==after.mtimeMs||
+      !timingSafeEqual(hash.digest(),Buffer.from(expected,'hex')))throw new Error('Respaldo alterado o huella no coincidente.');
+  }finally{await file.close();}
 }
 
 export async function verifyEvaluation048History(tx:Pick<PoolClient,'query'>,instance:string){
@@ -73,6 +94,8 @@ export async function installCandidate048(tx:PoolClient,instance:string,derive:(
 
 export async function runEvaluation048(command:string,env:NodeJS.ProcessEnv){
   const {config,instance,derive}=validateUpgradeIntent(command,env);
+  // Antes de abrir una conexión con privilegios de propietario.
+  if(command==='--apply')await verifyBackupEvidence048(env.VITALIA_MAIN_BACKUP_SHA256??'');
   const pool=createDatabasePool(config);
   try{
     const tx=await pool.connect();
@@ -112,11 +135,11 @@ export async function runEvaluation048(command:string,env:NodeJS.ProcessEnv){
   }finally{await pool.end();}
 }
 
-// Candidato, sin invocación en Compose ni instalador. No imprimir credenciales.
+// CLI de mantenimiento; el instalador solo invoca --status. No imprimir credenciales.
 if(require.main===module){
   void runEvaluation048(process.argv[2],process.env).then(result=>console.info(JSON.stringify(result)))
     .catch(()=>{
-      console.error('No se completó la operación 048. Comprueba identidad, historial, autorización, roles y conexiones. No se aplican cambios parciales.');
+      console.error('No se completó la operación 048. Comprueba identidad, historial, respaldo, autorización, roles y conexiones. No se aplican cambios parciales.');
       process.exitCode=1;
     });
 }
