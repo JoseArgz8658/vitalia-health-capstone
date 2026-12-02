@@ -223,3 +223,21 @@ REVOKE ALL ON FUNCTION public.vitalia_sil_main_enqueue_notice(uuid),
  public.vitalia_sil_main_claim_notices(integer),
  public.vitalia_sil_main_settle_notice(uuid,uuid,text),
  public.vitalia_sil_main_admission_transition() FROM PUBLIC;
+
+-- Trazabilidad de autoservicio del paciente: sin valores anteriores o nuevos.
+-- No se atribuyen cambios históricos ni se exponen fichas a otros laboratorios.
+CREATE TABLE public.vitalia_sil_main_patient_profile_audit (
+ id uuid PRIMARY KEY,
+ patient_id uuid NOT NULL REFERENCES public.vitalia_accounts(id),
+ action text NOT NULL CHECK(action IN ('created','updated')),
+ changed_fields text[] NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ CHECK(cardinality(changed_fields) BETWEEN 1 AND 8 AND array_position(changed_fields,NULL) IS NULL
+   AND changed_fields <@ ARRAY['firstName','additionalNames','firstSurname','secondSurname','birthDate','phone','rut','preferredCommuneCode']::text[])
+);
+CREATE INDEX vitalia_sil_main_patient_profile_audit_idx
+ ON public.vitalia_sil_main_patient_profile_audit(patient_id,created_at DESC);
+CREATE TRIGGER vitalia_sil_main_patient_profile_audit_guard
+ BEFORE UPDATE OR DELETE ON public.vitalia_sil_main_patient_profile_audit
+ FOR EACH ROW EXECUTE FUNCTION public.vitalia_sil_main_audit_immutable();
+REVOKE ALL ON public.vitalia_sil_main_patient_profile_audit FROM PUBLIC;
