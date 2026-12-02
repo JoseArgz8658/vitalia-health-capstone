@@ -88,6 +88,7 @@ export async function installCandidate048(tx:PoolClient,instance:string,derive:(
     to_regclass('public.vitalia_sil_main_pending_admissions') IS NOT NULL AND
     to_regclass('public.vitalia_sil_main_admission_audit') IS NOT NULL AND
     to_regclass('public.vitalia_sil_main_email_evidence') IS NOT NULL AND
+    to_regclass('public.vitalia_sil_main_patient_profile_audit') IS NOT NULL AND
     to_regclass('public.vitalia_sil_main_publication_notices') IS NOT NULL AS ok`)).rows[0];
   if(tables?.ok!==true)throw new Error('Candidato incompleto.');
 }
