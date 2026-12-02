@@ -248,34 +248,46 @@ $env:VITALIA_048_API_PASSWORD = & node -e "process.stdout.write(require('crypto'
 $env:VITALIA_048_WORKER_PASSWORD = & node -e "process.stdout.write(require('crypto').createHmac('sha256',Buffer.from(process.env.VITALIA_047_KEY,'hex')).update('vitalia-evaluacion-047:048-worker').digest('hex'))"
 $runtime048 = $compose + @('-f','compose.evaluacion-048.yaml')
 try {
-    Invoke-CheckDocker ($runtime048 + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','api','web'))
+    Invoke-CheckDocker ($runtime048 + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','api','web','publication-worker'))
     Test-VitaliaEvaluationAccess $afterResetCredentials -InitialDataset
     # Conexiones SCRAM reales, no SET ROLE ni adaptadores de transacción.
     $checkRoles = @'
 const assert=require('node:assert/strict');
 const {Pool}=require('pg');
 const {verifyEvaluation048Role}=require('./dist/database/evaluation-048-access');
-const api=new Pool();
-const worker=new Pool({user:'vitalia_eval048_worker',password:process.env.VITALIA_048_WORKER_PASSWORD});
+const db=new Pool();
 async function main(){
-  await verifyEvaluation048Role(api,'vitalia_eval048_api');
-  await verifyEvaluation048Role(worker,'vitalia_eval048_worker');
-  await api.query('SELECT * FROM public.vitalia_sil_main_pending_admissions LIMIT 1');
-  await worker.query('SELECT id,email FROM public.vitalia_accounts LIMIT 1');
-  await assert.rejects(api.query('DELETE FROM public.vitalia_sil_main_audit WHERE false'),{code:'42501'});
-  await assert.rejects(api.query('CREATE TABLE public.forbidden_ci_048(id int)'),{code:'42501'});
-  await assert.rejects(api.query('SELECT * FROM public.vitalia_sil_main_claim_notices(1)'),{code:'42501'});
-  await assert.rejects(worker.query('SELECT password_hash FROM public.vitalia_accounts LIMIT 1'),{code:'42501'});
-  await assert.rejects(worker.query('SELECT pdf_data FROM public.vitalia_sil_main_reports LIMIT 1'),{code:'42501'});
-  await assert.rejects(worker.query('SELECT * FROM public.vitalia_sil_main_pending_admissions'),{code:'42501'});
+  assert.ok(!process.env.VITALIA_047_KEY&&!process.env.VITALIA_047_PASSWORD);
+  assert.ok(!process.env.VITALIA_048_WORKER_PASSWORD&&!process.env.VITALIA_048_API_PASSWORD);
+  const role=process.env.PGUSER;
+  await verifyEvaluation048Role(db,role);
+  if(role==='vitalia_eval048_api'){
+    await db.query('SELECT * FROM public.vitalia_sil_main_pending_admissions LIMIT 1');
+    await assert.rejects(db.query('DELETE FROM public.vitalia_sil_main_audit WHERE false'),{code:'42501'});
+    await assert.rejects(db.query('CREATE TABLE public.forbidden_ci_048(id int)'),{code:'42501'});
+    await assert.rejects(db.query('SELECT * FROM public.vitalia_sil_main_claim_notices(1)'),{code:'42501'});
+  }else{
+    assert.equal(role,'vitalia_eval048_worker');
+    await db.query('SELECT id,email FROM public.vitalia_accounts LIMIT 1');
+    await assert.rejects(db.query('SELECT password_hash FROM public.vitalia_accounts LIMIT 1'),{code:'42501'});
+    await assert.rejects(db.query('SELECT pdf_data FROM public.vitalia_sil_main_reports LIMIT 1'),{code:'42501'});
+    await assert.rejects(db.query('SELECT * FROM public.vitalia_sil_main_pending_admissions'),{code:'42501'});
+  }
 }
 main().catch(()=>{console.error('Falló la comprobación de roles 048.');process.exitCode=1;})
-.finally(async()=>{await api.end();await worker.end();});
+.finally(async()=>{await db.end();});
 '@
     $checkRoles | & docker @runtime048 exec -T api node -
-    if ($LASTEXITCODE -ne 0) { throw 'Fallaron las conexiones restringidas 048.' }
-    Invoke-CheckDocker ($runtime048 + @('stop','web','api','postgres'))
-    Invoke-CheckDocker ($runtime048 + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','api','web'))
+    if ($LASTEXITCODE -ne 0) { throw 'Falló la conexión API restringida 048.' }
+    $checkRoles | & docker @runtime048 exec -T publication-worker node -
+    if ($LASTEXITCODE -ne 0) { throw 'Falló la conexión worker restringida 048.' }
+    # El portal permanece operativo aun sin procesador SMTP.
+    Invoke-CheckDocker ($runtime048 + @('stop','publication-worker'))
+    Test-VitaliaEvaluationAccess $afterResetCredentials -InitialDataset
+    Invoke-CheckDocker ($runtime048 + @('up','-d','--no-deps','--no-build','--wait','--wait-timeout','120','publication-worker'))
+    Write-Host '048: credenciales separadas en contenedores y portal disponible sin worker.'
+    Invoke-CheckDocker ($runtime048 + @('stop','web','api','publication-worker','postgres'))
+    Invoke-CheckDocker ($runtime048 + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','api','web','publication-worker'))
     Test-VitaliaEvaluationAccess $afterResetCredentials -InitialDataset
     Write-Host '048: actualización sintética, cuatro accesos, historial, PDF, restricciones y reinicio verificados.'
 } finally {
