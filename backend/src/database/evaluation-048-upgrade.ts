@@ -4,8 +4,9 @@ import {resolve} from 'node:path';
 import type {PoolClient} from 'pg';
 import {readDatabaseConfig} from './config';
 import {createDatabasePool} from './pool';
-import {evaluationAccessCredentials,readPlan,verifyEvaluationSchema} from './evaluation-047';
+import {evaluationAccessCredentials,evaluationFixtureDocuments,readPlan,verifyEvaluationSchema} from './evaluation-047';
 import {evaluationDatabase,evaluationSecrets,isEvaluationInstance,postgresVerifier} from './evaluation-047-native';
+import {evaluationAccountIds} from './seed-sil-demo';
 import {evaluationApi048,evaluationWorker048,grantEvaluation048Access} from './evaluation-048-access';
 
 export const version048='048_sil_admissions_notices';
@@ -15,7 +16,7 @@ export async function readCandidate048(){
 }
 
 export function validateUpgradeIntent(command:string,env:NodeJS.ProcessEnv){
-  if(!['--status','--apply','--credentials'].includes(command))throw new Error('Usa --status, --credentials o --apply.');
+  if(!['--status','--apply','--credentials','--fixtures'].includes(command))throw new Error('Usa --status, --credentials, --fixtures o --apply.');
   const config=readDatabaseConfig(env);
   const instance=env.VITALIA_047_INSTANCE;
   if(env.VITALIA_RUNTIME!=='container'||env.VITALIA_SIL_MAIN_MODE!=='YES'||
@@ -115,12 +116,17 @@ export async function runEvaluation048(command:string,env:NodeJS.ProcessEnv){
         'SELECT EXISTS(SELECT 1 FROM public.vitalia_schema_migrations WHERE version=$1) AS ok',[version048])).rows[0]?.ok;
       if(already){
         await verifyEvaluation048History(tx,instance);
+        const email=command==='--fixtures'?(await tx.query<{email:string}>(
+          'SELECT email FROM public.vitalia_accounts WHERE id=$1',
+          [evaluationAccountIds.longitudinalPatient])).rows[0]?.email:undefined;
+        if(command==='--fixtures'&&!email)throw new Error('Falta el paciente longitudinal de evaluación.');
         await tx.query('COMMIT');
+        if(command==='--fixtures'&&email)return evaluationFixtureDocuments(email);
         if(command==='--credentials')return evaluationAccessCredentials(derive);
         return {schema:48,changed:false,verified:true};
       }
       await verifyEvaluationSchema(tx,instance);
-      if(command==='--credentials')throw new Error('Las credenciales 048 requieren el historial 048 verificado.');
+      if(command==='--credentials'||command==='--fixtures')throw new Error('La consulta exige el historial 048 verificado.');
       if(command==='--status'){
         await tx.query('COMMIT');return {schema:47,changed:false,candidate:version048};
       }
