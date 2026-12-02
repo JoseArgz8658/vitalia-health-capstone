@@ -599,12 +599,14 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
           ),
           const SizedBox(height: 12),
         ],
-        const Text(
-          'Consulta las cifras detectadas del informe o pregunta qué significan los exámenes. Evita escribir datos personales.',
+        Text(
+          'Pregunta qué significan los exámenes. No ingreses datos personales.',
+          style: Theme.of(context).textTheme.bodyMedium,
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 4),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
+          dense: true,
           title: const Text('Lectura fácil'),
           value: _simpleReading,
           onChanged: working
@@ -844,13 +846,18 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
     );
     return Padding(
       key: ValueKey(id),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: EdgeInsets.symmetric(
+        horizontal: MediaQuery.sizeOf(context).width < 600 ? 12 : 20,
+        vertical: featured ? 16 : 12,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (featured) ...[
-            Semantics(header: true, child: Text('Último informe', style: theme.textTheme.titleMedium)),
-            const SizedBox(height: 10),
+            Semantics(header: true, child: Text('Último informe',
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: theme.colorScheme.primary, fontWeight: FontWeight.w700))),
+            const SizedBox(height: 12),
           ],
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -897,26 +904,42 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
             ],
           ),
           const SizedBox(height: 10),
+          LayoutBuilder(builder: (context, constraints) {
+            final compact = constraints.maxWidth < 600;
+            final twoColumns = constraints.maxWidth >= 310 &&
+                MediaQuery.textScalerOf(context).scale(14) <= 16;
+            final buttonWidth = compact
+                ? (twoColumns ? (constraints.maxWidth - 8) / 2 : constraints.maxWidth)
+                : null;
+            final style = ButtonStyle(
+              minimumSize: const WidgetStatePropertyAll(Size(0, 46)),
+              padding: WidgetStatePropertyAll(EdgeInsets.symmetric(
+                horizontal: compact ? 8 : 20, vertical: 10)),
+            );
+            return Wrap(
+              spacing: 8, runSpacing: 8,
+              children: [
+                SizedBox(width: buttonWidth, child: FilledButton.icon(
+                  style: style,
+                  onPressed: () => _openOverview(id),
+                  icon: const Icon(Icons.analytics_outlined, size: 18),
+                  label: const Text('Ver resultados', textAlign: TextAlign.center),
+                )),
+                SizedBox(width: buttonWidth, child: OutlinedButton.icon(
+                  style: style,
+                  onPressed: _downloading == null ? () => _download(report) : null,
+                  icon: const Icon(Icons.download_outlined, size: 18),
+                  label: Text(_downloading == id
+                    ? 'Preparando descarga…' : 'Descargar PDF', textAlign: TextAlign.center),
+                )),
+              ],
+            );
+          }),
+          const SizedBox(height: 6),
           Wrap(
             spacing: 8,
             runSpacing: 6,
             children: [
-              FilledButton.icon(
-                onPressed: () => _openOverview(id),
-                icon: const Icon(Icons.analytics_outlined, size: 18),
-                label: const Text('Ver resultados'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _downloading == null
-                    ? () => _download(report)
-                    : null,
-                icon: const Icon(Icons.download_outlined, size: 18),
-                label: Text(
-                  _downloading == id
-                      ? 'Preparando descarga…'
-                      : 'Descargar PDF',
-                ),
-              ),
               Semantics(
                 expanded: chatOpen,
                 child: TextButton.icon(
@@ -1561,7 +1584,7 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
                 key: ValueKey(_reportsTabSelected),
           padding: EdgeInsets.symmetric(
             horizontal: narrow ? 14 : 25,
-            vertical: narrow ? 22 : 36,
+            vertical: narrow ? 14 : 30,
           ),
           child: Center(
             child: ConstrainedBox(
