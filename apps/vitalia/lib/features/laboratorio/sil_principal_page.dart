@@ -2183,9 +2183,22 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     final collection = invitations ? 'invitations' : 'events';
     const size = 20;
     var offset = 0;
+    var action = '';
+    var actor = '';
+    var days = 0;
+    var actorDraft = '';
+    var resetCount = 0;
+    final auditActions = <String>['laboratory_created','operator_invited','operator_activated','staff_granted','operator_review_permission_changed','operator_membership_disabled','operator_membership_enabled','operator_invitation_revoked','site_created','site_updated','site_activated','site_deactivated','operator_sites_changed'];
 
-    Future<Map<String, dynamic>> load() =>
-        widget.api.silMainRequest('/labs/$lab/$endpoint?limit=$size&offset=$offset');
+    Future<Map<String, dynamic>> load() {
+      final query = Uri(queryParameters: {
+        'limit': '$size', 'offset': '$offset',
+        if (!invitations && action.isNotEmpty) 'action': action,
+        if (!invitations && actor.isNotEmpty) 'actor': actor,
+        if (!invitations && days > 0) 'days': '$days',
+      }).query;
+      return widget.api.silMainRequest('/labs/$lab/$endpoint?$query');
+    }
 
     var page = load();
     await showDialog<void>(
@@ -2195,8 +2208,81 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           title: Text(invitations ? 'Invitaciones de operadores' : 'Auditoría administrativa'),
           scrollable: true,
           content: SizedBox(
-            width: 630,
-            child: FutureBuilder<Map<String, dynamic>>(
+            width: invitations ? 630 : 850,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!invitations) ...[
+                  const Text('Consulta los cambios administrativos del laboratorio. Los filtros se aplican a todo el historial.'),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 12, runSpacing: 10,
+                    children: [
+                      SizedBox(width: 310, child: DropdownButtonFormField<String>(
+                        key: ValueKey(('audit-action', resetCount)),
+                        initialValue: action,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Tipo de evento'),
+                        items: [
+                          const DropdownMenuItem(value: '', child: Text('Todos los eventos')),
+                          for (final code in auditActions)
+                            DropdownMenuItem(value: code, child: Text(_adminHistoryLabel(code),
+                              overflow: TextOverflow.ellipsis)),
+                        ],
+                        onChanged: (value) => update(() {
+                          action = value ?? ''; offset = 0; page = load();
+                        }),
+                      )),
+                      SizedBox(width: 190, child: DropdownButtonFormField<int>(
+                        key: ValueKey(('audit-days', resetCount)),
+                        initialValue: days,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Período'),
+                        items: const [
+                          DropdownMenuItem(value: 0, child: Text('Todo el historial')),
+                          DropdownMenuItem(value: 7, child: Text('Últimos 7 días')),
+                          DropdownMenuItem(value: 30, child: Text('Últimos 30 días')),
+                          DropdownMenuItem(value: 90, child: Text('Últimos 90 días')),
+                        ],
+                        onChanged: (value) => update(() {
+                          days = value ?? 0; offset = 0; page = load();
+                        }),
+                      )),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    key: ValueKey(('audit-actor', resetCount)),
+                    initialValue: actorDraft,
+                    maxLength: 254,
+                    decoration: const InputDecoration(labelText: 'Correo del responsable',
+                      prefixIcon: Icon(Icons.search), counterText: ''),
+                    onChanged: (value) => actorDraft = value,
+                    onFieldSubmitted: (_) => update(() {
+                      actor = actorDraft.trim(); offset = 0; page = load();
+                    }),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    FilledButton.tonalIcon(
+                      onPressed: () => update(() {
+                        actor = actorDraft.trim(); offset = 0; page = load();
+                      }),
+                      icon: const Icon(Icons.search),
+                      label: const Text('Buscar eventos'),
+                    ),
+                    TextButton(
+                      onPressed: () => update(() {
+                        actor = ''; actorDraft = ''; action = ''; days = 0;
+                        resetCount++; offset = 0; page = load();
+                      }),
+                      child: const Text('Restablecer filtros'),
+                    ),
+                  ]),
+                  const Divider(height: 28),
+                ],
+                FutureBuilder<Map<String, dynamic>>(
               future: page,
               builder: (context, snapshot) {
                 if (snapshot.connectionState != ConnectionState.done) {
@@ -2240,7 +2326,9 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                         ),
                       ),
                     ),
-                    if (rows.isEmpty) const Text('No hay registros en esta página.'),
+                    if (rows.isEmpty) Text(invitations
+                        ? 'No hay registros en esta página.'
+                        : 'No hay eventos que coincidan con los filtros.'),
                     for (final row in rows)
                       Card(
                         margin: const EdgeInsets.only(bottom: 8),
@@ -2269,6 +2357,14 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                                 Text('Responsable: ${row['actorEmail'] ?? '—'}'),
                                 const SizedBox(height: 3),
                                 Text('Fecha: ${date(row['createdAt'])}'),
+                                if (row['targetLabel'] is String) ...[
+                                  const SizedBox(height: 4),
+                                  Text("${row['targetKind'] == 'site' ? 'Sede' : 'Operador'}: ${row['targetLabel']}"),
+                                ],
+                                if (row['reviewEnabled'] is bool)
+                                  Text(row['reviewEnabled'] == true
+                                    ? 'Revisión y publicación habilitadas'
+                                    : 'Revisión y publicación deshabilitadas'),
                               ],
                             ],
                           ),
@@ -2331,6 +2427,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                   ],
                 );
               },
+                ),
+              ],
             ),
           ),
           actions: [
