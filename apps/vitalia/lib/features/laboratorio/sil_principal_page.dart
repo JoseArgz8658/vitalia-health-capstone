@@ -3303,7 +3303,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
               showNotice: false,
             ),
             icon: const Icon(Icons.search),
-            label: const Text('Buscar órdenes'),
+            label: const Text('Buscar órdenes disponibles'),
           ),
           if (_operatorSites.isNotEmpty)
             ConstrainedBox(
@@ -3327,7 +3327,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                 _uploadOrderSearch.clear();
                 _execute(() => _searchUploadOrders(search: '', offset: 0), showNotice: false);
               },
-              child: const Text('Mostrar todas'),
+              child: const Text('Limpiar búsqueda'),
             ),
           if (_uploadSearchLoaded && (_uploadOffset > 0 || _uploadHasMore)) ...[
             OutlinedButton(
@@ -3351,8 +3351,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       Semantics(
         liveRegion: true,
         child: Text(_uploadSearchLoaded
-            ? '${_uploadOrderResults.length} órdenes disponibles en esta página'
-            : 'Mostrando órdenes recientes. Usa Buscar órdenes para consultar el historial completo.'),
+            ? '${_uploadOrderResults.length} ${_uploadOrderResults.length == 1 ? 'orden disponible' : 'órdenes disponibles'} en esta página'
+            : 'Mostrando órdenes recientes. Usa Buscar órdenes disponibles para consultar el historial completo.'),
       ),
       const SizedBox(height: 8),
       Semantics(
