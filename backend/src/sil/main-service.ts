@@ -327,7 +327,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
   }
 
   return {
-    patientRecovery:createSilPatientRecoveryDemo(db,'main'),
+    patientRecovery:createSilPatientRecoveryDemo(db,'main',{requireVerifiedEmail:allowPublicationOutbox}),
     getPatientReportOverview:mainOverview,
     askPatientReport:mainEducation.ask,
     async laboratoriesFor(accountId:string,role:string){

@@ -13,8 +13,11 @@ const digest=(value:string)=>createHash('sha256').update(value,'utf8').digest('h
 const sameDigest=(left:string,right:string)=>
   timingSafeEqual(Buffer.from(left,'hex'),Buffer.from(right,'hex'));
 
-export function createSilPatientRecoveryDemo(db:Pick<Pool,'connect'>, mode:'demo'|'main'='demo'){
+export function createSilPatientRecoveryDemo(db:Pick<Pool,'connect'>, mode:'demo'|'main'='demo',
+  {requireVerifiedEmail=false}={}){
   const main=mode==='main';
+  // Solo 048 tiene constancia persistente de control del correo. 047 conserva su flujo anterior.
+  const verifiedMode=main&&requireVerifiedEmail;
   const emailConfig=main?readEmailRecoveryConfig(process.env):null;
   const keys=main?'vitalia_sil_main_patient_recovery':'vitalia_sil_patient_recovery_demo';
   const events=main?'vitalia_sil_main_patient_security_audit':'vitalia_sil_patient_security_audit_demo';
@@ -46,9 +49,9 @@ export function createSilPatientRecoveryDemo(db:Pick<Pool,'connect'>, mode:'demo
            FROM public.vitalia_accounts a
            JOIN public.vitalia_account_roles r ON r.account_id=a.id AND r.role_code='paciente' AND r.active
            WHERE a.email=$1 AND a.role_code='paciente'
-             AND EXISTS(SELECT 1 FROM public.vitalia_sil_main_patients p
+             ${verifiedMode?'':`AND EXISTS(SELECT 1 FROM public.vitalia_sil_main_patients p
                JOIN public.vitalia_sil_main_laboratories l ON l.id=p.lab_id AND l.active
-               WHERE p.patient_id=a.id AND p.active)
+               WHERE p.patient_id=a.id AND p.active)`}
            FOR UPDATE OF a,r`
         :       `SELECT a.id,a.password_hash
        FROM public.vitalia_accounts a
@@ -59,6 +62,17 @@ export function createSilPatientRecoveryDemo(db:Pick<Pool,'connect'>, mode:'demo
          AND (portal.status IS NULL OR portal.status='active')
        FOR UPDATE OF a`,[email]);
     return rows[0];
+  }
+
+  async function canRecoverByEmail(client:PoolClient,patientId:string,email:string):Promise<boolean>{
+    if(!deliverableRecoveryAddress(email))return false;
+    if(!verifiedMode)return true;
+    // Comprobar la dirección vigente y que su evidencia no se haya revocado.
+    // El bloqueo evita revocaciones concurrentes durante la validación del código.
+    const proof=await client.query(
+      `SELECT 1 FROM public.vitalia_sil_main_email_evidence
+       WHERE account_id=$1 AND email=$2 AND revoked_at IS NULL FOR SHARE`,[patientId,email]);
+    return proof.rows.length===1;
   }
 
   async function audit(client:PoolClient,patientId:string,action:string){
@@ -74,7 +88,7 @@ export function createSilPatientRecoveryDemo(db:Pick<Pool,'connect'>, mode:'demo
       try {
         const code=await transact(async client=>{
           const patient=await lockPatient(client,email);
-          return patient && deliverableRecoveryAddress(email)
+          return patient && await canRecoverByEmail(client,patient.id,email)
             ? issueEmailRecoveryCode(emailConfig.signingKey,patient,email) : null;
         });
         if(code && !await sendEmailRecoveryCode(emailConfig,email,code)) {
@@ -116,7 +130,8 @@ export function createSilPatientRecoveryDemo(db:Pick<Pool,'connect'>, mode:'demo
         const backupValid=Boolean(patient && current && keyMatches &&
           sameDigest(digest(patient.password_hash),current.credential_digest));
         const emailValid=Boolean(patient && emailConfig && verifyEmailRecoveryCode(
-          emailConfig.signingKey,patient,email,recoveryKey));
+          emailConfig.signingKey,patient,email,recoveryKey) &&
+          await canRecoverByEmail(client,patient.id,email));
         if(!patient||(!backupValid&&!emailValid))throw new SilRecoveryRejected();
         const hash=await hashPassword(password);
         await client.query(
