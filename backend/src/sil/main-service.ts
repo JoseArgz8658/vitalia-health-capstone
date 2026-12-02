@@ -34,6 +34,10 @@ type SiteAccess={mode:'all'|'selected';siteIds:string[]};
 const allSites:SiteAccess={mode:'all',siteIds:[]};
 const siteFields='id,name,address,commune,region,phone,email,active,created_at AS "createdAt",updated_at AS "updatedAt"';
 
+export const administrativeAuditActions = ['laboratory_created','operator_invited','operator_activated','staff_granted','operator_review_permission_changed','operator_membership_disabled','operator_membership_enabled','operator_invitation_revoked','site_created','site_updated','site_activated','site_deactivated','operator_sites_changed'] as const;
+type AdministrativeAuditFilter={
+  action?:typeof administrativeAuditActions[number]; actor?:string; days?:number;
+};
 type Queryable=Pick<Pool,'query'>;
 
 export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
@@ -403,19 +407,36 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
       return {invitations:found.rows.slice(0,limit),hasMore:found.rows.length>limit};
     },
 
-    async listAdministrativeAudit(labId:string,limit:number,offset:number){
+    async listAdministrativeAudit(labId:string,limit:number,offset:number,
+      filters:AdministrativeAuditFilter={}){
+      // No devolver details: solamente etiquetas de objetivos administrativos.
+      // Las invitaciones y sedes se unen por el laboratorio del evento.
       const found=await db.query(
-        `SELECT e.id,e.action,e.created_at AS "createdAt",a.email AS "actorEmail"
+        `SELECT e.id,e.action,e.created_at AS "createdAt",a.email AS "actorEmail",
+           COALESCE(si.name,inv.email,target.email) AS "targetLabel",
+           CASE WHEN si.id IS NOT NULL THEN 'site'
+                WHEN inv.id IS NOT NULL OR target.id IS NOT NULL THEN 'operator'
+                ELSE NULL END AS "targetKind",
+           CASE WHEN e.action='operator_review_permission_changed'
+             AND jsonb_typeof(e.details->'enabled')='boolean'
+             THEN (e.details->>'enabled')::boolean ELSE NULL END AS "reviewEnabled"
          FROM public.vitalia_sil_main_audit e
          JOIN public.vitalia_accounts a ON a.id=e.actor_id
-         WHERE e.lab_id=$1 AND e.action IN (
-           'laboratory_created','operator_invited','operator_activated','staff_granted',
-           'operator_review_permission_changed','operator_membership_disabled',
-           'operator_membership_enabled','operator_invitation_revoked',
-           'site_created','site_updated','site_activated','site_deactivated',
-           'operator_sites_changed')
+         LEFT JOIN public.vitalia_sil_main_sites si
+           ON si.lab_id=e.lab_id AND si.id::text=e.details->>'siteId'
+         LEFT JOIN public.vitalia_sil_main_operator_invites inv
+           ON inv.lab_id=e.lab_id AND inv.id::text=e.details->>'inviteId'
+         LEFT JOIN public.vitalia_sil_main_staff st
+           ON st.lab_id=e.lab_id AND st.account_id::text=e.details->>'accountId'
+           AND st.kind='operator'
+         LEFT JOIN public.vitalia_accounts target ON target.id=st.account_id
+         WHERE e.lab_id=$1 AND e.action=ANY($4::text[])
+           AND ($5::text IS NULL OR e.action=$5)
+           AND ($6::text IS NULL OR strpos(lower(a.email),lower($6))>0)
+           AND ($7::int IS NULL OR e.created_at >= CURRENT_TIMESTAMP - make_interval(days=>$7))
          ORDER BY e.created_at DESC,e.id DESC
-         LIMIT $2 OFFSET $3`,[labId,limit+1,offset]);
+         LIMIT $2 OFFSET $3`,[labId,limit+1,offset,administrativeAuditActions,
+           filters.action??null,filters.actor??null,filters.days??null]);
       return {events:found.rows.slice(0,limit),hasMore:found.rows.length>limit};
     },
 
