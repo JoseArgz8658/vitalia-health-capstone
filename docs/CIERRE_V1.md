@@ -21,6 +21,43 @@ existente. Estos cambios no incorporan migraciones. Mantén el mismo usuario de
 Windows, la clave DPAPI y el volumen PostgreSQL 047.
 [Instalación y recuperación del entorno anterior](PRESENTACION_WINDOWS_047.md).
 
+## Estado de la actualización 048
+
+El commit `5b43c93` aprobó [la integración SIL](https://github.com/JoseArgz8658/vitalia-health-capstone/actions/runs/46836586873), Windows y Android. Los registros de CI verifican 1.053 pruebas Jest en 84 suites, la actualización de un PostgreSQL sintético 047 a 048, cuatro accesos (tres roles), PDF, permisos de conexiones reales y persistencia tras reinicio. La prueba no constituye aceptación de una instalación del equipo.
+
+La 048 conserva el volumen dedicado y añade preadmisiones, evidencia de correo
+verificado, auditoría de admisión y cola persistente de avisos. La API y el
+procesador SMTP usan roles PostgreSQL distintos, pero actualmente comparten
+el proceso Node.js. La superposición `compose.evaluacion-048.yaml` no migra
+ni crea datos. El instalador incorpora dos acciones explícitas:
+
+```powershell
+.\deploy\evaluacion-047.ps1 -Accion Estado048
+.\deploy\evaluacion-047.ps1 -Accion Iniciar048
+```
+
+La primera requiere PostgreSQL iniciado y la imagen candidata ya construida.
+La segunda requiere una 048 previamente aplicada y verificada, además de la
+compilación web existente. No ejecutar Iniciar048 como sustituto de una
+migración. Las acciones de preparación y reconstrucción 047 no son procedimientos
+de actualización a 048.
+
+El actualizador de mantenimiento conserva la autorización explícita, la
+identidad de instancia, el historial exacto y la comprobación de conexiones
+activas. Para aplicar exige también un archivo existente en
+`/run/vitalia/backup-047.dump`, montado en solo lectura, con cabecera de archivo
+custom de PostgreSQL y SHA-256 coincidente con
+`VITALIA_MAIN_BACKUP_SHA256`. La huella por sí sola ya no es suficiente.
+Esta verificación de integridad no demuestra restaurabilidad ni procedencia;
+la evidencia de recuperación debe comprobarse por separado. No se genera un
+respaldo ni se ejecuta la migración desde el instalador. Los respaldos de CI
+contienen exclusivamente datos sintéticos y se retiran al finalizar.
+
+Mientras la actualización local no esté autorizada y verificada, conserva la
+instalación 047. No uses procedimientos de reconstrucción o eliminación de
+volúmenes. El ensayo Gmail con una bandeja autorizada, la aceptación local y
+el resultado CI de los cambios posteriores a `5b43c93` siguen pendientes.
+
 ## Ensayo por rol
 
 1. **Administración.** Abre `/#/administracion`. Revisa el laboratorio, sus sedes
@@ -86,12 +123,15 @@ históricos pertenecen a la cuenta. Cada cotejo
 actualiza la evidencia del vínculo y registra en auditoría 047 el subtipo
 profile_identity_reviewed con responsable, fecha, referencia, motivo y nombres
 de campos cambiados (no sus valores). La consulta de los últimos diez eventos
-se limita al laboratorio. No se crea una ficha antes de activar la cuenta; ese
-caso y la auditoría de cambios autónomos del paciente requieren un diseño adicional.
+se limita al laboratorio. En 047 no se crea una ficha antes de activar la cuenta. El candidato 048 permite
+preadmisión con invitación, rectificación, cancelación, vencimiento y auditoría
+asociada; su uso local requiere la actualización autorizada. La auditoría de
+cambios autónomos del paciente se debe revisar por separado.
 Confirmar la asociación al laboratorio y verificar un RUT son acciones distintas.
 
-El rol de aplicación de Docker necesita revisión de privilegios y separación
-del propietario. El aviso por correo aún requiere un ensayo Gmail de extremo a
+En 047 la API Docker todavía usa el propietario. En 048 la configuración candidata
+usa roles restringidos separados, ensayados con conexiones reales en CI; el
+aislamiento del proceso SMTP sigue siendo una mejora pendiente. El aviso por correo aún requiere un ensayo Gmail de extremo a
 extremo con una bandeja autorizada. Quedan por comprobar la inferencia en
 Docker Desktop, el rendimiento bajo carga y el uso con dispositivos físicos.
 
