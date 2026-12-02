@@ -64,6 +64,14 @@ historial de una instalación desde cero, sin el asiento legado 012 de una base
 histórica. En ejecuciones siguientes verifica el marcador, los checksums y el
 inventario, y conserva el escenario y las credenciales.
 
+**Compatibilidad de la carga:** la versión compacta usa identificadores de seed v2.
+Una instalación 047 con carga v1 no se convierte ni se borra de forma implícita:
+la preparación la rechaza con un mensaje de conservación de datos. Para disponer
+del nuevo escenario se necesita una instalación dedicada vacía, identificada
+por el preflight; no apuntes el instalador a los volúmenes ni a PostgreSQL 046.
+La migración conservadora de un 047 usado requiere revisar sus vínculos y
+operaciones posteriores antes de archivar la carga anterior.
+
 La verificación comprueba salud, web, acceso autenticado, filtros, paginación,
 descarga de PDF y comparación descriptiva. Si falla, conserva el volumen y el
 archivo DPAPI para diagnosticar el estado. Las acciones comparten la misma
@@ -101,9 +109,9 @@ arranque. El operador de Alto Canelo y el de Bahía Arrayán son cuentas de
 evaluación con acceso a ámbitos distintos.
 
 El operador principal y el paciente longitudinal se precargan junto con los
-demás registros. El escenario inicial contiene 2 laboratorios, 6 sedes,
-10 operadores, 132 pacientes, 660 órdenes, 72 solicitudes pendientes y
-416 informes publicados. Francisca Valenzuela cuenta con 54 informes históricos.
+demás registros. El escenario inicial compacto contiene 2 laboratorios, 4 sedes,
+7 operadores, 20 pacientes, 100 órdenes, 12 solicitudes pendientes y
+66 informes publicados. La cuenta longitudinal conserva 54 informes históricos. Francisca Valenzuela cuenta con 54 informes históricos.
 La auditoría e indicadores se consultan desde PostgreSQL.
 
 ### Personalizar accesos solo en evaluación Docker
