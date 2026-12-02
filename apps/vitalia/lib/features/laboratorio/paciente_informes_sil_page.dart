@@ -57,6 +57,7 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
   String? _examFilter;
   String? _periodFilter;
   String? _siteFilter;
+  bool _showHistoryFilters = false;
   List<String> _reportSites = [];
   List<String> _laboratories = [];
   List<Map<String, dynamic>> _exams = [];
@@ -619,25 +620,35 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
     final prompts = [
       if (exams.isNotEmpty) ('Qué mide', '¿Qué mide la prueba ${exams.first}?'),
       ('Mis resultados', '¿Cuáles son mis resultados?'),
-      ('Observación médica', '¿Qué dice la observación de la derivación?'),
+      ('Rango de referencia', '¿Qué significa rango de referencia?'),
+    ];
+    final morePrompts = [
+      ('Observaciones del informe', '¿Qué dice la observación de la derivación?'),
       ('¿Qué datos veo?', '¿Qué datos tengo?'),
       ('¿Quién pidió el examen?', '¿Quién me pidió estos exámenes?'),
       ('Pruebas de la orden', '¿Qué exámenes incluye esta orden?'),
-      ('Rango de referencia', '¿Qué significa rango de referencia?'),
       (
         'Explicación sencilla',
         'Explícame en palabras sencillas qué miden estas pruebas.'
       ),
     ];
+    Widget promptChip(String label, String prompt) => Semantics(
+      identifier: label == 'Rango de referencia' ? 'sil-education-reference' : null,
+      child: ActionChip(
+        label: Text(label),
+        onPressed: working ? null : () => setState(() {
+          _question.text = prompt;
+          _question.selection = TextSelection.collapsed(offset: prompt.length);
+        }),
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Divider(height: 30),
-        Text('Preguntas sobre este informe',
+        const Divider(height: 24),
+        Text('Entiende tus exámenes',
             key: _educationAnchor,
             style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 6),
-        Text('Orden ${report['orderNumber']} · ${report['issuingLaboratory']}'),
         const SizedBox(height: 10),
         if (_mainSil) ...[
           SilPatientReportValues(
@@ -650,14 +661,14 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
           const SizedBox(height: 12),
         ],
         Text(
-          'Pregunta qué significan los exámenes. No ingreses datos personales.',
+          '¿Qué te gustaría saber?',
           style: Theme.of(context).textTheme.bodyMedium,
         ),
         const SizedBox(height: 4),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
-          title: const Text('Lectura fácil'),
+          title: const Text('Explicación sencilla'),
           value: _simpleReading,
           onChanged: working
               ? null
@@ -667,20 +678,28 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
           spacing: 6,
           runSpacing: 4,
           children: [
-            for (final (label, prompt) in prompts)
-              Semantics(
-                identifier: label == 'Rango de referencia' ? 'sil-education-reference' : null,
-                child: ActionChip(
-                  label: Text(label),
-                  onPressed: working
-                      ? null
-                      : () => setState(() {
-                            _question.text = prompt;
-                            _question.selection =
-                                TextSelection.collapsed(offset: prompt.length);
-                          }),
-                ),
+            for (final (label, prompt) in prompts) promptChip(label, prompt),
+          ],
+        ),
+        ExpansionTile(
+          key: ValueKey('education-more-$id'),
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(bottom: 8),
+          shape: const Border(),
+          collapsedShape: const Border(),
+          title: const Text('Más preguntas'),
+          children: [
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final (label, prompt) in morePrompts)
+                    promptChip(label, prompt),
+                ],
               ),
+            ),
           ],
         ),
         for (final turn in turns) ...[
@@ -739,7 +758,9 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
           maxLines: 2,
           enabled: _chatBusyReport == null,
           decoration: const InputDecoration(
-            labelText: 'Consulta educativa sobre este examen',
+            labelText: 'Escribe tu pregunta',
+            helperText: 'No ingreses datos personales.',
+            helperMaxLines: 2,
             hintText: '¿Qué es la glicemia?',
             border: OutlineInputBorder(),
           ),
@@ -750,14 +771,26 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
           child: FilledButton.icon(
             onPressed: canAsk ? () => _askChat(id) : null,
             icon: const Icon(Icons.chat_bubble_outline),
-            label: Text(working ? 'Consultando…' : 'Preguntar al asistente'),
+            label: Text(working ? 'Consultando…' : 'Consultar'),
           ),
         ),
         const SizedBox(height: 8),
         Text(
-          'Las cifras provienen del PDF publicado y no del modelo de IA. Coteja los valores con el original. '
-          'Cada pregunta se responde por separado y el historial solo se muestra durante tu sesión.',
+          'Orientación educativa. No reemplaza una consulta médica.',
           style: Theme.of(context).textTheme.bodySmall,
+        ),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          shape: const Border(),
+          collapsedShape: const Border(),
+          title: Text('Sobre esta orientación',
+              style: Theme.of(context).textTheme.bodySmall),
+          children: [
+            Text(
+              'Cada pregunta se responde por separado. El historial solo se muestra durante tu sesión.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
         ),
       ],
     );
@@ -1218,8 +1251,6 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
             child: Text('Historial de informes', style: theme.textTheme.titleLarge),
           ),
         ),
-        const SizedBox(height: 6),
-        const Text('Más recientes primero'),
         const SizedBox(height: 12),
         if ((_reportTotal ?? _reports.length) > 0) ...[
           TextField(
@@ -1240,7 +1271,20 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
+          if (MediaQuery.sizeOf(context).width < 600 &&
+              (_mainSil || _laboratories.isNotEmpty))
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: OutlinedButton.icon(
+                onPressed: () => setState(() {
+                  _showHistoryFilters = !_showHistoryFilters;
+                }),
+                icon: Icon(_showHistoryFilters ? Icons.expand_less : Icons.tune),
+                label: Text(_showHistoryFilters ? 'Ocultar filtros' : 'Filtros'),
+              ),
+            ),
+          if (MediaQuery.sizeOf(context).width >= 600 || _showHistoryFilters)
           LayoutBuilder(builder: (context, constraints) {
             const gap = 12.0;
             final columns = constraints.maxWidth >= 1000 ? 4
