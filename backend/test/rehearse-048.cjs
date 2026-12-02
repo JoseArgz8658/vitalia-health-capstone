@@ -1,0 +1,142 @@
+'use strict';
+// Este script solo se ejecuta en el PostgreSQL descartable de GitHub Actions.
+// No instala el candidato, no toca el historial de migraciones y siempre revierte.
+const assert=require('node:assert/strict');
+const {readFileSync}=require('node:fs');
+const {resolve}=require('node:path');
+const {randomUUID,createHash}=require('node:crypto');
+const {Pool}=require('pg');
+const candidateTables=[
+  'vitalia_sil_main_pending_admissions','vitalia_sil_main_admission_audit',
+  'vitalia_sil_main_email_evidence','vitalia_sil_main_publication_notices',
+];
+async function main(){
+  if(process.env.GITHUB_ACTIONS!=='true'||process.env.VITALIA_ISOLATED_REHEARSAL!=='YES'||
+     process.env.VITALIA_REHEARSE_048!=='YES'||process.env.PGHOST!=='127.0.0.1'||
+     process.env.PGDATABASE!=='vitalia_restored'||process.env.PGUSER!=='vitalia_restore'){
+    throw Error('Candidato 048: ensayo permitido solo en CI aislado.');
+  }
+  const db=new Pool();
+  const tx=await db.connect();
+  async function snapshot(){
+    const rows=(await tx.query(`SELECT tablename FROM pg_tables
+      WHERE schemaname='public' AND tablename LIKE 'vitalia_%' ORDER BY tablename`)).rows;
+    const data={};
+    for(const {tablename} of rows){
+      assert.match(tablename,/^vitalia_[a-z_]+$/);
+      const {rows:[row]}=await tx.query(`SELECT count(*)::text AS total,
+        md5(coalesce(string_agg(md5(to_jsonb(t)::text),'' ORDER BY md5(to_jsonb(t)::text)),'')) AS digest
+        FROM public."${tablename}" t`);
+      data[tablename]=row;
+    }
+    return data;
+  }
+  async function rejected(query,params,code){
+    await tx.query('SAVEPOINT candidate_rejection');
+    try {
+      await assert.rejects(tx.query(query,params),error=>error.code===code);
+    } finally {
+      await tx.query('ROLLBACK TO SAVEPOINT candidate_rejection');
+      await tx.query('RELEASE SAVEPOINT candidate_rejection');
+    }
+  }
+  try{
+    const check=(await tx.query(`SELECT current_database() AS db,current_user AS actor,
+      inet_server_addr()='127.0.0.1'::inet AS loopback,
+      EXISTS(SELECT 1 FROM public.vitalia_schema_migrations WHERE version='047_sil_main_staff_sites') AS v47,
+      NOT EXISTS(SELECT 1 FROM public.vitalia_schema_migrations WHERE version LIKE '048_%') AS no48`)).rows[0];
+    assert.deepEqual(check,{db:'vitalia_restored',actor:'vitalia_restore',loopback:true,v47:true,no48:true});
+    const before=await snapshot();
+    assert.ok(candidateTables.every(name=>!(name in before)));
+    await tx.query('BEGIN');
+    try{
+      await tx.query("SET LOCAL lock_timeout='5s'");
+      await tx.query(readFileSync(resolve(__dirname,'../database/candidates/048_sil_admissions_notices.sql'),'utf8'));
+      const after=await snapshot();
+      for(const [table,value] of Object.entries(before))assert.deepEqual(after[table],value,'DDL alteró filas históricas: '+table);
+      for(const table of candidateTables)assert.equal(after[table].total,'0');
+      const {rows:[fixture]}=await tx.query(`SELECT r.id AS report,r.lab_id AS lab,r.patient_id AS patient,
+        r.published_by AS operator,a.email
+        FROM public.vitalia_sil_main_reports r
+        JOIN public.vitalia_accounts a ON a.id=r.patient_id
+        WHERE r.published_at IS NOT NULL ORDER BY r.id LIMIT 1`);
+      assert.ok(fixture);
+      const {rows:[other]}=await tx.query(`SELECT id FROM public.vitalia_sil_main_laboratories
+        WHERE id<>$1 LIMIT 1`,[fixture.lab]);
+      assert.ok(other);
+      const invite=randomUUID(),admission=randomUUID(),audit=randomUUID();
+      await tx.query(`INSERT INTO public.vitalia_sil_main_patient_invites
+        (id,lab_id,issued_by,email,token_hash,identity_reference,expires_at)
+        VALUES($1,$2,$3,'preadmission-048@example.invalid',$4,'COTEJO-CI-048',now()+interval '1 day')`,
+        [invite,fixture.lab,fixture.operator,createHash('sha256').update(invite).digest('hex')]);
+      const add=`INSERT INTO public.vitalia_sil_main_pending_admissions
+        (id,lab_id,invitation_id,created_by,identity_checked_by,first_name,first_surname,birth_date,rut,expires_at)
+        VALUES($1,$2,$3,$4,$4,'Persona','Ensayo','1990-01-01','99999999-9',now()+interval '1 day')`;
+      await rejected(add,[admission,other.id,invite,fixture.operator],'23503');
+      await tx.query(add,[admission,fixture.lab,invite,fixture.operator]);
+      await rejected(add,[randomUUID(),fixture.lab,invite,fixture.operator],'23505');
+      await tx.query(`INSERT INTO public.vitalia_sil_main_admission_audit
+        (id,lab_id,admission_id,actor_id,action,reason,changed_fields)
+        VALUES($1,$2,$3,$4,'created','initial_admission',ARRAY['firstName','rut'])`,
+        [audit,fixture.lab,admission,fixture.operator]);
+      await rejected(`UPDATE public.vitalia_sil_main_admission_audit SET changed_fields='{}' WHERE id=$1`,[audit],'P0001');
+      await rejected(`UPDATE public.vitalia_sil_main_pending_admissions SET first_name='Otra' WHERE id=$1`,[admission],'23514');
+      await rejected(`UPDATE public.vitalia_sil_main_pending_admissions
+        SET state='cancelled',revision=revision+1 WHERE id=$1`,[admission],'23514');
+      await tx.query(`UPDATE public.vitalia_sil_main_pending_admissions
+        SET state='cancelled',first_name=NULL,first_surname=NULL,birth_date=NULL,rut=NULL,
+        revision=revision+1 WHERE id=$1`,[admission]);
+      const cancelled=(await tx.query(`SELECT state,first_name,rut,revision
+        FROM public.vitalia_sil_main_pending_admissions WHERE id=$1`,[admission])).rows[0];
+      assert.deepEqual(cancelled,{state:'cancelled',first_name:null,rut:null,revision:'2'});
+      await rejected(`UPDATE public.vitalia_sil_main_pending_admissions
+        SET state='pending',revision=revision+1 WHERE id=$1`,[admission],'23514');
+
+      // No se inferirá evidencia de una cuenta ya presente. Simular un OTP explícito.
+      await tx.query(`INSERT INTO public.vitalia_sil_main_email_evidence(account_id,email,method)
+        VALUES($1,$2,'authenticated_otp')`,[fixture.patient,fixture.email]);
+      await rejected(`INSERT INTO public.vitalia_sil_main_email_evidence(account_id,email,method)
+        VALUES($1,$2,'clinical_link')`,[fixture.patient,'otro@example.invalid'],'23514');
+
+      const enqueue=async id=>(await tx.query('SELECT public.vitalia_sil_main_enqueue_notice($1) AS ok',[id])).rows[0].ok;
+      assert.equal(await enqueue(randomUUID()),false);
+      assert.equal(await enqueue(fixture.report),true);
+      assert.equal(await enqueue(fixture.report),false);
+      const claim=async ()=>(await tx.query('SELECT * FROM public.vitalia_sil_main_claim_notices(1)')).rows;
+      const settle=async (id,attempt,outcome)=>(await tx.query(
+        'SELECT public.vitalia_sil_main_settle_notice($1,$2,$3) AS ok',[id,attempt,outcome])).rows[0].ok;
+      const [first]=await claim();
+      assert.equal(first.report_id,fixture.report);
+      assert.equal(first.attempts,1);
+      assert.deepEqual(await claim(),[]);
+      assert.equal(await settle(fixture.report,randomUUID(),'accepted'),false);
+      assert.equal(await settle(fixture.report,first.attempt_id,'retry'),true);
+      assert.deepEqual(await claim(),[]);
+      await tx.query(`UPDATE public.vitalia_sil_main_publication_notices
+        SET next_attempt_at=clock_timestamp()-interval '1 second' WHERE report_id=$1`,[fixture.report]);
+      const [second]=await claim();
+      assert.equal(second.attempts,2);
+      assert.notEqual(second.attempt_id,first.attempt_id);
+      assert.equal(await settle(fixture.report,first.attempt_id,'accepted'),false);
+      // Simular caída del worker con SMTP en estado desconocido.
+      await tx.query(`UPDATE public.vitalia_sil_main_publication_notices
+        SET lease_until=clock_timestamp()-interval '1 second' WHERE report_id=$1`,[fixture.report]);
+      assert.deepEqual(await claim(),[]);
+      assert.equal(await settle(fixture.report,second.attempt_id,'accepted'),false);
+      const notice=(await tx.query(`SELECT status,error_code,attempts FROM public.vitalia_sil_main_publication_notices
+        WHERE report_id=$1`,[fixture.report])).rows[0];
+      assert.deepEqual(notice,{status:'uncertain',error_code:'lease_expired',attempts:2});
+      const afterExercise=await snapshot();
+      for(const [table,value] of Object.entries(before)){
+        // Solo la invitación sintética de este ensayo ha sido insertada en una tabla previa.
+        if(table==='vitalia_sil_main_patient_invites')continue;
+        assert.deepEqual(afterExercise[table],value,'El ensayo alteró una tabla histórica: '+table);
+      }
+    } finally {
+      await tx.query('ROLLBACK');
+    }
+    assert.deepEqual(await snapshot(),before,'El rollback no preservó el estado 047');
+    console.log('048 candidato: DDL aditivo, aislamiento referencial, retención, auditoría inmutable, evidencia de buzón, aviso único, lease/reintento e incertidumbre probados; rollback preservó 047.');
+  }finally{tx.release();await db.end();}
+}
+main().catch(error=>{console.error(error.message);process.exitCode=1;});

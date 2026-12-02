@@ -80,6 +80,15 @@ jobs:
           PGDATABASE: vitalia_restored
           PGPASSWORD: isolated-ci-only
         run: node test/sil-main-journey.cjs
+      - name: Ensayar candidato 048 sin instalarlo en 047
+        env:
+          VITALIA_ISOLATED_REHEARSAL: 'YES'
+          VITALIA_REHEARSE_048: 'YES'
+          PGHOST: 127.0.0.1
+          PGUSER: vitalia_restore
+          PGDATABASE: vitalia_restored
+          PGPASSWORD: isolated-ci-only
+        run: node test/rehearse-048.cjs
       - name: Retirar PostgreSQL temporal
         if: always()
         run: docker stop "vitalia-db-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true

@@ -1,6 +1,7 @@
 # Diseño de cierre: admisión previa y notificaciones persistentes
 
-**Estado: propuesta técnica, no implementada ni aplicada en PostgreSQL.**
+**Estado: diseño y SQL candidato versionados; no incorporados al migrador
+de instalación ni aplicados a PostgreSQL del usuario.**
 Base: esquema 047 y PR #84. No modificar migraciones históricas. La incorporación
 requiere una migración aditiva, permisos mínimos, pruebas de actualización y
 autorización expresa antes de aplicarla a una instalación existente.
@@ -93,3 +94,30 @@ Ensayar contra PostgreSQL aislado y preservar registros históricos.
 **Decisión pendiente:** alcance y retención de preadmisiones, método de
 rectificación de identidad acreditada y autorización de migración aditiva.
 No aplicar SQL ni alterar esquema 047 del usuario en esta etapa.
+
+
+## D. Candidato SQL y ensayo controlado
+
+El archivo [048_sil_admissions_notices.sql](../backend/database/candidates/048_sil_admissions_notices.sql)
+se conserva fuera de `database/migrations` intencionalmente. El instalador y el
+verificador 047 continúan exigiendo su historial original. No ejecutar este
+archivo a mano en una instalación existente.
+
+El ensayo `backend/test/rehearse-048.cjs` se ejecuta después del recorrido SIL
+sobre el PostgreSQL descartable del job database-safety. Exige explícitamente
+GitHub Actions, identidad de base/usuario y conexión loopback. Aplica el SQL
+dentro de una transacción, compara las huellas de las filas históricas, prueba
+restricciones de aislamiento, borrado lógico de datos personales, unicidad de
+avisos y transiciones de intentos, y revierte la transacción incluso al fallar.
+Comprueba también que las tablas candidatas no existan al finalizar.
+
+La función de encolado se deberá llamar dentro de la transacción real de
+publicación. Las funciones de claim y settle son primitivas de persistencia,
+no un worker SMTP activo. Antes de activar el worker, retirar el envío
+inmediato del router para no duplicar notificaciones. Nunca generar avisos
+retroactivos para informes históricos. Los intentos con resultado incierto se
+detienen: no se reintentan automáticamente. El ensayo SQL no demuestra todavía
+la concurrencia real entre procesos, recepción SMTP ni recuperación por
+reinicio de un worker. La integración de backend, Flutter, permisos de
+ejecución, migrador controlado y prueba de actualización en una instalación
+dedicada quedan pendientes.

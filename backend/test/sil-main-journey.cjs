@@ -1200,13 +1200,16 @@ async function main() {
     await call('reviewer','POST',otherLab+'/orders/'+orderId+'/clinical/results/preview',404,matching);
     const resultPreview=async file=>(await call('uploader','POST',resultsPreview,200,file)).json();
     assert.deepEqual(await resultPreview(matching),{
-      state:'text_ready',items:[{examCode:'glicemia',analyte:'Glucosa',unit:'mg/dL',suggestedValue:91.2}],
+      state:'text_ready',method:'pdf',requiresReview:true,
+      items:[{examCode:'glicemia',analyte:'Glucosa',unit:'mg/dL',suggestedValue:91.2}],
     });
     for(const file of [
       resultsPdf(wrongBarcode,'Glucosa 91,2 mg/dL'),
       resultsPdf(barcode,'Muestra: '+wrongBarcode,'Glucosa 91,2 mg/dL'),
     ]){
-      assert.deepEqual(await resultPreview(file),{state:'sample_mismatch',items:[]});
+      assert.deepEqual(await resultPreview(file),{
+        state:'sample_mismatch',items:[],method:'pdf',requiresReview:true,
+      });
     }
     for(const lines of [
       ['Glucosa 5 mmol/L'],
