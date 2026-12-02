@@ -138,7 +138,7 @@ try {
     $listening = @(Get-NetTCPConnection -State Listen -LocalPort 5173 -ErrorAction SilentlyContinue).Count -gt 0
     Assert-VitaliaEvaluationPort $listening $ownedWeb
 
-    if ($Accion -in @('Preflight','Preparar')) {
+    if ($Accion -in @('Preflight','Preparar','ReemplazarEscenario')) {
         # En Windows, Get-Command flutter puede devolver flutter.bat y flutter
         # (script Unix). Seleccionar un único ejecutable, preferentemente .bat.
         $flutterCandidates = @(Get-Command $FlutterCommand -CommandType Application -ErrorAction SilentlyContinue)
@@ -182,6 +182,15 @@ try {
         # Solo detiene los dos servicios del proyecto dedicado. Nunca hace
         # docker compose down -v ni borra los volúmenes de Vitalia principal.
         Invoke-VitaliaDocker ($compose + @('stop','web','api'))
+        Push-Location (Join-Path $root 'apps\vitalia')
+        try {
+            & $flutterPath pub get
+            if ($LASTEXITCODE -ne 0) { throw 'Falló flutter pub get. No se modificaron los datos 047.' }
+            & $flutterPath build web --release --no-web-resources-cdn "--output=$web" `
+                --dart-define=VITALIA_SIL_MAIN_MODE=true --dart-define=VITALIA_API_SAME_ORIGIN=true `
+                --dart-define=VITALIA_EVALUATION_047=true
+            if ($LASTEXITCODE -ne 0) { throw 'Falló la compilación Flutter. No se modificaron los datos 047.' }
+        } finally { Pop-Location }
         Invoke-VitaliaDocker ($compose + @('build','api'))
         Invoke-VitaliaDocker ($compose + @('up','-d','--no-build','--pull','never',
             '--wait','--wait-timeout','120','postgres'))
