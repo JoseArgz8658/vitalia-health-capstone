@@ -112,7 +112,7 @@ async function verifyResetBoundary(tx:PoolClient,instance:string,
   await verifyHistory(tx,plan);
   const otherSchemas=await tx.query<{count:number}>(`SELECT count(*)::int AS count
     FROM pg_namespace WHERE nspname NOT IN ('public','information_schema')
-      AND nspname NOT LIKE 'pg\\_%' ESCAPE '\\'`);
+      AND left(nspname,3)<>'pg_'`);
   if(otherSchemas.rows[0].count!==0) {
     throw new Error('La base contiene esquemas adicionales. No se reemplazó el escenario.');
   }
