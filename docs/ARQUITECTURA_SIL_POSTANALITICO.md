@@ -15,6 +15,7 @@ flowchart TB
     DB["PostgreSQL"]
     WORKER["Procesador de documentos"]
     PORTAL -->|"Web"| NGINX
+    PORTAL -->|"Web en Windows nativo"| API
     PORTAL -->|"Android"| API
     NGINX -->|"/api"| API
     API -->|"Roles y transacciones"| DB
@@ -30,6 +31,25 @@ flowchart TB
 - La extracción asistida propone datos para cotejo humano. El asistente de
   informes responde con orientación educativa. La comparación conserva examen,
   analito, unidad y laboratorio como criterios de compatibilidad.
+
+Las dos modalidades de evaluación usan PostgreSQL 16 y verifican el historial
+del esquema 047. En Docker, Nginx sirve Flutter y enruta `/api` a Express.
+En Windows nativo, Express sirve ambos desde el mismo origen. Cada instalador
+verifica la identidad de su base dedicada antes de inicializar o arrancar.
+
+### Extracción y orientación
+
+- La extracción de la solicitud aprovecha el texto disponible en el PDF.
+  Si el documento carece de texto utilizable, el SIL permite cotejar y
+  completar los datos manualmente. Los escaneos requieren OCR para convertir
+  su imagen en texto. La extracción automática universal queda fuera de la
+  demostración.
+- Las definiciones y los resúmenes educativos deterministas se resuelven en el
+  backend. En instalaciones con modelo local habilitado, determinadas preguntas
+  abiertas pueden usarlo. La evaluación 047 usa solo las respuestas
+  deterministas y el portal muestra opciones de consulta cuando la respuesta
+  necesita el modelo. La orientación se limita a explicar el informe y conserva
+  el acceso al PDF autorizado.
 
 ## Recorrido de roles
 

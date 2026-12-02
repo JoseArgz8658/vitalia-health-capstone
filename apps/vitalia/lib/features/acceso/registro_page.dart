@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/tema_vitalia.dart';
 import '../../core/auth_api.dart';
 import 'credenciales_paciente.dart';
 
@@ -10,6 +11,9 @@ class RegistroPage extends StatefulWidget {
 }
 
 class _RegistroPageState extends State<RegistroPage> {
+  static const _fictionalRegistration = silPatientDemo ||
+      bool.fromEnvironment('VITALIA_EVALUATION_047');
+
   final _form = GlobalKey<FormState>();
   final _email = TextEditingController();
   final _password = TextEditingController();
@@ -29,6 +33,7 @@ class _RegistroPageState extends State<RegistroPage> {
   Future<void> _register() async {
     if (_busy || _processed || !(_form.currentState?.validate() ?? false))
       return;
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _busy = true;
       _message = null;
@@ -39,7 +44,10 @@ class _RegistroPageState extends State<RegistroPage> {
         setState(() {
           _processed = true;
           _message =
-              'Solicitud procesada. Vuelve al acceso para iniciar sesión con tu correo.';
+              'Solicitud recibida. Si este correo es nuevo, inicia sesión con la '
+              'contraseña que acabas de ingresar. Si ya tenías una cuenta, usa la '
+              'contraseña anterior o la opción «Olvidé mi contraseña», si está disponible. '
+              'Para ver tus informes, el laboratorio debe verificar y vincular tu cuenta.';
         });
     } on AuthFailure catch (e) {
       if (mounted) setState(() => _message = e.message);
@@ -82,9 +90,7 @@ class _RegistroPageState extends State<RegistroPage> {
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Image.asset('assets/branding/vitalia-simbolo.png',
-                                height: 88,
-                                semanticLabel: 'Símbolo de Vitalia Health'),
+                            const VitaliaBrandMark(height: 88),
                             const SizedBox(height: 16),
                             Text('Comienza con Vitalia',
                                 textAlign: TextAlign.center,
@@ -92,68 +98,75 @@ class _RegistroPageState extends State<RegistroPage> {
                                     Theme.of(context).textTheme.headlineSmall),
                             const SizedBox(height: 8),
                             const Text(
-                                silPatientDemo
-                                    ? 'Crea una cuenta ficticia para consultar informes que el laboratorio publique para esa cuenta. Si recibiste una invitación, actívala desde el acceso.'
+                                _fictionalRegistration
+                                    ? 'Para esta evaluación, usa un correo nuevo que termine en @example.invalid. Esta dirección solo se usa para iniciar sesión.'
                                     : 'Crea tu cuenta para reunir tus exámenes y consultar su revisión profesional.',
                                 textAlign: TextAlign.center),
                             const SizedBox(height: 24),
                             if (!_processed) ...[
-                              TextFormField(
-                                  controller: _email,
-                                  enabled: !_busy,
-                                  autocorrect: false,
-                                  keyboardType: TextInputType.emailAddress,
-                                  textInputAction: TextInputAction.next,
-                                  decoration: const InputDecoration(
-                                      labelText: 'Correo electrónico',
-                                      prefixIcon: Icon(Icons.mail_outline)),
-                                  autofillHints: const [AutofillHints.email],
-                                  validator: validatePatientEmail),
+                              Semantics(
+                                  identifier: 'patient-registration-email',
+                                  child: TextFormField(
+                                      controller: _email,
+                                      enabled: !_busy,
+                                      autocorrect: false,
+                                      keyboardType: TextInputType.emailAddress,
+                                      textInputAction: TextInputAction.next,
+                                      decoration: const InputDecoration(
+                                          labelText: 'Correo electrónico',
+                                          prefixIcon: Icon(Icons.mail_outline)),
+                                      autofillHints: const [AutofillHints.email],
+                                      validator: (value) => validatePatientEmail(
+                                          value, demo: _fictionalRegistration))),
                               const SizedBox(height: 20),
-                              TextFormField(
-                                  controller: _password,
-                                  enabled: !_busy,
-                                  obscureText: _hidden,
-                                  autocorrect: false,
-                                  enableSuggestions: false,
-                                  textInputAction: TextInputAction.next,
-                                  autofillHints: const [
-                                    AutofillHints.newPassword
-                                  ],
-                                  decoration: InputDecoration(
-                                      labelText: 'Contraseña',
-                                      prefixIcon:
-                                          const Icon(Icons.lock_outline),
-                                      suffixIcon: IconButton(
-                                        tooltip: _hidden
-                                            ? 'Mostrar contraseñas'
-                                            : 'Ocultar contraseñas',
-                                        onPressed: _busy
-                                            ? null
-                                            : () => setState(
-                                                () => _hidden = !_hidden),
-                                        icon: Icon(_hidden
-                                            ? Icons.visibility_outlined
-                                            : Icons.visibility_off_outlined),
-                                      ),
-                                      helperText: 'Al menos 12 caracteres.',
-                                      helperMaxLines: 2),
-                                  validator: validateNewPatientPassword),
+                              Semantics(
+                                  identifier: 'patient-registration-password',
+                                  child: TextFormField(
+                                      controller: _password,
+                                      enabled: !_busy,
+                                      obscureText: _hidden,
+                                      autocorrect: false,
+                                      enableSuggestions: false,
+                                      textInputAction: TextInputAction.next,
+                                      autofillHints: const [
+                                        AutofillHints.newPassword
+                                      ],
+                                      decoration: InputDecoration(
+                                          labelText: 'Contraseña',
+                                          prefixIcon:
+                                              const Icon(Icons.lock_outline),
+                                          suffixIcon: IconButton(
+                                            tooltip: _hidden
+                                                ? 'Mostrar contraseñas'
+                                                : 'Ocultar contraseñas',
+                                            onPressed: _busy
+                                                ? null
+                                                : () => setState(
+                                                    () => _hidden = !_hidden),
+                                            icon: Icon(_hidden
+                                                ? Icons.visibility_outlined
+                                                : Icons.visibility_off_outlined),
+                                          ),
+                                          helperText: 'Al menos 12 caracteres.',
+                                          helperMaxLines: 2),
+                                      validator: validateNewPatientPassword)),
                               const SizedBox(height: 20),
-                              TextFormField(
-                                  controller: _confirmation,
-                                  enabled: !_busy,
-                                  obscureText: _hidden,
-                                  autocorrect: false,
-                                  enableSuggestions: false,
-                                  textInputAction: TextInputAction.done,
-                                  onFieldSubmitted: (_) => _register(),
-                                  decoration: const InputDecoration(
-                                      labelText: 'Confirmar contraseña',
-                                      prefixIcon: Icon(Icons.lock_outline)),
-                                  validator: (v) => v == _password.text
-                                      ? null
-                                      : 'Las contraseñas no coinciden.'),
+                              Semantics(
+                                  identifier: 'patient-registration-confirmation',
+                                  child: TextFormField(
+                                      controller: _confirmation,
+                                      enabled: !_busy,
+                                      obscureText: _hidden,
+                                      autocorrect: false,
+                                      enableSuggestions: false,
+                                      textInputAction: TextInputAction.done,
+                                      onFieldSubmitted: (_) => _register(),
+                                      decoration: const InputDecoration(
+                                          labelText: 'Confirmar contraseña',
+                                          prefixIcon: Icon(Icons.lock_outline)),
+                                      validator: (v) => v == _password.text
+                                          ? null
+                                          : 'Las contraseñas no coinciden.')),
                               const SizedBox(height: 24),
                             ],
                             if (_message != null) ...[

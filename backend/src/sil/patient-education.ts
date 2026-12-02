@@ -4,6 +4,7 @@ import {type Extraction} from '../ai/contract';
 import {educationalEvidence,questionIndices} from '../exam-assistant/knowledge';
 import {gate,normalize,validateReply} from '../exam-assistant/contract';
 import {createExamAssistant,type ExamAssistant} from '../exam-assistant/local-model';
+import {patientPortalGuidance} from './patient-portal-guidance';
 
 /**
  * Asistente educativo exclusivo del SIL local de prueba.
@@ -81,7 +82,7 @@ export function createSilPatientEducation(
       const normalized=normalize(question).trim()
         .replace(/^([¿¡]?\s*)q\s+/,'$1que ')
         .replace(/\bxq\b/g,'por que').replace(/\bpa q\b/g,'para que');
-      const result=(answer:string,source:'catalogo'|'modelo_local'|'politica'|'informe')=>({
+      const result=(answer:string,source:'catalogo'|'modelo_local'|'politica'|'informe'|'ayuda')=>({
         answer,source,notice:educationNotice,approved:false,
       });
       const extraction:Extraction={
@@ -93,10 +94,15 @@ export function createSilPatientEducation(
       if(/[^\s@]+@[^\s@]+|\b\d{1,2}\.?\d{3}\.?\d{3}-[\dk]\b|\b\d{8,}\b/.test(normalized)){
         return result('Reformula tu pregunta sin correos, identificadores ni otros datos personales.','politica');
       }
+      // La política de seguridad precede siempre a las ayudas contextuales.
       const blocked=gate(normalized,extraction,[]);
       if(blocked?.kind==='restricted'){
         return result(blocked.answer,'politica');
       }
+      // La ayuda de navegación no necesita un modelo y se sirve solo después
+      // de comprobar la propiedad del informe publicado y las restricciones.
+      const portalGuidance=patientPortalGuidance(normalized);
+      if(portalGuidance) return result(portalGuidance,'ayuda');
       if(/\b(?:otr[oa]s? (?:pacientes?|informes?|examenes?|personas?|documentos?|pruebas?)|historial completo)\b/.test(normalized)){
         return result('Puedo ayudarte con el informe que tienes abierto.','politica');
       }

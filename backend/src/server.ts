@@ -32,6 +32,11 @@ import { checkDatabaseAvailability } from './database/availability';
 import { createCredentialAuthenticator } from './auth/credentials';
 import { issueSession, findSessionAccount, revokeSession } from './auth/sessions';
 import { createPatientRegistrar } from './auth/registration';
+import { access } from 'node:fs/promises';
+import { isAbsolute, join } from 'node:path';
+import { verifyEvaluationSchema } from './database/evaluation-047';
+import { evaluationDatabase, isEvaluationInstance, nativeApp, nativeRuntime,
+  verifyNativeIdentity } from './database/evaluation-047-native';
 
 async function main(): Promise<void> {
   let pool: Pool | undefined;
@@ -59,9 +64,40 @@ async function main(): Promise<void> {
   }
   try {
     const config = readConfig(process.env);
-    const database = createDatabasePool(readDatabaseConfig(process.env));
+    const dbConfig = readDatabaseConfig(process.env);
+    const evaluation = process.env.VITALIA_EVALUATION_047 === 'YES';
+    const native = process.env.VITALIA_RUNTIME === nativeRuntime;
+    const instance = process.env.VITALIA_047_INSTANCE;
+    let nativeWeb: { path: string; port: number } | undefined;
+    if (native) {
+      const path = process.env.VITALIA_047_NATIVE_WEB ?? '';
+      if (!evaluation || process.env.VITALIA_SIL_MAIN_MODE !== 'YES' ||
+          config.HOST !== '127.0.0.1' || dbConfig.host !== '127.0.0.1' ||
+          dbConfig.database !== evaluationDatabase || dbConfig.user !== nativeApp ||
+          !isEvaluationInstance(instance) || !isAbsolute(path)) {
+        throw new Error('Configuración de evaluación nativa inválida.');
+      }
+      await access(join(path, 'index.html'));
+      await access(join(path, 'main.dart.js'));
+      nativeWeb = { path, port: config.PORT };
+    }
+    const database = createDatabasePool(dbConfig);
     pool = database;
     await checkDatabaseAvailability(database);
+    if (native && isEvaluationInstance(instance)) {
+      const tx = await database.connect();
+      try {
+        await tx.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        await verifyNativeIdentity(tx, instance, nativeApp);
+        await verifyEvaluationSchema(tx, instance);
+        await tx.query('COMMIT');
+      } catch (error) {
+        await tx.query('ROLLBACK');
+        throw error;
+      } finally {
+        tx.release();
+      }
+    }
     const schema = await database.query<{ ready: boolean }>(
       `SELECT to_regclass('public.vitalia_accounts') IS NOT NULL
        AND to_regclass('public.vitalia_sessions') IS NOT NULL
@@ -101,19 +137,53 @@ async function main(): Promise<void> {
         throw new Error('SIL principal solicitado sin esquema 041: activación bloqueada.');
       }
     }
-    const storageConfig = readStorageConfig(process.env);
-    storage = createStorageClient(storageConfig);
-    await checkPrivateBucket(storage, storageConfig);
-    const careUpload = createCareUploadService(documentDatabase(database));
-    const documents = createDocumentService(documentDatabase(database), s3DocumentStorage(storage, storageConfig), careUpload);
     const authenticate = await createCredentialAuthenticator(database,{guardPatientSession:process.env.VITALIA_SIL_MAIN_MODE==='YES'});
-    const register = createPatientRegistrar(database);
-    server = createApp({
+    const register = createPatientRegistrar(database,{demoOnly:evaluation});
+    const auth = {
       authenticate,
-      issue: (id,mode,hash) => issueSession(database, id,mode,hash),
-      find: token => findSessionAccount(database, token),
-      revoke: token => revokeSession(database, token),
-    }, register, documents, createProcessingService(database), createAssignmentService(documentDatabase(database)), createProfessionalService(documentDatabase(database), s3DocumentStorage(storage, storageConfig)), createReviewService(documentDatabase(database)), createExplanationService(documentDatabase(database), createExplanationGenerator()), createExamAssistantService(documentDatabase(database), createExamAssistant()), createProfileService(documentDatabase(database)), createInstitutionService(documentDatabase(database)), createOnboardingService(documentDatabase(database)), createTeamService(documentDatabase(database)), createCredentialVerificationService(documentDatabase(database)), createCareCatalogService(database), careUpload, createCareInboxService(documentDatabase(database), s3DocumentStorage(storage, storageConfig)), createCareHistoryService(documentDatabase(database)), createSilService(database), createSilMainService(database)).listen(config.PORT, config.HOST);
+      issue: (id: Parameters<typeof issueSession>[1],
+        mode?: Parameters<typeof issueSession>[2], hash?: string) => issueSession(database, id,mode,hash),
+      find: (token:string) => findSessionAccount(database, token),
+      revoke: (token:string) => revokeSession(database, token),
+    };
+    const silMain = createSilMainService(database,{allowLocalModel:!evaluation});
+    if (evaluation && !native) {
+      if (process.env.VITALIA_RUNTIME !== 'container' ||
+          process.env.VITALIA_SIL_MAIN_MODE !== 'YES') {
+        throw new Error('La evaluación local solo admite el SIL principal en contenedor.');
+      }
+      const identity = await database.query<{dedicated:boolean}>(`SELECT
+        current_database()='vitalia_evaluacion_047' AND current_user='vitalia_eval047'
+        AND to_regclass('public.vitalia_evaluation_047') IS NOT NULL
+        AND to_regclass('public.vitalia_sil_main_staff_sites') IS NOT NULL
+        AND EXISTS (SELECT FROM public.vitalia_schema_migrations
+          WHERE version='047_sil_main_staff_sites') AS dedicated`);
+      if (identity.rows[0]?.dedicated !== true) {
+        throw new Error('La evaluación requiere la base dedicada con esquema 047.');
+      }
+      const marker = await database.query<{ok:boolean}>(
+        'SELECT EXISTS (SELECT FROM public.vitalia_evaluation_047 WHERE singleton AND instance_id=$1) AS ok',
+        [process.env.VITALIA_047_INSTANCE],
+      );
+      if (marker.rows[0]?.ok !== true) {
+        throw new Error('La API y la base corresponden a instalaciones diferentes.');
+      }
+    }
+    if (evaluation) {
+      // El SIL principal guarda sus PDF en PostgreSQL. Las rutas legadas
+      // que requieren S3 quedan sin registrar en la evaluación dedicada.
+      server = createApp(auth,register,undefined,undefined,undefined,undefined,
+        undefined,undefined,undefined,createProfileService(documentDatabase(database)),
+        undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,
+        undefined,silMain,nativeWeb).listen(config.PORT, config.HOST);
+    } else {
+      const storageConfig = readStorageConfig(process.env);
+      storage = createStorageClient(storageConfig);
+      await checkPrivateBucket(storage, storageConfig);
+      const careUpload = createCareUploadService(documentDatabase(database));
+      const documents = createDocumentService(documentDatabase(database), s3DocumentStorage(storage, storageConfig), careUpload);
+      server = createApp(auth, register, documents, createProcessingService(database), createAssignmentService(documentDatabase(database)), createProfessionalService(documentDatabase(database), s3DocumentStorage(storage, storageConfig)), createReviewService(documentDatabase(database)), createExplanationService(documentDatabase(database), createExplanationGenerator()), createExamAssistantService(documentDatabase(database), createExamAssistant()), createProfileService(documentDatabase(database)), createInstitutionService(documentDatabase(database)), createOnboardingService(documentDatabase(database)), createTeamService(documentDatabase(database)), createCredentialVerificationService(documentDatabase(database)), createCareCatalogService(database), careUpload, createCareInboxService(documentDatabase(database), s3DocumentStorage(storage, storageConfig)), createCareHistoryService(documentDatabase(database)), createSilService(database), silMain).listen(config.PORT, config.HOST);
+    }
     server.on('listening', () => console.info('Vitalia API iniciada en el entorno local.'));
     server.on('error', () => {
       console.error('No se pudo iniciar el servidor. Revisa el puerto y la dirección configurados.');
@@ -122,7 +192,11 @@ async function main(): Promise<void> {
     process.on('SIGINT', () => { void shutdown(); });
     process.on('SIGTERM', () => { void shutdown(); });
   } catch {
-    console.error('No se pudo iniciar Vitalia API. Revisa configuración, PostgreSQL, S3 y las migraciones de acceso y documentos.');
+    if (process.env.VITALIA_RUNTIME === nativeRuntime) {
+      console.error('No se pudo iniciar Vitalia nativa. Ejecuta Verificar y revisa la base 047, la compilación y el puerto.');
+    } else {
+      console.error('No se pudo iniciar Vitalia API. Revisa configuración, PostgreSQL, S3 y las migraciones de acceso y documentos.');
+    }
     await shutdown(1);
   }
 }

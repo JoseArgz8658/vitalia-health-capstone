@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show SemanticsRole;
 
 import '../../core/tema_vitalia.dart';
 
@@ -91,9 +92,9 @@ class SilWorkspaceSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: ColoresVitalia.blanco,
+    color: ColoresVitalia.superficie,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.all(Radius.circular(12)),
+      borderRadius: BorderRadius.all(Radius.circular(14)),
       side: BorderSide(color: ColoresVitalia.borde),
     ),
     clipBehavior: Clip.antiAlias,
@@ -143,7 +144,7 @@ class SilWorkspaceStatus extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      color: positive ? ColoresVitalia.verdeSuave : ColoresVitalia.fondoAzul,
+      color: positive ? ColoresVitalia.verdeSuave : ColoresVitalia.pendienteSuave,
       borderRadius: BorderRadius.circular(6),
     ),
     child: Padding(
@@ -168,12 +169,7 @@ class SilWorkspaceBrand extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Image.asset(
-        'assets/branding/vitalia-simbolo.png',
-        width: 32,
-        height: 32,
-        excludeFromSemantics: true,
-      ),
+      const VitaliaBrandMark(width: 32, height: 32, excludeFromSemantics: true),
       const SizedBox(width: 10),
       const Flexible(
         child: Text(
@@ -254,7 +250,7 @@ class SilWorkspaceSidebar extends StatelessWidget {
         child: SizedBox(
           width: 244,
           child: ColoredBox(
-            color: const Color(0xFF102C3F),
+            color: const Color(0xFF18382C),
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
               children: [
@@ -268,11 +264,11 @@ class SilWorkspaceSidebar extends StatelessWidget {
                         style: TextButton.styleFrom(
                           alignment: AlignmentDirectional.centerStart,
                           foregroundColor: tab.selected
-                              ? const Color(0xFF102C3F)
-                              : const Color(0xFFE2EEF3),
-                          disabledForegroundColor: const Color(0xFFB0C5D1),
+                              ? const Color(0xFF18382C)
+                              : const Color(0xFFE8F0E5),
+                          disabledForegroundColor: const Color(0xFFB8CBBF),
                           backgroundColor: tab.selected
-                              ? const Color(0xFFBEEFE3)
+                              ? const Color(0xFFD8EDCA)
                               : Colors.transparent,
                           minimumSize: const Size.fromHeight(52),
                           padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -310,12 +306,14 @@ class SilWorkspaceBottomNavigation extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: const BoxDecoration(
-      color: Colors.white,
+      color: ColoresVitalia.superficie,
       border: Border(top: BorderSide(color: ColoresVitalia.borde)),
     ),
     child: SafeArea(
       top: false,
       child: Semantics(
+        container: true,
+        role: SemanticsRole.navigation,
         label: label,
         child: Padding(
           padding: const EdgeInsets.all(6),
@@ -330,10 +328,10 @@ class SilWorkspaceBottomNavigation extends StatelessWidget {
                         minimumSize: const Size.fromHeight(56),
                         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
                         foregroundColor: tab.selected
-                            ? ColoresVitalia.azulActivo
+                            ? ColoresVitalia.blanco
                             : ColoresVitalia.textoSecundario,
                         backgroundColor: tab.selected
-                            ? ColoresVitalia.azulSuave : Colors.transparent,
+                            ? ColoresVitalia.azulActivo : Colors.transparent,
                       ),
                       onPressed: tab.onPressed,
                       child: Column(
@@ -370,7 +368,11 @@ class SilWorkspaceBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
         decoration: const BoxDecoration(
-          color: Color(0xFF12384B),
+          gradient: LinearGradient(
+            colors: [Color(0xFF18382C), Color(0xFF2A5A43)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
           borderRadius: BorderRadius.all(Radius.circular(20)),
         ),
         child: Padding(
@@ -391,7 +393,7 @@ class SilWorkspaceBanner extends StatelessWidget {
               const SizedBox(height: 8),
               Text(detail,
                   style:
-                      const TextStyle(color: Color(0xFFD9E9EF), height: 1.45)),
+                      const TextStyle(color: Color(0xFFE6EFE3), height: 1.45)),
               const SizedBox(height: 20),
               action,
             ],
@@ -470,7 +472,9 @@ class _SilWorkspaceTopNavigationState
     if (target == null) return;
     Scrollable.ensureVisible(
       target,
-      duration: const Duration(milliseconds: 220),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
       alignment: 0.08,
       // En un cambio de pestaña debe servir en ambas direcciones del scroll.
@@ -513,6 +517,10 @@ class _SilWorkspaceTopNavigationState
     final step = position.viewportDimension * 0.75;
     final target = (position.pixels + direction * step)
         .clamp(position.minScrollExtent, position.maxScrollExtent);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.jumpTo(target.toDouble());
+      return;
+    }
     _controller.animateTo(
       target.toDouble(),
       duration: const Duration(milliseconds: 220),
@@ -531,7 +539,7 @@ class _SilWorkspaceTopNavigationState
   Widget build(BuildContext context) => Container(
     width: double.infinity,
     decoration: const BoxDecoration(
-      color: ColoresVitalia.blanco,
+      color: ColoresVitalia.superficie,
       border: Border(bottom: BorderSide(color: ColoresVitalia.borde)),
     ),
     child: LayoutBuilder(
@@ -540,6 +548,8 @@ class _SilWorkspaceTopNavigationState
           _refreshOverflow(constraints.maxWidth);
         });
         return Semantics(
+          container: true,
+          role: SemanticsRole.navigation,
           label: widget.label,
           child: Row(
             children: [
@@ -571,10 +581,10 @@ class _SilWorkspaceTopNavigationState
                               style: TextButton.styleFrom(
                                 minimumSize: const Size(48, 48),
                                 foregroundColor: widget.tabs[i].selected
-                                    ? ColoresVitalia.azulActivo
+                                    ? ColoresVitalia.blanco
                                     : ColoresVitalia.textoSecundario,
                                 backgroundColor: widget.tabs[i].selected
-                                    ? ColoresVitalia.azulSuave
+                                    ? ColoresVitalia.azulActivo
                                     : Colors.transparent,
                                 textStyle: TextStyle(
                                   fontWeight: widget.tabs[i].selected
@@ -693,65 +703,58 @@ class SilWorkspaceSummaryStat extends StatelessWidget {
 
 /// Explica las etapas del SIL, sin presentar un progreso ficticio.
 class SilWorkspaceProcessPath extends StatelessWidget {
-  const SilWorkspaceProcessPath({super.key});
+  const SilWorkspaceProcessPath({super.key, this.initialStep = 0});
+
+  final int initialStep;
 
   static const _steps = [
-    'Recepción',
-    'Verificación',
-    'Orden',
-    'Revisión',
-    'Publicación',
+    (Icons.upload_file_outlined, 'Recepción',
+      'Abre Recibir solicitud y selecciona el PDF original. Comprueba que se lean la identificación del paciente, la fecha, el profesional solicitante y los exámenes.',
+      'Si el archivo está dañado o no se lee, solicita otro PDF. Si el texto no se puede extraer pero el documento es legible, coteja los datos y complétalos manualmente.'),
+    (Icons.fact_check_outlined, 'Verificación',
+      'Coteja cada dato sugerido con el PDF. Confirma la ficha por los datos de identidad que el laboratorio puede verificar, incluso cuando los nombres coincidan.',
+      'Si hay una discrepancia o falta una verificación, detén el registro. Guarda la derivación pendiente cuando corresponda y retómala después de aclarar la identidad.'),
+    (Icons.assignment_outlined, 'Orden',
+      'Selecciona el laboratorio y la sede que corresponde. Crea una orden con los exámenes cotejados o vincula la solicitud con una orden existente del mismo paciente.',
+      'Busca el folio en Órdenes antes de repetir una operación. Un folio registrado, un PDF pendiente de revisión y un informe publicado son estados distintos.'),
+    (Icons.picture_as_pdf_outlined, 'Revisión',
+      'En Revisión interna, selecciona el informe por folio y sede. Descarga el PDF original, coteja al paciente y verifica la autorización externa de la emisión.',
+      'Si falta permiso, el PDF no corresponde o hay un error de autorización, mantén el informe sin publicar y solicita la corrección por el canal del laboratorio.'),
+    (Icons.verified_outlined, 'Publicación',
+      'Con el permiso de revisión vigente, confirma el cotejo del PDF y de su autorización y pulsa Publicar informe. La publicación queda registrada en la auditoría.',
+      'Comprueba que el informe pasó a publicado. El paciente asociado podrá verlo y descargarlo desde Mis informes. Si se corta la conexión, revisa el estado del folio antes de reintentar.'),
   ];
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Etapas del proceso', style:
-            Theme.of(context).textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w800,
-            )),
-          const SizedBox(height: 5),
-          const Text(
-            'Guía del recorrido postanalítico. No representa el estado de una orden.',
-            style: TextStyle(
-              fontSize: 12,
-              color: ColoresVitalia.textoSecundario,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (var i = 0; i < _steps.length; i++)
-              Semantics(
-                label: 'Etapa ${i + 1} de ${_steps.length}: ${_steps[i]}',
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11, vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: ColoresVitalia.fondoAzul,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: ColoresVitalia.borde),
-                  ),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Text('${i + 1}', style: const TextStyle(
-                      color: ColoresVitalia.azulActivo,
-                      fontWeight: FontWeight.w800,
-                    )),
-                    const SizedBox(width: 8),
-                    Text(_steps[i], style: const TextStyle(
-                      color: ColoresVitalia.texto,
-                      fontWeight: FontWeight.w600,
-                    )),
-                  ]),
-                ),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text('Etapas del proceso', style: Theme.of(context).textTheme.titleMedium),
+      const SizedBox(height: 6),
+      const Text('Consulta el procedimiento antes de continuar. No representa el estado de una orden.'),
+      const SizedBox(height: 14),
+      SilWorkspaceSurface(
+        child: Column(
+          children: [
+            for (final (index, (icon, title, instruction, exception)) in _steps.indexed) ...[
+              if (index > 0) const Divider(height: 1),
+              ExpansionTile(
+                initiallyExpanded: index == initialStep,
+                leading: Icon(icon, color: ColoresVitalia.azul),
+                title: Text(title),
+                subtitle: Text('Etapa ${index + 1} de ${_steps.length}'),
+                expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                children: [
+                  Text(instruction),
+                  const SizedBox(height: 10),
+                  Text(exception, style: const TextStyle(color: ColoresVitalia.textoSecundario)),
+                ],
               ),
-          ]),
-        ],
+            ],
+          ],
+        ),
       ),
-    ),
+    ],
   );
 }

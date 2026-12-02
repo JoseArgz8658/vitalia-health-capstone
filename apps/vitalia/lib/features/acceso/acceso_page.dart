@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/tema_vitalia.dart';
 import '../../core/auth_api.dart';
 import 'credenciales_paciente.dart';
 import 'recuperar_portal_sil_page.dart';
@@ -143,11 +144,7 @@ class _AccesoPageState extends State<AccesoPage> {
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Image.asset(
-                                'assets/branding/vitalia-simbolo.png',
-                                height: 112,
-                                semanticLabel: 'Símbolo de Vitalia Health',
-                              ),
+                              const VitaliaBrandMark(height: 112),
                               const SizedBox(height: 16),
                               Text(
                                 'Vitalia Health',
@@ -156,16 +153,19 @@ class _AccesoPageState extends State<AccesoPage> {
                                     Theme.of(context).textTheme.headlineMedium,
                               ),
                               const SizedBox(height: 12),
-                              Text(
-                                widget.laboratoryMode
-                                    ? 'Acceso del laboratorio'
-                                    : widget.adminMode
-                                        ? 'Acceso de administración'
-                                        : _professionalMode
-                                            ? 'Acceso de profesionales'
-                                            : 'Acceso de pacientes',
-                                textAlign: TextAlign.center,
-                                style: Theme.of(context).textTheme.titleLarge,
+                              Semantics(
+                                header: true,
+                                child: Text(
+                                  widget.laboratoryMode
+                                      ? 'Acceso del laboratorio'
+                                      : widget.adminMode
+                                          ? 'Acceso de administración'
+                                          : _professionalMode
+                                              ? 'Acceso de profesionales'
+                                              : 'Acceso de pacientes',
+                                  textAlign: TextAlign.center,
+                                  style: Theme.of(context).textTheme.titleLarge,
+                                ),
                               ),
                               const SizedBox(height: 6),
                               Text(
@@ -180,7 +180,8 @@ class _AccesoPageState extends State<AccesoPage> {
                                 style: Theme.of(context).textTheme.bodySmall,
                               ),
                               const SizedBox(height: 24),
-                              if (widget.notice != null) Text(widget.notice!),
+                              if (widget.notice != null)
+                                Semantics(liveRegion: true, child: Text(widget.notice!)),
                               TextFormField(
                                 controller: _correo,
                                 enabled: !_busy,

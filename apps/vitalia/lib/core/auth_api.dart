@@ -18,23 +18,37 @@ class ProfessionalPasswordSetupRequired extends AuthFailure {
   final String token;
 }
 
+/// En el SIL principal servido por HTTPS la API siempre pertenece al mismo
+/// origen. Esto evita que una web compilada sin SAME_ORIGIN intente registrar
+/// usuarios contra 127.0.0.1 del teléfono del visitante (contenido mixto).
+/// Para desarrollo Flutter por HTTP se conserva VITALIA_API_URL como respaldo.
+Uri vitaliaApiBaseForOrigin({
+  required Uri page,
+  required bool silMain,
+  required bool sameOrigin,
+  required String configured,
+}) {
+  if ((page.scheme == 'http' || page.scheme == 'https') &&
+      (sameOrigin || (silMain && page.scheme == 'https'))) {
+    return Uri.parse(page.origin);
+  }
+  return Uri.parse(configured);
+}
+
 class AuthApi {
   AuthApi({http.Client? client, String? baseUrl})
     : _client = client ?? http.Client(),
-      // Con VITALIA_API_SAME_ORIGIN=true el navegador envía /api al mismo
-      // dominio HTTPS servido por Tailscale, sin llamar al localhost del
-      // computador remoto. La DEMO local anterior conserva su configuración.
-      _base = Uri.parse(
-        baseUrl ??
-            (const bool.fromEnvironment('VITALIA_API_SAME_ORIGIN',
-                        defaultValue: false) &&
-                    (Uri.base.scheme == 'https' || Uri.base.scheme == 'http')
-                ? Uri.base.origin
-                : const String.fromEnvironment(
-                    'VITALIA_API_URL',
-                    defaultValue: 'http://127.0.0.1:3000',
-                  )),
-      );
+      _base = baseUrl != null
+          ? Uri.parse(baseUrl)
+          : vitaliaApiBaseForOrigin(
+              page: Uri.base,
+              silMain: const bool.fromEnvironment(
+                'VITALIA_SIL_MAIN_MODE', defaultValue: false),
+              sameOrigin: const bool.fromEnvironment(
+                'VITALIA_API_SAME_ORIGIN', defaultValue: false),
+              configured: const String.fromEnvironment(
+                'VITALIA_API_URL', defaultValue: 'http://127.0.0.1:3000'),
+            );
   final http.Client _client;
   final Uri _base;
   static const bool _silMainMode =
@@ -115,7 +129,9 @@ class AuthApi {
           404 => 'No existe la orden o el paciente indicado.',
           409 => 'La orden cambió de estado. Consulta su estado antes de continuar.',
           429 => 'El asistente recibió demasiadas consultas. Intenta más tarde.',
-          503 => 'El modelo educativo local no está disponible. Comprueba el servicio de IA.',
+          503 when target.path.endsWith('/chat') =>
+            'No hay una explicación para esa pregunta en este momento. Prueba con uno de los ejemplos o consulta el PDF.',
+          503 => 'El servicio está temporalmente ocupado. Intenta nuevamente.',
           _ => 'No se pudo completar la operación de laboratorio.',
         }, response.statusCode);
       }
@@ -155,8 +171,8 @@ class AuthApi {
     final allowedQuery = {
       'limit', 'offset',
       if (isPatients || isOrders || isPatientReports) 'search',
-      if (isPatientReports) 'laboratory',
-      if (isOrders) ...{'status', 'patientId'},
+      if (isPatientReports) ...{'laboratory', 'exam', 'period', 'facets', 'site'},
+      if (isOrders) ...{'status', 'patientId', 'siteId'},
     };
     if(candidate==null||candidate.hasScheme||candidate.hasAuthority||
        candidate.hasFragment||
@@ -434,7 +450,12 @@ class AuthApi {
       if(response.statusCode!=200||
          response.headers['content-type']?.startsWith('application/pdf')!=true||
          response.bodyBytes.length>2*1024*1024){
-        throw AuthFailure('Informe pendiente no disponible.',response.statusCode);
+        throw AuthFailure(switch (response.statusCode) {
+          403 => 'Tu cuenta no tiene permiso para revisar informes en este laboratorio.',
+          404 => 'El informe ya no está pendiente o queda fuera de tus sedes habilitadas.',
+          409 => 'No se pudo verificar el archivo. Actualiza la bandeja y vuelve a intentarlo.',
+          _ => 'Informe pendiente no disponible.',
+        },response.statusCode);
       }
       return response.bodyBytes;
     }on AuthFailure {rethrow;}
@@ -1749,9 +1770,39 @@ class AuthApi {
         throw const AuthFailure('Espera antes de volver a intentar.', 429);
       }
       if (response.statusCode >= 400) {
+        // El registro público no revela si un correo ya existe. Aun así,
+        // distinguimos errores de entrada, servidor o acceso remoto.
+        if (path == 'register') {
+          if (response.statusCode == 400) {
+            try {
+              final body = jsonDecode(response.body);
+              if (body is Map &&
+                  body['error'] is Map &&
+                  (body['error'] as Map)['code'] == 'EVALUATION_EMAIL_REQUIRED') {
+                throw const AuthFailure(
+                  'Usa un correo ficticio que termine en @example.invalid.',
+                  400,
+                );
+              }
+            } on FormatException {
+              // El proxy podría responder con HTML. Mantener el mensaje local.
+            }
+          }
+          throw AuthFailure(switch (response.statusCode) {
+            400 => 'Revisa el correo y la contraseña (mínimo 12 caracteres).',
+            403 => 'No se pudo autorizar esta solicitud. Comprueba el acceso HTTPS de Vitalia.',
+            503 => 'El registro está ocupado. Inténtalo nuevamente en unos momentos.',
+            _ => 'No se pudo procesar el registro. Inténtalo nuevamente.',
+          }, response.statusCode);
+        }
         throw AuthFailure(
           'No se pudo completar la solicitud. Intenta nuevamente.',
           response.statusCode,
+        );
+      }
+      if (path == 'register' && response.statusCode != 202) {
+        throw const AuthFailure(
+          'El servidor no confirmó la solicitud de registro. Intenta nuevamente.',
         );
       }
       if (response.statusCode == 204) return {};

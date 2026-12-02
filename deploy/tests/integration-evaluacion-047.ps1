@@ -1,0 +1,149 @@
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -cne 'true' -or !$env:RUNNER_TEMP) {
+    throw 'La prueba de integración usa un runner descartable de GitHub.'
+}
+. (Join-Path $PSScriptRoot '../verificar-evaluacion-047.ps1')
+
+function Invoke-CheckDocker([string[]]$Arguments) {
+    $output = & docker @Arguments
+    if ($LASTEXITCODE -ne 0) { throw 'Un paso de Docker para evaluación 047 falló.' }
+    $output
+}
+
+$env:VITALIA_047_KEY = & node -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))"
+$env:VITALIA_047_INSTANCE = & node -e "process.stdout.write(require('crypto').createHash('sha256').update(process.env.VITALIA_047_KEY).digest('hex').slice(0,32))"
+$env:VITALIA_047_PASSWORD = & node -e "process.stdout.write(require('crypto').createHmac('sha256',Buffer.from(process.env.VITALIA_047_KEY,'hex')).update('vitalia-evaluacion-047:postgres').digest('hex'))"
+$env:VITALIA_047_WEB = Join-Path $PWD 'apps/vitalia/build/web'
+$env:VITALIA_JOURNEY_PLAYWRIGHT = Join-Path $env:RUNNER_TEMP 'vitalia-browser/node_modules/playwright'
+$compose = @('compose','--project-name','vitalia-evaluacion-047','--env-file','deploy/evaluacion-047.env','-f','compose.evaluacion-047.yaml')
+$null = Invoke-CheckDocker @('volume','create','--label','com.docker.compose.project=vitalia','vitalia_postgres_data')
+$legacyMount = 'type=volume,source=vitalia_postgres_data,target=/legacy'
+$null = Invoke-CheckDocker @('run','--rm','--mount',$legacyMount,'postgres:16.15-bookworm',
+    'sh','-c','printf certificado-046 > /legacy/test-sentinel')
+$old = Invoke-CheckDocker @('volume','inspect','vitalia_postgres_data') | Out-String
+$config = Invoke-CheckDocker ($compose + @('--profile','maintenance','config','--format','json')) | Out-String | ConvertFrom-Json
+Assert-VitaliaEvaluationConfiguration $config $env:VITALIA_047_INSTANCE
+Invoke-CheckDocker ($compose + @('build','api'))
+Invoke-CheckDocker ($compose + @('up','-d','--wait','--wait-timeout','120','postgres'))
+$metadata = ([object[]](Invoke-CheckDocker @('volume','inspect','vitalia-evaluacion-047-postgres-data') | Out-String | ConvertFrom-Json))[0]
+Assert-VitaliaEvaluationVolume $metadata $env:VITALIA_047_INSTANCE
+$containers = @(Invoke-CheckDocker ($compose + @('ps','-aq')))
+$inspected = [object[]](Invoke-CheckDocker (@('inspect') + $containers) | Out-String | ConvertFrom-Json)
+Assert-VitaliaEvaluationContainers $inspected $env:VITALIA_047_INSTANCE
+$prepare = $compose + @('run','--rm','--no-deps','-T','-e','VITALIA_047_KEY','-e','VITALIA_047_INSTANCE','prepare')
+$first = Invoke-CheckDocker ($prepare + @('--prepare')) | Out-String | ConvertFrom-Json
+$again = Invoke-CheckDocker ($prepare + @('--prepare')) | Out-String | ConvertFrom-Json
+if ($first.schema -ne 47 -or $first.migrations -ne 42 -or !$first.originVerified -or
+    ($first | ConvertTo-Json -Depth 8 -Compress) -cne ($again | ConvertTo-Json -Depth 8 -Compress)) {
+    throw 'La carga nueva o su repetición no coincidió.'
+}
+foreach ($entry in $first.inventory) {
+    if ($entry.expected -ne $entry.matched) { throw "Inventario incompleto: $($entry.table)." }
+}
+if (@($first.dependencies).Count -ne 0) { throw 'El escenario inicial contiene referencias externas.' }
+Invoke-CheckDocker ($compose + @('up','-d','--wait','--wait-timeout','120','api','web'))
+$credentialsJson = Invoke-CheckDocker ($prepare + @('--credentials')) | Out-String
+Test-VitaliaEvaluationAccess ($credentialsJson | ConvertFrom-Json) -InitialDataset
+$fixtures = Invoke-CheckDocker ($prepare + @('--fixtures')) | Out-String | ConvertFrom-Json
+$freshFixtures = Invoke-CheckDocker ($prepare + @('--fixtures')) | Out-String | ConvertFrom-Json
+if ($fixtures.'solicitud-evaluacion.pdf' -ceq $freshFixtures.'solicitud-evaluacion.pdf' -or
+    $fixtures.'informe-evaluacion.pdf' -ceq $freshFixtures.'informe-evaluacion.pdf') {
+    throw 'Los PDF de ensayo repiten el contenido de la serie anterior.'
+}
+$registrationEmail = 'paciente-ci-' + [guid]::NewGuid().ToString('N') + '@example.invalid'
+$registrationQuery = "SELECT role_code FROM public.vitalia_accounts WHERE email = '$registrationEmail'"
+$query = $compose + @('exec','-T','postgres','psql','-U','vitalia_eval047','-d',
+    'vitalia_evaluacion_047','-XAt','-v','ON_ERROR_STOP=1','-c',$registrationQuery)
+if (@(Invoke-CheckDocker $query).Count -ne 0) {
+    throw 'El correo ficticio ya existe antes de abrir el formulario.'
+}
+
+# Un segundo proxy simula el ingreso TLS desde un nombre distinto de localhost.
+# La web del Compose conserva deploy/nginx.conf y la API solo está en su red privada.
+$tlsPath = Join-Path $env:RUNNER_TEMP 'vitalia-047-https'
+$null = New-Item -Path $tlsPath -ItemType Directory -Force
+& openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=vitalia-evaluacion.test `
+    -addext subjectAltName=DNS:vitalia-evaluacion.test `
+    -keyout (Join-Path $tlsPath 'key.pem') -out (Join-Path $tlsPath 'cert.pem') 2>$null
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo crear el certificado temporal de CI.' }
+$tlsContainer = 'vitalia-047-https-ci'
+$proxyConfig = Join-Path $PSScriptRoot 'evaluacion-047-https.conf'
+try {
+    $null = Invoke-CheckDocker @('run','--detach','--rm','--name',$tlsContainer,
+        '--network','vitalia-evaluacion-047_default','-p','127.0.0.1:5443:443',
+        '--mount',"type=bind,source=$tlsPath,target=/tls,readonly",
+        '--mount',"type=bind,source=$proxyConfig,target=/etc/nginx/conf.d/default.conf,readonly",
+        'nginx:1.28-alpine')
+    $healthy = $false
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        & curl --fail --silent --insecure --max-time 2 --resolve 'vitalia-evaluacion.test:5443:127.0.0.1' `
+            'https://vitalia-evaluacion.test:5443/api/health' | Out-Null
+        if ($LASTEXITCODE -eq 0) { $healthy = $true; break }
+        Start-Sleep -Seconds 1
+    }
+    if (!$healthy) { throw 'El proxy HTTPS de CI no está disponible.' }
+    $journey = @{ credentials = ($credentialsJson | ConvertFrom-Json); fixtures = $fixtures; registrationEmail = $registrationEmail }
+    $result = @($journey | ConvertTo-Json -Depth 6 -Compress | node backend/test/evaluation-047-edge.cjs)
+    if ($LASTEXITCODE -ne 0) {
+        $result | Write-Host
+        throw 'Falló el recorrido Edge de la instalación 047.'
+    }
+    $journey.receipt = $result[-1] | ConvertFrom-Json
+    $result | Select-Object -SkipLast 1 | Write-Host
+    $roles = @(Invoke-CheckDocker $query)
+    if ($roles.Count -ne 1 -or $roles[0] -cne 'paciente') {
+        throw 'PostgreSQL no tiene exactamente una cuenta nueva con rol paciente.'
+    }
+    Write-Host 'PostgreSQL 047: persistió una sola cuenta paciente después de registro y duplicado.'
+} finally {
+    & docker stop $tlsContainer 2>$null | Out-Null
+}
+Assert-VitaliaEvaluationResume $true $env:VITALIA_047_WEB
+Invoke-CheckDocker ($compose + @('stop','web','api','postgres'))
+Invoke-CheckDocker ($compose + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','postgres'))
+$afterRestart = Invoke-CheckDocker ($prepare + @('--status')) | Out-String | ConvertFrom-Json
+if ($afterRestart.schema -ne 47 -or !$afterRestart.originVerified) { throw 'Se perdió el escenario 047 al reiniciar.' }
+Invoke-CheckDocker ($compose + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','api','web'))
+$journey | ConvertTo-Json -Depth 8 -Compress | node backend/test/evaluation-047-edge.cjs --verify-restart
+if ($LASTEXITCODE -ne 0) { throw 'Falló la comprobación de persistencia tras reiniciar.' }
+if ($old -cne (Invoke-CheckDocker @('volume','inspect','vitalia_postgres_data') | Out-String)) {
+    throw 'Cambió la identidad del volumen anterior simulado.'
+}
+$legacyReadOnly = "$legacyMount,readonly"
+$sentinel = Invoke-CheckDocker @('run','--rm','--mount',$legacyReadOnly,'postgres:16.15-bookworm',
+    'cat','/legacy/test-sentinel')
+if ($sentinel -cne 'certificado-046') { throw 'Cambió el contenido del volumen anterior simulado.' }
+# Personalizar las mismas tres identidades, sin alterar roles, pacientes ni informes.
+$custom = @{
+    administrador = @{email='admin-ci@example.invalid';password='AccesoAdministradorCI047'}
+    operador = @{email='operador-ci@example.invalid';password='AccesoOperadorCI047'}
+    paciente = @{email='paciente-ci-acceso@example.invalid';password='AccesoPacienteCI047'}
+}
+$customJson = ConvertTo-Json -InputObject $custom -Compress -Depth 4
+$encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($customJson))
+$changeArgs = $prepare + @('--custom-credentials')
+$changedJson = $encoded | & docker @changeArgs | Out-String
+if ($LASTEXITCODE -ne 0) { throw 'No se pudieron cambiar las credenciales de evaluación.' }
+$changed = $changedJson | ConvertFrom-Json
+if ($changed.personalized -ne $true -or $changed.accounts -ne 3) {
+    throw 'La personalización no comprobó las tres cuentas.'
+}
+$afterAccess = Invoke-CheckDocker ($prepare + @('--status')) | Out-String | ConvertFrom-Json
+if ($afterAccess.schema -ne 47 -or !$afterAccess.originVerified -or
+    @($afterAccess.inventory | Where-Object { $_.expected -ne $_.matched }).Count -gt 0) {
+    throw 'La personalización alteró el inventario o historial de evaluación.'
+}
+$customCredentials = $credentialsJson | ConvertFrom-Json
+foreach ($role in @('administrador','operador','paciente')) {
+    $customCredentials.$role.email = $custom[$role].email
+    $customCredentials.$role.password = $custom[$role].password
+}
+Test-VitaliaEvaluationAccess $customCredentials
+$nextFixtures = Invoke-CheckDocker ($prepare + @('--fixtures')) | Out-String | ConvertFrom-Json
+$fixtureBody = [Text.Encoding]::ASCII.GetString(
+    [Convert]::FromBase64String($nextFixtures.'solicitud-evaluacion.pdf'))
+if (!$fixtureBody.Contains($custom.paciente.email)) {
+    throw 'El PDF ficticio no usa el correo actual del paciente.'
+}
+Write-Host 'Accesos personalizados: tres roles verificados, historial preservado y PDF coherente.'
+Write-Host 'Compose 047: volumen 046 separado, carga repetible, 132 pacientes, PDF y sesiones verificados.'

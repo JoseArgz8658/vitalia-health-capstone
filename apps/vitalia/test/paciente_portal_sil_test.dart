@@ -1,4 +1,7 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vitalia_health/core/auth_api.dart';
 import 'package:vitalia_health/core/tema_vitalia.dart';
@@ -6,6 +9,7 @@ import 'package:vitalia_health/features/acceso/acceso_page.dart';
 import 'package:vitalia_health/features/acceso/credenciales_paciente.dart';
 import 'package:vitalia_health/features/acceso/recuperar_portal_sil_page.dart';
 import 'package:vitalia_health/features/laboratorio/paciente_informes_sil_page.dart';
+import 'package:vitalia_health/features/laboratorio/resumen_informes_sil_page.dart';
 import 'package:vitalia_health/features/laboratorio/sil_workspace.dart';
 
 const _email = 'portal-qa@example.invalid';
@@ -15,6 +19,12 @@ final _key = List.filled(43, 'a').join();
 
 class _PatientApi extends AuthApi {
   final calls = <String>[];
+
+  @override
+  Future<Uint8List> silDownloadReport(String id) async {
+    expect(id, _id);
+    return Uint8List.fromList([37, 80, 68, 70]);
+  }
 
   @override
   bool get hasSession => true;
@@ -119,6 +129,43 @@ class _TwoReportsPatientApi extends _PatientApi {
     String path, {
     Map<String, dynamic>? body,
   }) async {
+    if (path == '/patient/reports/overview') {
+      final ids = (body?['reportIds'] as List).cast<String>();
+      expect(ids.toSet(), {_id, '00000000-0000-4000-8000-000000000002'});
+      return {
+        'reports': [
+          {
+            'id': _id,
+            'orderNumber': 'VH-000001',
+            'laboratory': 'Laboratorio ficticio',
+            'authorizedAt': '2026-10-20',
+            'measurements': [
+              {'analyte': 'Glucosa', 'value': 91, 'unit': 'mg/dL'},
+            ],
+          },
+          {
+            'id': '00000000-0000-4000-8000-000000000002',
+            'orderNumber': 'VH-000002',
+            'laboratory': 'Laboratorio ficticio',
+            'authorizedAt': '2026-11-08',
+            'measurements': [
+              {'analyte': 'Glucosa', 'value': 92, 'unit': 'mg/dL'},
+            ],
+          },
+        ],
+        'statistics': [
+          {
+            'analyte': 'Glucosa', 'unit': 'mg/dL',
+            'laboratory': 'Laboratorio ficticio', 'count': 2,
+            'minimum': 91, 'mean': 91.5, 'maximum': 92,
+            'measurements': [
+              {'value': 91, 'authorizedAt': '2026-10-20', 'orderNumber': 'VH-000001'},
+              {'value': 92, 'authorizedAt': '2026-11-08', 'orderNumber': 'VH-000002'},
+            ],
+          },
+        ],
+      };
+    }
     if (path == '/patient/reports') {
       return {
         'reports': [
@@ -169,6 +216,35 @@ Future<void> _type(WidgetTester tester, Finder field, String value) async {
 }
 
 void main() {
+  testWidgets('el PDF del SIL pasa al selector Android, con éxito y cancelación',
+      (tester) async {
+    _phone(tester);
+    const channel = MethodChannel('cl.vitalia/documents');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    var saves = 0;
+    messenger.setMockMethodCallHandler(channel, (request) async {
+      expect(request.method, 'saveDocument');
+      final data = request.arguments as Map;
+      expect(data['name'], 'prueba.pdf');
+      expect(data['mime'], 'application/pdf');
+      expect(data['bytes'], [37, 80, 68, 70]);
+      return ++saves == 2;
+    });
+    final api = _PatientApi();
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: PacienteInformesSilPage(
+      api: api, email: _email, onExpired: () {}, onLogout: () {},
+    )));
+    await _tap(tester, 'Mis informes');
+    await _tap(tester, 'Descargar PDF');
+    expect(find.text('Informe PDF guardado.'), findsNothing);
+    await _tap(tester, 'Descargar PDF');
+    expect(find.text('Informe PDF guardado.'), findsOneWidget);
+    expect(saves, 2);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+
   testWidgets('registro en celular devuelve el correo al login de paciente',
       (tester) async {
     _phone(tester);
@@ -242,12 +318,12 @@ void main() {
     expect(find.text('Informes publicados'), findsNothing);
     await _tap(tester, 'Mis informes');
     expect(find.textContaining('Dra. Elisa Muñoz'), findsNothing);
-    expect(find.text('Descargar PDF'), findsNothing);
-    await _tap(tester, 'Más opciones');
+    expect(find.text('Descargar PDF'), findsOneWidget);
+    await _tap(tester, 'Ver detalles');
     expect(find.textContaining('Dra. Elisa Muñoz'), findsOneWidget);
     expect(find.text('Descargar PDF'), findsOneWidget);
-    await _tap(tester, 'Ocultar opciones');
-    expect(find.text('Descargar PDF'), findsNothing);
+    await _tap(tester, 'Ocultar detalles');
+    expect(find.text('Descargar PDF'), findsOneWidget);
     final search = find.widgetWithText(
         TextField, 'Buscar por orden, examen o laboratorio');
     await _type(tester, search, 'inexistente');
@@ -261,8 +337,9 @@ void main() {
     expect(find.text('«Control de seguimiento.»'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await _tap(tester, 'Más opciones');
-    await _tap(tester, 'Preguntar sobre el informe');
+    await _tap(tester, 'Inicio');
+    await _tap(tester, 'Preguntar sobre mi último informe');
+    expect(find.text('Preguntas sobre este informe'), findsOneWidget);
     await _tap(tester, 'Lectura fácil');
     await _tap(tester, 'Rango de referencia');
     await _tap(tester, 'Preguntar al asistente');
@@ -302,7 +379,7 @@ void main() {
     expect(find.text('Ir a mis informes'), findsNothing);
     expect(find.text('Informes publicados'), findsNothing);
     expect(find.textContaining('Último informe:'), findsOneWidget);
-    expect(find.text('Historial y orientación'), findsOneWidget);
+    expect(find.text('Historial de resultados'), findsOneWidget);
     expect(find.text('Sobre Vitalia'), findsOneWidget);
     expect(find.text('Privacidad y uso responsable'), findsOneWidget);
     expect(find.byIcon(Icons.family_restroom), findsNothing);
@@ -331,6 +408,46 @@ void main() {
     expect(find.text('Ir a mis informes'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('comparación inmediata se adapta a móvil con texto ampliado',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(
+      theme: temaVitalia(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: const TextScaler.linear(2)),
+        child: child!,
+      ),
+      home: ResumenInformesSilPage(
+        api: _TwoReportsPatientApi(),
+        reports: const [
+          {
+            'id': _id,
+            'examNames': ['Glicemia'],
+            'orderNumber': 'VH-000001',
+            'issuingLaboratory': 'Laboratorio ficticio',
+            'publishedAt': '2026-10-20',
+          },
+          {
+            'id': '00000000-0000-4000-8000-000000000002',
+            'examNames': ['Glicemia'],
+            'orderNumber': 'VH-000002',
+            'issuingLaboratory': 'Laboratorio ficticio',
+            'publishedAt': '2026-11-08',
+          },
+        ],
+        onExpired: () {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('2 informes listos'), findsOneWidget);
+    expect(find.text('Glucosa · mg/dL'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('comparación solo destacada con dos informes publicados',
       (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -354,6 +471,12 @@ void main() {
     await tester.tap(find.text('Comparar informes'));
     await tester.pumpAndSettle();
     expect(find.text('Elige hasta cuatro informes'), findsOneWidget);
+    // La comparación propone dos informes relacionados; las decenas de
+    // casillas quedan detrás de un selector que se abre solo si se necesita.
+    expect(find.text('2 informes listos'), findsOneWidget);
+    expect(find.text('Cambiar informes'), findsOneWidget);
+    expect(find.text('Leer informes'), findsOneWidget);
+    expect(find.text('Glucosa · mg/dL'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

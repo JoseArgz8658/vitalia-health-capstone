@@ -12,7 +12,16 @@ Esta guía está pensada para los computadores Windows del equipo. Todos los com
 
 Trabajamos con documentos ficticios. La extracción queda pendiente de revisión profesional y las respuestas educativas del asistente no constituyen diagnóstico ni tratamiento.
 
-## 1. Elegir cómo ejecutar el proyecto
+## Evaluación del SIL principal con esquema 047
+
+| Modalidad | Componentes | Arranque |
+| --- | --- | --- |
+| A. Windows nativo | Node.js, PostgreSQL 16, Flutter Web y Edge | [Instalador nativo y pasos para Windows](docs/EVALUACION_047_NATIVA.md) |
+| B. Docker | Docker Compose y la misma aplicación Flutter Web | [Instalador Docker de evaluación](docs/PRESENTACION_WINDOWS_047.md) |
+
+Para probar administración, operación y portal paciente, sigue una de estas dos guías. Ambas habilitan `VITALIA_SIL_MAIN_MODE=true` al compilar Flutter y preparan una evaluación dedicada. Los pasos siguientes corresponden a desarrollo histórico, migraciones legadas y servicios opcionales como S3 y Ollama.
+
+## 1. Modalidades históricas de desarrollo
 
 - **Con Docker:** Docker Desktop prepara PostgreSQL, API, procesador y Ollama. Flutter y Android Studio se instalan en Windows.
 - **Sin Docker:** instalamos PostgreSQL, Node.js y Ollama en Windows, y arrancamos API y procesador en terminales separadas.
@@ -287,7 +296,7 @@ Con API y worker activos, desde la raíz en otra terminal:
 ```powershell
 cd apps\vitalia
 flutter pub get
-flutter run -d edge --web-hostname localhost --web-port 5173 --dart-define=VITALIA_API_URL=http://127.0.0.1:3000
+flutter run -d edge --web-hostname localhost --web-port 5173 --dart-define=VITALIA_SIL_MAIN_MODE=true --dart-define=VITALIA_API_URL=http://127.0.0.1:3000
 ```
 
 Abre `http://localhost:5173`. Mantén la terminal abierta. Para web compilada con Docker, desde la raíz:
@@ -310,7 +319,7 @@ flutter doctor --android-licenses
 flutter doctor
 flutter pub get
 flutter devices
-flutter run -d emulator-5554 --dart-define=VITALIA_API_URL=http://10.0.2.2:3000
+flutter run -d emulator-5554 --dart-define=VITALIA_SIL_MAIN_MODE=true --dart-define=VITALIA_API_URL=http://10.0.2.2:3000
 ```
 
 Usa el identificador que devuelva `flutter devices` si es diferente. `10.0.2.2` conecta el emulador al anfitrión Windows. Esta guía corresponde a debug y emulador. Un teléfono físico o APK productivo necesita dirección accesible, HTTPS, firma y configuración específica.
@@ -588,3 +597,39 @@ sin guardar contenido del proveedor ni cambiar la dirección ingresada. Las
 coincidencias parciales, correcciones del proveedor y respuestas fuera de la
 comuna requieren revisión manual. Si Google no está configurado, se conserva el
 formulario manual. Aplica cuotas en Google Cloud para controlar el consumo.
+
+### Datos ficticios en Vitalia principal
+
+La carga de demostración usa la aplicación habitual en el puerto 5173. Requiere
+el SIL principal en esquema 047 y un administrador activo. Agrega Laboratorio Clínico Alto Canelo y Laboratorio Clínico Bahía Arrayán
+con sus cuentas, órdenes e informes sintéticos, en una
+transacción y sin actualizar registros preexistentes. Una segunda ejecución
+detecta la carga y no agrega duplicados. Úsala en la instalación de evaluación
+de Vitalia.
+
+Con la imagen `api` actualizada y PostgreSQL de Vitalia en marcha:
+
+```powershell
+$adminEmail = Read-Host 'Correo de tu administrador existente'
+docker compose run --rm --no-deps -T --entrypoint node api dist/database/seed-sil-demo.js --cargar-demostracion $adminEmail
+```
+
+La carga imprime una vez las credenciales ficticias de operador y paciente.
+Entra con tu administrador habitual para ver ambos laboratorios y sus sedes.
+Las cuentas de operador DEMO reciben permisos exclusivamente en sus laboratorios
+y sedes ficticios. Las direcciones usan dominios reservados para pruebas. Cuando Flutter no está en el PATH, compila la web habitual
+con `.\deploy\crear-web.ps1 -FlutterCommand 'C:\ruta\flutter\bin\flutter.bat'`.
+
+Para retirar los laboratorios de la operación conserva el mismo correo y ejecuta
+el archivo lógico de la carga:
+
+```powershell
+docker compose run --rm --no-deps -T --entrypoint node api dist/database/seed-sil-demo.js --archivar-demostracion $adminEmail
+```
+
+El comando verifica las marcas de origen y archiva los dos laboratorios en una
+transacción. Los informes dejan de estar disponibles en el portal paciente y
+los operadores pierden acceso operativo a esos laboratorios. Se conservan las
+cuentas, los registros y la auditoría para administración. Si aparecen vínculos
+de pacientes, personal o solicitudes que el generador no creó, la operación se
+detiene para revisión.

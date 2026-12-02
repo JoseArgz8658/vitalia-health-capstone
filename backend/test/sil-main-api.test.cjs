@@ -16,6 +16,8 @@ function demo(role='operador_laboratorio',authenticated=true){
     laboratoriesFor:jest.fn().mockResolvedValue({laboratories:[]}),
     createLaboratory:jest.fn().mockResolvedValue({laboratory:{id:lab}}),
     listStaff:jest.fn().mockResolvedValue({staff:[]}),
+    setStaffSites:jest.fn().mockResolvedValue({membership:{siteAccessMode:'selected'}}),
+    inviteOperator:jest.fn().mockResolvedValue({invitation:{code:'x'.repeat(43)}}),
     setReviewPermission:jest.fn().mockResolvedValue({membership:{canReviewReports:true}}),
     setStaffMembershipActive:jest.fn().mockResolvedValue({membership:{active:false,canReviewReports:false}}),
     reportForReview:jest.fn().mockResolvedValue({fileName:'revision.pdf',bytes:Buffer.from('%PDF-1.4')}),
@@ -169,7 +171,7 @@ test('resumen obtiene conteos totales sin pacientes ni documentos y exige membre
   expect(sql).toContain('o.lab_id=l.id');
   expect(sql).toContain("p.status='pending'");
   expect(sql).not.toMatch(/email|password_hash|pdf_data/);
-  expect(params).toEqual([lab]);
+  expect(params).toEqual([lab,operator]);
 
   const deniedQuery=jest.fn().mockResolvedValue({rows:[]});
   const deniedService=createSilMainService({query:deniedQuery});
@@ -266,7 +268,7 @@ test('consulta de informes principales está filtrada por paciente y laboratorio
   expect(sql).toMatch(/l\.active/);
   expect(sql).toMatch(/r\.patient_id=\$1/);
   expect(sql).toMatch(/report_published/);
-  expect(values).toEqual([patient,null,null,null,0]);
+  expect(values).toEqual([patient,null,null,null,null,null,50,0,false,null]);
 });
 
 test('la búsqueda de informes pagina dentro de la sesión paciente',async()=>{
@@ -276,7 +278,14 @@ test('la búsqueda de informes pagina dentro de la sesión paciente',async()=>{
     .set(bearer).expect(200);
   expect(service.patientReports).toHaveBeenCalledWith(operator,
     {offset:50,search:'VH-000005'});
-  await request(application).get(path+'?patientId='+patient).set(bearer).expect(400);
+  await request(application).get(path+'?period=30d&exam=glicemia&laboratory=Alto+Canelo&site=Casa+matriz&limit=10&facets=1')
+    .set(bearer).expect(200);
+  expect(service.patientReports).toHaveBeenLastCalledWith(operator,{
+    period:'30d',exam:'glicemia',laboratory:'Alto Canelo',site:'Casa matriz',limit:10,facets:'1',
+  });
+  for (const query of ['period=2y','exam=glicemia&exam=otro','limit=51','facets=0','patientId='+patient]) {
+    await request(application).get(path+'?'+query).set(bearer).expect(400);
+  }
   await request(demo('administrador').application).get(path+'?offset=50')
     .set(bearer).expect(403);
 });
@@ -327,6 +336,10 @@ test('cierre de derivación es transaccional y registra solo motivo codificado',
     query:jest.fn(async(sql,params=[])=>{
       if(sql==='BEGIN'||sql==='COMMIT'||sql==='ROLLBACK')return {rows:[]};
       if(sql.includes('FROM public.vitalia_sil_main_staff'))return {rows:[{allowed:1}]};
+      if(sql.includes('FROM public.vitalia_sil_main_pending_requests p')) {
+        if(params[1]!==lab)return {rows:[]};
+        return {rows:[{allowed:1}]};
+      }
       if(sql.includes('SELECT status FROM public.vitalia_sil_main_pending_requests')){
         if(params[1]!==lab)return {rows:[]};
         return {rows:[{status}]};
@@ -472,4 +485,49 @@ test('la verificación de dirección se restringe a administradores y al territo
   expect((await request(operatorSession.application).post(path).set(bearer).send(body)).status).toBe(403);
   expect((await request(admin.application).post(path).set(bearer)
     .send({...body,region:'Ñuble'})).status).toBe(400);
+});
+
+test('administración valida y asigna sedes; otros roles no pueden hacerlo',async()=>{
+  const path='/api/sil/main/labs/'+lab+'/staff/sites';
+  const chosen='66666666-6666-4666-8666-666666666666';
+  const access={mode:'selected',siteIds:[chosen]};
+  const admin=demo('administrador');
+  await request(admin.application).post(path).set(bearer)
+    .send({accountId:operator,siteAccess:access}).expect(200);
+  expect(admin.service.setStaffSites).toHaveBeenCalledWith(lab,operator,operator,access);
+  for(const role of ['operador_laboratorio','paciente']){
+    const denied=demo(role);
+    await request(denied.application).post(path).set(bearer)
+      .send({accountId:operator,siteAccess:access}).expect(403);
+    expect(denied.service.setStaffSites).not.toHaveBeenCalled();
+  }
+  for(const invalid of [
+    {accountId:operator,siteAccess:{mode:'selected',siteIds:[]}},
+    {accountId:operator,siteAccess:{mode:'all',siteIds:[chosen]}},
+    {accountId:operator,siteAccess:{mode:'selected',siteIds:['invalido']}},
+    {accountId:operator,siteAccess:{mode:'all',siteIds:[]},password:'secret'},
+  ]){
+    await request(admin.application).post(path).set(bearer).send(invalid).expect(400);
+  }
+  expect(admin.service.setStaffSites).toHaveBeenCalledTimes(1);
+});
+
+test('alta y vinculación admiten varias sedes sin cambiar contrato antiguo',async()=>{
+  const admin=demo('administrador');
+  const chosen=[
+    '66666666-6666-4666-8666-666666666666',
+    '77777777-7777-4777-8777-777777777777',
+  ];
+  const access={mode:'selected',siteIds:chosen};
+  await request(admin.application).post('/api/sil/main/labs/'+lab+'/staff')
+    .set(bearer).send({email:'operador@example.invalid',siteAccess:access}).expect(201);
+  expect(admin.service.grantStaff).toHaveBeenCalledWith(
+    lab,{email:'operador@example.invalid'},operator,access);
+  await request(admin.application).post('/api/sil/main/labs/'+lab+'/operator-invitations')
+    .set(bearer).send({email:'nuevo@example.invalid',siteAccess:access}).expect(201);
+  expect(admin.service.inviteOperator).toHaveBeenCalledWith(
+    lab,'nuevo@example.invalid',operator,access);
+  await request(admin.application).post('/api/sil/main/labs/'+lab+'/operator-invitations')
+    .set(bearer).send({email:'nuevo@example.invalid',
+      siteAccess:{mode:'selected',siteIds:[]}}).expect(400);
 });

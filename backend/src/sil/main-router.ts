@@ -6,7 +6,7 @@ import express,{Router,type ErrorRequestHandler} from 'express';
 import {z} from 'zod';
 import {type AuthServices} from '../auth/router';
 import {isSessionToken} from '../auth/sessions';
-import {createLoginAttemptLimiter} from '../auth/login-limit';
+import {createLoginAttemptLimiter,createAccountAwareAttemptLimiter} from '../auth/login-limit';
 import {createSilPatientRecoveryRouterDemo} from './patient-recovery-router-demo';
 import {DocumentInputError} from '../documents/file-validation';
 import {SilEducationNotFound,SilEducationBusy,SilEducationUnavailable}
@@ -72,12 +72,12 @@ const labPath=async(req:express.Request,res:express.Response,next:express.NextFu
 export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
   main:SilMainServices) {
   const router=Router();
-  const allowOperatorActivation=createLoginAttemptLimiter();
+  const allowOperatorActivation=createAccountAwareAttemptLimiter();
   // Activación pública solo con invitación de 256 bits ya emitida por admin.
   // No requiere contraseña de otro usuario ni permite elegir un rol.
   router.post('/operators/activate',async(req,res)=>{
     res.set('Cache-Control','private, no-store');
-    if(!allowOperatorActivation(req.ip??req.socket.remoteAddress??'local')){
+    if(!allowOperatorActivation(req.ip??req.socket.remoteAddress??'local',req.body?.email)){
       res.status(429).json({error:{code:'RATE_LIMITED'}});return;
     }
     const data=z.object({
@@ -92,10 +92,10 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
     res.status(201).json(await main.activateOperator(
       data.data.email,data.data.code,data.data.password));
   });
-  const allowPatientActivation=createLoginAttemptLimiter();
+  const allowPatientActivation=createAccountAwareAttemptLimiter();
   router.post('/patients/activate',async(req,res)=>{
     res.set('Cache-Control','no-store');
-    if(!allowPatientActivation(req.ip??req.socket.remoteAddress??'local')){
+    if(!allowPatientActivation(req.ip??req.socket.remoteAddress??'local',req.body?.email)){
       res.status(429).json({error:{code:'RATE_LIMITED'}});return;
     }
     const data=z.object({
@@ -250,16 +250,25 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
         req.params.labId as string,data.data.invitationId,res.locals.account.id));
     });
 
+  const siteAccessSchema=z.discriminatedUnion('mode',[
+    z.object({mode:z.literal('all'),siteIds:z.array(uuid).length(0)}).strict(),
+    z.object({mode:z.literal('selected'),siteIds:z.array(uuid).min(1).max(100)}).strict(),
+  ]);
+
   router.post('/labs/:labId/operator-invitations',administrator,labPath,
     async(req,res)=>{
       const data=z.object({
         email:z.string().trim().toLowerCase().pipe(z.email().max(254)),
+        siteAccess:siteAccessSchema.optional(),
       }).strict().safeParse(req.body);
       if(!data.success){
         res.status(400).json({error:{code:'INVALID_INVITATION'}});return;
       }
-      res.status(201).json(await main.inviteOperator(
-        req.params.labId as string,data.data.email,res.locals.account.id));
+      const {email,siteAccess}=data.data;
+      res.status(201).json(siteAccess
+        ?await main.inviteOperator(req.params.labId as string,email,
+          res.locals.account.id,siteAccess)
+        :await main.inviteOperator(req.params.labId as string,email,res.locals.account.id));
     });
 
   // La lista de operadores se limita al laboratorio seleccionado y al administrador.
@@ -269,15 +278,31 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
 
   router.post('/labs/:labId/staff',administrator,labPath,async(req,res)=>{
     const data=z.union([
-      z.object({accountId:uuid}).strict(),
-      z.object({email:z.string().trim().toLowerCase().pipe(z.email().max(254))}).strict(),
+      z.object({accountId:uuid,siteAccess:siteAccessSchema.optional()}).strict(),
+      z.object({email:z.string().trim().toLowerCase().pipe(z.email().max(254)),
+        siteAccess:siteAccessSchema.optional()}).strict(),
     ]).safeParse(req.body);
     if(!data.success){
       res.status(400).json({error:{code:'INVALID_STAFF'}});return;
     }
-    res.status(201).json(await main.grantStaff(
-      req.params.labId as string,
-      'accountId' in data.data?data.data.accountId:data.data,res.locals.account.id));
+    const identity='accountId' in data.data?data.data.accountId:{email:data.data.email};
+    const siteAccess=data.data.siteAccess;
+    res.status(201).json(siteAccess
+      ?await main.grantStaff(req.params.labId as string,identity,
+        res.locals.account.id,siteAccess)
+      :await main.grantStaff(req.params.labId as string,identity,res.locals.account.id));
+  });
+
+  // El mismo operador puede trabajar en una, varias o todas las sedes.
+  router.post('/labs/:labId/staff/sites',administrator,labPath,async(req,res)=>{
+    const parsed=z.object({
+      accountId:uuid,siteAccess:siteAccessSchema,
+    }).strict().safeParse(req.body);
+    if(!parsed.success){
+      res.status(400).json({error:{code:'INVALID_STAFF_SITES'}});return;
+    }
+    res.json(await main.setStaffSites(req.params.labId as string,
+      parsed.data.accountId,res.locals.account.id,parsed.data.siteAccess));
   });
 
   router.post('/labs/:labId/staff/membership',administrator,labPath,async(req,res)=>{
@@ -346,6 +371,7 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
       search:z.string().trim().min(1).max(254).optional(),
       status:z.enum(['registered','report_attached','report_published']).optional(),
       patientId:uuid.optional(),
+      siteId:uuid.optional(),
     }).strict().safeParse(req.query);
     if(!data.success){res.status(400).json({error:{code:'INVALID_PAGE'}});return;}
     if(res.locals.account.role!=='operador_laboratorio'&&(data.data.search||data.data.patientId)){
@@ -754,6 +780,11 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
     const options=z.object({
       search:z.string().trim().min(1).max(150).optional(),
       laboratory:z.string().trim().min(1).max(150).optional(),
+      site:z.string().trim().min(1).max(150).optional(),
+      exam:z.string().regex(/^[a-z0-9_]{1,64}$/).optional(),
+      period:z.enum(['30d','90d','12m']).optional(),
+      limit:z.coerce.number().int().min(1).max(50).optional(),
+      facets:z.literal('1').optional(),
       offset:z.coerce.number().int().min(0).max(100000).optional(),
     }).strict().safeParse(req.query);
     if(!options.success){res.status(400).json({error:{code:'INVALID_PAGE'}});return;}

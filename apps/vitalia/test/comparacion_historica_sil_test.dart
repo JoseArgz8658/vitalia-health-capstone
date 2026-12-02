@@ -27,7 +27,8 @@ class _HistoryOverviewApi extends AuthApi {
     Map<String, dynamic>? body,
   }) async {
     expect(path, '/patient/reports/overview');
-    expect(body?['reportIds'], [_firstReportId, _secondReportId]);
+    expect((body?['reportIds'] as List).toSet(),
+        {_firstReportId, _secondReportId});
     return {
       'reports': [],
       'statistics': [
@@ -144,7 +145,7 @@ void main() {
         findsNothing);
     expect(tester.takeException(), isNull);
   });
-  testWidgets('el explorador integra la comparación visual al elegir dos PDF',
+  testWidgets('el explorador compara automáticamente dos informes relacionados',
       (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1366, 900);
@@ -159,12 +160,14 @@ void main() {
             'id': _firstReportId,
             'orderNumber': 'VH-000001',
             'issuingLaboratory': 'Laboratorio ficticio',
+            'examNames': ['Glicemia'],
             'externallyAuthorizedAt': '2026-11-02',
           },
           {
             'id': _secondReportId,
             'orderNumber': 'VH-000002',
             'issuingLaboratory': 'Laboratorio ficticio',
+            'examNames': ['Glicemia'],
             'externallyAuthorizedAt': '2026-11-08',
           },
         ],
@@ -172,25 +175,9 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    for (final title in [
-      'VH-000001 · Laboratorio ficticio',
-      'VH-000002 · Laboratorio ficticio',
-    ]) {
-      final report = find.text(title);
-      await tester.ensureVisible(report);
-      await tester.tap(report);
-      await tester.pumpAndSettle();
-    }
-    expect(find.text('2 seleccionados'), findsOneWidget);
-    final read = find.text('Leer informes');
-    await tester.ensureVisible(read);
-    await tester.tap(read);
-    await tester.pumpAndSettle();
-    final compare = find.text('¿Cómo se comparan?');
-    await tester.ensureVisible(compare);
-    await tester.tap(compare);
-    await tester.pumpAndSettle();
-
+    expect(find.text('2 informes listos'), findsOneWidget);
+    // La comparación se carga sin revisar una lista de casillas ni pulsar
+    // manualmente para escoger fechas.
     expect(find.text('Evolución visual por fecha'), findsOneWidget);
     expect(find.byKey(const Key('sil-comparacion-historica-grafico')),
         findsOneWidget);

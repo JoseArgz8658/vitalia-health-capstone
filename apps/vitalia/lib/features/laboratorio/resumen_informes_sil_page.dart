@@ -13,12 +13,14 @@ class ResumenInformesSilPage extends StatefulWidget {
     required this.reports,
     required this.onExpired,
     this.initialReportId,
+    this.allowEducation = false,
   });
 
   final AuthApi api;
   final List<Map<String, dynamic>> reports;
   final VoidCallback onExpired;
   final String? initialReportId;
+  final bool allowEducation;
 
   @override
   State<ResumenInformesSilPage> createState() => _ResumenInformesSilPageState();
@@ -29,11 +31,62 @@ enum _Section { results, comparison, referral }
 class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
   static const _mainSil =
       bool.fromEnvironment('VITALIA_SIL_MAIN_MODE', defaultValue: false);
-  late final _selected = <String>{
-    if (widget.initialReportId case final String id) id,
-  };
+  late final Set<String> _selected = _recommendInitialReports();
+  final TextEditingController _reportSearchController = TextEditingController();
+  bool _showAllReports = false;
   Map<String, dynamic>? _overview;
-  _Section _section = _Section.results;
+
+  List<Map<String, dynamic>> _recentReports() {
+    final ordered = [...widget.reports];
+    String dateOf(Map<String, dynamic> item) =>
+        '${item['publishedAt'] ?? item['externallyAuthorizedAt'] ?? ''}';
+    ordered.sort((a, b) => dateOf(b).compareTo(dateOf(a)));
+    return ordered;
+  }
+
+  Set<String> _recommendInitialReports() {
+    final initial = widget.initialReportId;
+    if (initial != null) return {initial};
+    final reports = _recentReports();
+    if (reports.isEmpty) return {};
+    final mostRecent = reports.first;
+    final firstId = mostRecent['id'] as String?;
+    if (firstId == null) return {};
+    final selected = <String>{firstId};
+    // No proponer una comparación entre laboratorios o pruebas sin relación.
+    final firstExams = (mostRecent['examNames'] as List?)
+            ?.whereType<String>().toSet() ?? <String>{};
+    for (final other in reports.skip(1)) {
+      if (other['issuingLaboratory'] != mostRecent['issuingLaboratory']) continue;
+      final exams = (other['examNames'] as List?)
+              ?.whereType<String>().toSet() ?? <String>{};
+      if (firstExams.intersection(exams).isEmpty) continue;
+      if (other['id'] case final String id) {
+        selected.add(id);
+        break;
+      }
+    }
+    return selected;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (_selected.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _analyze();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _reportSearchController.dispose();
+    super.dispose();
+  }
+
+  late _Section _section = widget.initialReportId == null && _selected.length > 1
+      ? _Section.comparison : _Section.results;
   bool _loading = false;
   String? _error;
   final _detailsKey = GlobalKey();
@@ -142,6 +195,15 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
       return [
         const Text(
             'Comparación descriptiva del mismo examen, unidad y laboratorio. Verifica en los PDF si las condiciones y el método coinciden.'),
+        if (widget.allowEducation)
+          Wrap(spacing: 8, runSpacing: 4, children: [
+            for (final report in reports)
+              if (report['id'] case final String id)
+                TextButton(
+                  onPressed: () => Navigator.pop(context, id),
+                  child: Text('Consultar orden ${report['orderNumber']}'),
+                ),
+          ]),
         const SizedBox(height: 10),
         if (groups.isEmpty)
           _panel('Aún no hay mediciones para comparar', [
@@ -182,6 +244,16 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
         _panel('Orden ${report['orderNumber']}', [
           Text(
               '${report['laboratory']} · Autorizado el ${_date(report['authorizedAt'])}'),
+          if (widget.allowEducation)
+            if (report['id'] case final String id)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                onPressed: () => Navigator.pop(context, id),
+                icon: const Icon(Icons.chat_bubble_outline),
+                label: const Text('Preguntar sobre este informe'),
+              ),
+            ),
           const SizedBox(height: 10),
           if (_section == _Section.referral) ...[
             if (report['observation'] case final String observation) ...[
@@ -290,75 +362,181 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
 
   Widget _selector() {
     final theme = Theme.of(context);
+    final recent = _recentReports();
+    final query = _reportSearchController.text.trim().toLowerCase();
+    final filtered = query.isEmpty ? recent : recent.where((report) {
+      final data = [
+        report['orderNumber'], report['issuingLaboratory'],
+        report['externallyAuthorizedAt'], report['publishedAt'],
+        ...(report['examNames'] as List? ?? const []),
+      ].join(' ').toLowerCase();
+      return data.contains(query);
+    }).toList();
+    final visible = _showAllReports ? filtered : filtered.take(8).toList();
+    final selectedReports = recent.where((r) => _selected.contains(r['id'])).toList();
+
     return Card(
+      color: ColoresVitalia.superficie,
       child: Padding(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Elige hasta cuatro informes',
-              style: theme.textTheme.titleLarge,
+            Row(children: [
+              const Icon(Icons.auto_awesome_outlined,
+                color: ColoresVitalia.verde, size: 24),
+              const SizedBox(width: 10),
+              Expanded(child: Text('Elige hasta cuatro informes',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800))),
+            ]),
+            const SizedBox(height: 8),
+            const Text(
+              'Partimos por los informes recientes del mismo laboratorio '
+              'y examen. Puedes cambiarlos cuando quieras.',
+              style: TextStyle(color: ColoresVitalia.textoSecundario)),
+            const SizedBox(height: 16),
+            Semantics(
+              liveRegion: true,
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: ColoresVitalia.azulSuave,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: ColoresVitalia.borde),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(_selected.isEmpty
+                      ? 'Selecciona un informe para comenzar'
+                      : '${_selected.length} ${_selected.length == 1 ? 'informe listo' : 'informes listos'}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: ColoresVitalia.azulActivo,
+                      )),
+                    if (selectedReports.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      for (final report in selectedReports)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 5),
+                          child: Row(children: [
+                            const Icon(Icons.check_circle,
+                              size: 16, color: ColoresVitalia.verde),
+                            const SizedBox(width: 7),
+                            Expanded(child: Text(
+                              '${report['orderNumber'] ?? 'Informe'}'
+                              ' · ${_date(report['publishedAt'] ?? report['externallyAuthorizedAt'])}',
+                              style: theme.textTheme.bodySmall)),
+                          ]),
+                        ),
+                    ],
+                    if (_overview != null) ...[
+                      const SizedBox(height: 6),
+                      Text(MediaQuery.sizeOf(context).width < 900
+                          ? 'Análisis actualizado debajo del selector.'
+                          : 'Análisis actualizado a la derecha.',
+                        style: const TextStyle(color: ColoresVitalia.verde,
+                          fontWeight: FontWeight.w600)),
+                    ],
+                  ],
+                ),
+              ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _loading || _selected.isEmpty ? null : _analyze,
+              icon: _loading
+                  ? const SizedBox(width: 18, height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.white))
+                  : const Icon(Icons.analytics_outlined),
+              label: Text(_loading ? 'Leyendo los informes…' : 'Leer informes'),
+            ),
+            if (_loading) ...[
+              const SizedBox(height: 8),
+              const LinearProgressIndicator(
+                semanticsLabel: 'Cargando resultados de los informes'),
+            ],
+            const SizedBox(height: 14),
             Material(
-              color: ColoresVitalia.fondoAzul,
+              color: ColoresVitalia.blanco,
               borderRadius: BorderRadius.circular(12),
               clipBehavior: Clip.antiAlias,
               child: ExpansionTile(
-                tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-                initiallyExpanded:
-                    _selected.isEmpty && widget.reports.length <= 6,
-                title: Text('${_selected.length} seleccionados'),
+                key: const PageStorageKey('patient-report-change-selection'),
+                initiallyExpanded: _selected.isEmpty && recent.length <= 4,
+                tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+                leading: const Icon(Icons.tune,
+                  color: ColoresVitalia.azul),
+                title: const Text('Cambiar informes',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: const Text('Busca por folio, examen o laboratorio'),
+                childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
                 children: [
+                  TextField(
+                    controller: _reportSearchController,
+                    onChanged: (_) => setState(() => _showAllReports = false),
+                    decoration: const InputDecoration(
+                      labelText: 'Buscar informe',
+                      prefixIcon: Icon(Icons.search),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (filtered.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.all(14),
+                      child: Text('No encontramos informes para esa búsqueda.'),
+                    ),
                   if (widget.reports.isEmpty)
                     const Padding(
                       padding: EdgeInsets.all(14),
-                      child: Text('Todavía no hay informes publicados '
-                          'disponibles para seleccionar.'),
+                      child: Text('Todavía no hay informes publicados.'),
                     ),
-                  for (final report in widget.reports)
+                  for (final report in visible)
                     CheckboxListTile(
+                      key: ValueKey('select-report-${report['id']}'),
                       controlAffinity: ListTileControlAffinity.leading,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                      ),
-                      title: Text(
-                        '${report['orderNumber']} · '
-                        '${report['issuingLaboratory']}',
-                        style: const TextStyle(fontSize: 13),
-                      ),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 3),
+                      title: Text('${report['orderNumber'] ?? 'Informe'}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 14)),
                       subtitle: Text(
-                        _date(report['externallyAuthorizedAt']),
-                        style: const TextStyle(fontSize: 12),
-                      ),
+                        '${(report['examNames'] as List? ?? const []).join(', ')}'
+                        '\n${report['issuingLaboratory'] ?? 'Laboratorio no indicado'}'
+                        ' · ${_date(report['publishedAt'] ?? report['externallyAuthorizedAt'])}',
+                        style: const TextStyle(fontSize: 12)),
+                      isThreeLine: true,
                       value: _selected.contains(report['id']),
-                      onChanged: _loading ||
-                              (_selected.length == 4 &&
-                                  !_selected.contains(report['id']))
+                      onChanged: _loading || (_selected.length == 4 &&
+                          !_selected.contains(report['id']))
                           ? null
                           : (checked) => setState(() {
-                                final id = report['id'] as String;
-                                if (checked == true) {
-                                  _selected.add(id);
-                                } else {
-                                  _selected.remove(id);
-                                }
-                                _overview = null;
-                                _error = null;
-                              }),
+                              final id = report['id'] as String;
+                              if (checked == true) {
+                                _selected.add(id);
+                              } else {
+                                _selected.remove(id);
+                              }
+                              _overview = null;
+                              _error = null;
+                            }),
                     ),
+                  if (filtered.length > 8 && !_showAllReports)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: () => setState(() => _showAllReports = true),
+                        icon: const Icon(Icons.expand_more),
+                        label: Text('Mostrar los ${filtered.length} informes'),
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+                  Text('Máximo cuatro informes. Para compararlos, '
+                    'elige pruebas equivalentes del mismo laboratorio.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: ColoresVitalia.textoSecundario)),
                 ],
-              ),
-            ),
-            const SizedBox(height: 15),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: _loading || _selected.isEmpty ? null : _analyze,
-                icon: const Icon(Icons.analytics_outlined),
-                label: Text(
-                    _loading ? 'Leyendo los documentos…' : 'Leer informes'),
               ),
             ),
           ],
@@ -370,12 +548,54 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
   Widget _contentArea() {
     final overview = _overview;
     if (overview == null) {
-      return const SilWorkspaceSurface(
-        padding: EdgeInsets.all(28),
-        child: SilWorkspaceHeading(
-          section: true,
-          title: 'Resultados',
-          description: 'Elige un informe y pulsa «Leer informes».',
+      return SilWorkspaceSurface(
+        padding: const EdgeInsets.all(25),
+        child: Semantics(
+          liveRegion: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                _loading ? Icons.hourglass_top_outlined
+                    : _error != null ? Icons.error_outline
+                    : Icons.insights_outlined,
+                color: _error != null
+                    ? Theme.of(context).colorScheme.error
+                    : ColoresVitalia.acento,
+                size: 32,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _loading ? 'Preparando tus resultados…'
+                    : _error != null ? 'No pudimos abrir los resultados'
+                    : _selected.length > 1
+                        ? 'Tus informes están preparados para comparar'
+                        : 'Tu informe está preparado para consultar',
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  color: ColoresVitalia.azulActivo,
+                  fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              Text(_loading
+                  ? 'Estamos leyendo exclusivamente los documentos seleccionados.'
+                  : _error ??
+                      'Pulsa «Leer informes» en la tarjeta de la izquierda. '
+                      'Los resultados aparecerán aquí y podrás alternar '
+                      'entre mediciones, comparación y datos de la solicitud.'),
+              if (_loading) ...[
+                const SizedBox(height: 14),
+                const LinearProgressIndicator(),
+              ],
+              if (_error != null && _selected.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: _loading ? null : _analyze,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Reintentar lectura'),
+                ),
+              ],
+            ],
+          ),
         ),
       );
     }

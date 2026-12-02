@@ -1,16 +1,22 @@
+import 'package:vitalia_health/features/laboratorio/sil_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vitalia_health/core/auth_api.dart';
 import 'package:vitalia_health/features/laboratorio/sil_principal_page.dart';
+import 'package:vitalia_health/features/laboratorio/sil_workspace.dart';
 
 class _StationApi extends AuthApi {
   final reviewActions=<Map<String,dynamic>>[];
   final staffMembershipActions=<Map<String,dynamic>>[];
   bool staffActive=true;
   bool staffReview=false;
+  bool sitesForOperator=false;
+  final operatorSiteActions=<Map<String,dynamic>>[];
+  final operatorInvitations=<Map<String,dynamic>>[];
   final pendingCompletions=<Map<String,dynamic>>[];
   final pendingClosures=<Map<String,dynamic>>[];
   final requestPaths=<String>[];
+  final orderQueries=<Map<String,String>>[];
   final patientQueries=<Map<String,String>>[];
   bool manyPatients=false;
   bool showPending=false;
@@ -18,6 +24,8 @@ class _StationApi extends AuthApi {
   bool expandedSummary=false;
   bool unavailableSummary=false;
   bool reviewPages=false;
+  bool withSites=false;
+  static const northSite = '44444444-4444-4444-8444-444444444444';
   static const allowedLab = '11111111-1111-4111-8111-111111111111';
   static const restrictedLab = '22222222-2222-4222-8222-222222222222';
   static const ownOrder = '33333333-3333-4333-8333-333333333333';
@@ -32,6 +40,7 @@ class _StationApi extends AuthApi {
     final requestUri=Uri.parse(path);
     final requestPath=requestUri.path;
     requestPaths.add(requestPath);
+    if (requestPath.endsWith('/orders')) orderQueries.add(requestUri.queryParameters);
     if (requestPath=='/labs/$allowedLab/summary') {
       if (unavailableSummary) throw StateError('Sin resumen de prueba');
       return {'summary': expandedSummary
@@ -140,7 +149,24 @@ class _StationApi extends AuthApi {
       reviewActions.add(body);
       return {'membership':{'canReviewReports':body['enabled']}};
     }
-    if (requestPath.endsWith('/sites')) return {'sites': []};
+    if (requestPath=='/labs/$allowedLab/staff/sites' && body!=null) {
+      operatorSiteActions.add(body);
+      return {'membership':body};
+    }
+    if (requestPath=='/labs/$allowedLab/operator-invitations' && body!=null) {
+      operatorInvitations.add(body);
+      return {'invitation':{
+        'code':'a' * 43,
+        'email':body['email'],
+      }};
+    }
+    if (requestPath.endsWith('/sites')) return {'sites':withSites ? [{'id':northSite,'name':'Sede Norte'}] : sitesForOperator
+      ? [
+          {'id':'66666666-6666-4666-8666-666666666666','name':'Sede Norte',
+            'commune':'Santiago','active':true},
+          {'id':'77777777-7777-4777-8777-777777777777','name':'Sede Sur',
+            'commune':'Providencia','active':true},
+        ] : []};
     return switch (requestPath) {
       '/labs' => {
         'laboratories': [
@@ -148,6 +174,7 @@ class _StationApi extends AuthApi {
             'id': allowedLab,
             'displayName': 'Laboratorio Norte',
             'canReviewReports': true,
+            'siteAccessMode': 'all',
           },
           {
             'id': restrictedLab,
@@ -177,6 +204,9 @@ class _StationApi extends AuthApi {
             'email':'operador@laboratorio.invalid',
             'active':staffActive,
             'canReviewReports':staffReview,
+            'siteAccessMode':sitesForOperator?'selected':'all',
+            'siteIds':sitesForOperator
+              ? ['66666666-6666-4666-8666-666666666666']:<String>[],
           },
         ],
       },
@@ -200,7 +230,7 @@ Finder _field(String label) => find.byWidgetPredicate(
 
 
 Future<void> _selectSavedReferral(WidgetTester tester) async {
-  final stored = _field('Derivación pendiente guardada');
+  final stored = find.text('Buscar derivación pendiente');
   await tester.ensureVisible(stored);
   await tester.tap(stored);
   await tester.pumpAndSettle();
@@ -487,8 +517,7 @@ void main() {
     expect(find.text('14'),findsWidgets);
     expect(find.text('Total de órdenes'), findsOneWidget);
     expect(find.text('Accesos rápidos'), findsNothing);
-    expect(find.text('Totales actuales del laboratorio seleccionado.'),
-      findsOneWidget);
+    expect(find.byKey(const ValueKey('sil-summary-full')), findsOneWidget);
     expect(find.text('Revisión interna (14)'),findsOneWidget);
 
     final lab=_field('Laboratorio');
@@ -514,7 +543,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Cifras parciales de los registros recientes cargados.'),
       findsOneWidget);
-    expect(find.text('Totales actuales del laboratorio seleccionado.'), findsNothing);
+    expect(find.byKey(const ValueKey('sil-summary-full')), findsNothing);
+    expect(find.byKey(const ValueKey('sil-summary-recent')), findsOneWidget);
     expect(tester.takeException(),isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
@@ -589,16 +619,89 @@ void main() {
     await tester.tap(operators);
     await tester.pumpAndSettle();
     expect(find.text('operador@laboratorio.invalid'), findsOneWidget);
-    expect(find.text('Correo del nuevo operador'), findsNothing);
-    final invite = find.widgetWithText(FilledButton, 'Invitar operador');
+    expect(find.text('Correo del operador'), findsNothing);
+    final invite = find.widgetWithText(FilledButton, 'Agregar operador');
     await tester.ensureVisible(invite);
     await tester.tap(invite);
     await tester.pumpAndSettle();
-    expect(find.text('Correo del nuevo operador'), findsOneWidget);
+    expect(find.text('Correo del operador'), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, 'Cancelar'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+
+  testWidgets('administrador asigna dos sedes y confirma el alcance en la API', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 1100));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api=_StationApi()..sitesForOperator=true;
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: SilPrincipalPage(
+      api:api,role:'administrador',onExpired:(){},onLogout:(){},
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton,'Operadores y permisos'));
+    await tester.pumpAndSettle();
+    final edit=find.widgetWithText(OutlinedButton,'Asignar sedes').first;
+    await tester.ensureVisible(edit);
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    expect(find.text('Solo sedes seleccionadas'),findsOneWidget);
+    final second=find.widgetWithText(CheckboxListTile,'Sede Sur');
+    await tester.ensureVisible(second);
+    await tester.tap(second);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton,'Guardar asignación'));
+    await tester.pumpAndSettle();
+    expect(api.operatorSiteActions,hasLength(1));
+    expect(api.operatorSiteActions.single['siteAccess'],{
+      'mode':'selected',
+      'siteIds':[
+        '66666666-6666-4666-8666-666666666666',
+        '77777777-7777-4777-8777-777777777777',
+      ],
+    });
+    expect(tester.takeException(),isNull);
+  },variant:TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('administración en escritorio prioriza navegación y contenido ancho',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _StationApi();
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: SilPrincipalPage(
+      api: api, role: 'administrador', onExpired: () {}, onLogout: () {},
+    )));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SilWorkspaceTopNavigation), findsOneWidget);
+    expect(find.byType(SilWorkspaceSidebar), findsNothing);
+    expect(find.text('Administración de laboratorios'), findsOneWidget);
+    expect(find.text('Accesos de administración'), findsOneWidget);
+    expect(find.text('Laboratorios registrados'), findsOneWidget);
+    expect(find.text('Gestionar operadores'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  },variant:TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('actividad reúne métricas, sedes y auditoría visible',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1380, 920));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _StationApi();
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: SilPrincipalPage(
+      api: api, role: 'administrador', onExpired: () {}, onLogout: () {},
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Actividad'));
+    await tester.pumpAndSettle();
+    expect(find.text('Actividad del laboratorio'), findsOneWidget);
+    expect(find.text('Estado administrativo'), findsOneWidget);
+    expect(find.text('Auditoría administrativa'), findsOneWidget);
+    expect(find.text('Permisos de revisión'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  },variant:TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('administración muestra operadores y autoriza revisión desde un botón', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1280, 1000));
@@ -626,6 +729,9 @@ void main() {
     await tester.ensureVisible(authorize);
     await tester.tap(authorize);
     await tester.pumpAndSettle();
+    expect(api.reviewActions, isEmpty);
+    await tester.tap(find.widgetWithText(FilledButton, 'Confirmar permiso'));
+    await tester.pumpAndSettle();
     expect(api.reviewActions,[
       {
         'accountId':'55555555-5555-4555-8555-555555555555',
@@ -637,7 +743,7 @@ void main() {
     expect(find.text('Estado administrativo'),findsOneWidget);
     expect(find.text('Ver auditoría administrativa'),findsOneWidget);
     expect(find.text('Gestión de órdenes'),findsNothing);
-    expect(find.text('1 operadores asociados'), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const ValueKey('sil-admin-metric-Operadores asociados'))).data, '1');
 
     final laboratory = _field('Laboratorio');
     await tester.ensureVisible(laboratory);
@@ -645,8 +751,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Laboratorio Sur').last);
     await tester.pumpAndSettle();
-    expect(find.text('0 operadores asociados'), findsOneWidget);
-    expect(find.text('1 operadores asociados'), findsNothing);
+    expect(tester.widget<Text>(find.byKey(const ValueKey('sil-admin-metric-Operadores asociados'))).data, '0');
 
     await tester.tap(find.widgetWithText(TextButton, 'Operadores y permisos'));
     await tester.pumpAndSettle();
@@ -680,11 +785,9 @@ void main() {
     await tester.tap(reviewTab);
     await tester.pumpAndSettle();
 
-    final review=_field('Informe pendiente de revisión');
-    DropdownButton<String> reviewDropdown()=>tester.widget<DropdownButton<String>>(
-      find.ancestor(of:review, matching:find.byType(DropdownButton<String>)));
-    expect(reviewDropdown().items?.map((item)=>item.value),
-      [_StationApi.ownOrder,_StationApi.otherOrder]);
+    Finder row(String id) => find.byKey(ValueKey('sil-review-order-$id'));
+    expect(row(_StationApi.ownOrder), findsOneWidget);
+    expect(row(_StationApi.otherOrder), findsOneWidget);
     expect(find.text('Página 1'),findsOneWidget);
     final publish=find.widgetWithText(FilledButton,'Publicar informe');
     expect(publish, findsNothing);
@@ -694,13 +797,10 @@ void main() {
     await tester.tap(next);
     await tester.pumpAndSettle();
     expect(find.text('Página 2'),findsOneWidget);
-    expect(reviewDropdown().items?.map((item)=>item.value),
-      [_StationApi.olderReviewOrder]);
-
-    await tester.ensureVisible(review);
-    await tester.tap(review);
-    await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('VH-000080').last);
+    final older = row(_StationApi.olderReviewOrder);
+    expect(older, findsOneWidget);
+    await tester.ensureVisible(older);
+    await tester.tap(find.descendant(of: older, matching: find.text('Continuar revisión')));
     await tester.pumpAndSettle();
     expect(find.text('Descargar PDF para revisión'), findsOneWidget);
     expect(publish, findsNothing, reason: 'Se requiere descargar el original.');
@@ -711,13 +811,85 @@ void main() {
     await tester.tap(previous);
     await tester.pumpAndSettle();
     expect(find.text('Página 1'),findsOneWidget);
-    expect(reviewDropdown().value,isNull,
-      reason:'El informe seleccionado no debe persistir al cambiar de página.');
+    expect(find.text('Descargar PDF para revisión'), findsNothing,
+      reason: 'El informe seleccionado no debe persistir al cambiar de página.');
     expect(publish, findsNothing);
     expect(tester.takeException(),isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
-  for (final width in [390.0, 1280.0]) {
+  testWidgets('perfil móvil explica la revisión y las sedes de cada laboratorio', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _StationApi()..withSites = true;
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: SilPrincipalPage(
+      api: api,
+      role: 'operador_laboratorio',
+      email: 'operador@example.invalid',
+      onExpired: () {},
+      onLogout: () {},
+    )));
+    await tester.pumpAndSettle();
+    Future<void> openProfile() async {
+      await tester.tap(find.byTooltip('Mi perfil y permisos'));
+      await tester.pumpAndSettle();
+    }
+    await openProfile();
+    final dialog = find.byType(AlertDialog);
+    expect(find.descendant(of: dialog, matching: find.byWidgetPredicate((widget) =>
+      widget is SelectableText && widget.data == 'operador@example.invalid')), findsOneWidget);
+    expect(find.descendant(of: dialog, matching: find.text('• Sede Norte')), findsOneWidget);
+    expect(find.text('Acceso a todas las sedes activas'), findsOneWidget);
+    expect(find.text('Revisión y publicación habilitadas'), findsOneWidget);
+    await tester.tap(find.text('Cerrar'));
+    await tester.pumpAndSettle();
+    final selector = find.byType(DropdownButtonFormField<String>).first;
+    await tester.ensureVisible(selector);
+    await tester.tap(selector);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Laboratorio Sur').last);
+    await tester.pumpAndSettle();
+    await openProfile();
+    expect(find.text('Revisión y publicación sin permiso'), findsOneWidget);
+    expect(find.text('Solicita autorización al administrador de este laboratorio.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('órdenes y revisión filtran por sede sobre los datos del laboratorio', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1366, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _StationApi()..withSites = true;
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: SilPrincipalPage(
+      api: api,
+      role: 'operador_laboratorio',
+      onExpired: () {},
+      onLogout: () {},
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('Mi perfil y permisos'), findsOneWidget,
+      reason: 'En escritorio los permisos deben tener un acceso visible.');
+    expect(find.widgetWithText(TextButton, 'Mi perfil y permisos'), findsOneWidget);
+    for (final (tab, limit) in [('Órdenes', '10'), ('Revisión interna (2)', '8')]) {
+      final destination = find.widgetWithText(TextButton, tab);
+      await tester.ensureVisible(destination);
+      await tester.tap(destination);
+      await tester.pumpAndSettle();
+      final site = _field('Sede');
+      await tester.ensureVisible(site);
+      await tester.tap(site);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sede Norte').last);
+      await tester.pumpAndSettle();
+      final query = api.orderQueries.last;
+      expect(query['siteId'], _StationApi.northSite);
+      expect(query['limit'], limit);
+      expect(query['offset'], '0');
+    }
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  for (final width in [320.0, 390.0, 1366.0, 1920.0]) {
     testWidgets('revisión incluye los informes propios del laboratorio a ${width.toInt()} px', (
       tester,
     ) async {
@@ -742,18 +914,10 @@ void main() {
       await tester.ensureVisible(reviewTab);
       await tester.tap(reviewTab);
       await tester.pumpAndSettle();
-      final review = _field('Informe pendiente de revisión');
+      Finder row(String id) => find.byKey(ValueKey('sil-review-order-$id'));
+      final review = row(_StationApi.ownOrder);
       expect(review, findsOneWidget);
-      final dropdown = tester.widget<DropdownButton<String>>(
-        find.ancestor(
-          of: review,
-          matching: find.byType(DropdownButton<String>),
-        ),
-      );
-      expect(dropdown.items?.map((item) => item.value), [
-        _StationApi.ownOrder,
-        _StationApi.otherOrder,
-      ]);
+      expect(row(_StationApi.otherOrder), findsOneWidget);
       final reviewButton = find.widgetWithText(FilledButton, 'Publicar informe');
       expect(reviewButton, findsNothing);
 
@@ -791,7 +955,7 @@ void main() {
       await tester.ensureVisible(clinicalTab);
       await tester.tap(clinicalTab);
       await tester.pumpAndSettle();
-      expect(_field('Orden para muestras y resultados'), findsOneWidget);
+      expect(find.text('Buscar orden para muestras y resultados'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
   }

@@ -32,7 +32,7 @@ class _ActivarOperadorSilPageState extends State<ActivarOperadorSilPage>{
     // El campo de activación web debe perder foco antes de cambiar de ruta.
     FocusManager.instance.primaryFocus?.unfocus();
     final email = _email.text.trim().toLowerCase();
-    if (_activated && widget.patient && widget.onReturnToLogin != null) {
+    if (_activated && widget.onReturnToLogin != null) {
       widget.onReturnToLogin!(email);
     } else {
       Navigator.of(context).pop();
@@ -49,6 +49,7 @@ class _ActivarOperadorSilPageState extends State<ActivarOperadorSilPage>{
       setState(()=>_error='Utiliza una contraseña de al menos 12 caracteres.');
       return;
     }
+    FocusManager.instance.primaryFocus?.unfocus();
     setState((){_busy=true;_error=null;});
     try{
       await widget.api.silMainActivateOperator(
@@ -105,7 +106,8 @@ class _ActivarOperadorSilPageState extends State<ActivarOperadorSilPage>{
                            'con tu correo y la contraseña configurada.'
                           :'Ingresa el correo y el código personal que '
                            'recibiste por un canal oficial del laboratorio. '
-                           'El código solo puede utilizarse una vez.',
+                           'Crea una contraseña y confirma la activación. '
+                           'Después podrás iniciar sesión con ese correo y contraseña.',
                         textAlign:TextAlign.center,
                         style:const TextStyle(
                           color:ColoresVitalia.textoSecundario,height:1.5,
@@ -113,56 +115,76 @@ class _ActivarOperadorSilPageState extends State<ActivarOperadorSilPage>{
                       ),
                       const SizedBox(height:20),
                       if(!_activated)...[
-                        TextField(
-                          controller:_email,
-                          enabled:!_busy,
-                          keyboardType:TextInputType.emailAddress,
-                          decoration:InputDecoration(
-                            labelText: widget.patient ? 'Correo electrónico del paciente' : 'Correo institucional',
-                            border:OutlineInputBorder(),
-                            prefixIcon:Icon(Icons.alternate_email),
+                        Semantics(
+                          identifier: 'sil-invite-email',
+                          child: TextField(
+                            controller:_email,
+                            enabled:!_busy,
+                            keyboardType:TextInputType.emailAddress,
+                            textInputAction: TextInputAction.next,
+                            decoration:InputDecoration(
+                              labelText: widget.patient ? 'Correo electrónico del paciente' : 'Correo institucional',
+                              border:OutlineInputBorder(),
+                              prefixIcon:Icon(Icons.alternate_email),
+                            ),
                           ),
                         ),
                         const SizedBox(height:12),
-                        TextField(
-                          controller:_code,
-                          enabled:!_busy,
-                          decoration:const InputDecoration(
-                            labelText:'Código de invitación',
-                            border:OutlineInputBorder(),
-                            prefixIcon:Icon(Icons.key_outlined),
+                        Semantics(
+                          identifier: 'sil-invite-code',
+                          child: TextField(
+                            controller:_code,
+                            textInputAction: TextInputAction.next,
+                            enabled:!_busy,
+                            decoration:const InputDecoration(
+                              labelText:'Código de invitación',
+                              border:OutlineInputBorder(),
+                              prefixIcon:Icon(Icons.key_outlined),
+                            ),
                           ),
                         ),
                         const SizedBox(height:12),
-                        TextField(
-                          controller:_password,
-                          enabled:!_busy,
-                          obscureText:true,
-                          decoration:const InputDecoration(
-                            labelText:'Contraseña nueva (mín. 12 caracteres)',
-                            border:OutlineInputBorder(),
-                            prefixIcon:Icon(Icons.lock_outline),
+                        Semantics(
+                          identifier: 'sil-invite-password',
+                          child: TextField(
+                            controller:_password,
+                            textInputAction: TextInputAction.next,
+                            enabled:!_busy,
+                            obscureText:true,
+                            decoration:const InputDecoration(
+                              labelText:'Contraseña nueva (mín. 12 caracteres)',
+                              border:OutlineInputBorder(),
+                              prefixIcon:Icon(Icons.lock_outline),
+                            ),
                           ),
                         ),
                         const SizedBox(height:12),
-                        TextField(
-                          controller:_confirm,
-                          enabled:!_busy,
-                          obscureText:true,
-                          decoration:const InputDecoration(
-                            labelText:'Confirmar contraseña',
-                            border:OutlineInputBorder(),
-                            prefixIcon:Icon(Icons.lock_outline),
+                        Semantics(
+                          identifier: 'sil-invite-confirm',
+                          child: TextField(
+                            controller:_confirm,
+                            textInputAction: TextInputAction.done,
+                            onSubmitted: (_) => _activate(),
+                            enabled:!_busy,
+                            obscureText:true,
+                            decoration:const InputDecoration(
+                              labelText:'Confirmar contraseña',
+                              border:OutlineInputBorder(),
+                              prefixIcon:Icon(Icons.lock_outline),
+                            ),
                           ),
                         ),
                       ],
                       if(_error!=null)...[
                         const SizedBox(height:12),
-                        Text(_error!,textAlign:TextAlign.center,
-                          style:TextStyle(color:Theme.of(context).colorScheme.error)),
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(_error!,textAlign:TextAlign.center,
+                            style:TextStyle(color:Theme.of(context).colorScheme.error)),
+                        ),
                       ],
                       const SizedBox(height:20),
-                      if(_busy)const LinearProgressIndicator(),
+                      if(_busy)const LinearProgressIndicator(semanticsLabel: 'Activando cuenta'),
                       FilledButton.icon(
                         onPressed:_busy?null:_activated
                             ?_returnToLogin

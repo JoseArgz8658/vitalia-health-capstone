@@ -2,8 +2,10 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
+import '../../core/tema_vitalia.dart';
 
 import '../../core/auth_api.dart';
+import 'sil_record_picker.dart';
 
 class SilMainClinicalPanel extends StatefulWidget {
   const SilMainClinicalPanel({
@@ -288,6 +290,8 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
     final result = _details?['results'] as Map?;
     final status = result?['status'];
     final open = _details?['status'] == 'registered';
+    final hasLocalSamples = containers.any((row) => row['barcode'] != null);
+    final readOnlyWithoutRecords = !open && !hasLocalSamples && result == null;
     final sampled =
         containers.isNotEmpty &&
         containers.every((row) => row['barcode'] != null);
@@ -298,38 +302,83 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
       children: [
         Semantics(
           identifier: 'sil-clinical-order',
-          child: DropdownButtonFormField<String>(
-            key: ValueKey(widget.labId),
-            initialValue: _orderId,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: 'Orden para muestras y resultados',
-            ),
-            items: [
+          child: SilRecordPicker(
+            label: 'Buscar orden para muestras y resultados',
+            searchLabel: 'Buscar por folio, paciente o sede',
+            sitesById: {
               for (final order in widget.orders)
-                DropdownMenuItem(
-                  value: order['id'] as String,
-                  child: Text(_folio(order)),
+                if (order['siteName'] case final String site) order['id'] as String: site,
+            },
+            selectedId: _orderId,
+            options: [
+              for (final order in widget.orders)
+                (
+                  id: order['id'] as String,
+                  title: _folio(order),
+                  detail: [order['siteName'], order['patientName']]
+                      .whereType<String>().join(' · '),
                 ),
             ],
-            onChanged: _busy
-                ? null
-                : (orderId) {
-                    if (orderId == null) return;
-                    widget.onOrderChanged(orderId);
-                    setState(() {
-                      _orderId = orderId;
-                      _details = null;
-                      _previewMessage = null;
-                      _suggestions.clear();
-                    });
-                    _run(_load);
-                  },
+            onSelected: _busy ? null : (orderId) {
+              widget.onOrderChanged(orderId);
+              setState(() {
+                _orderId = orderId;
+                _details = null;
+                _previewMessage = null;
+                _suggestions.clear();
+              });
+              _run(_load);
+            },
           ),
         ),
-        if (_busy) const LinearProgressIndicator(),
-        if (_error != null) Text(_error!),
+        if (_busy)
+          const LinearProgressIndicator(
+            semanticsLabel: 'Cargando información de la orden'),
+        if (_error != null)
+          Semantics(liveRegion: true, child: Text(_error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error))),
         if (_details != null) ...[
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: readOnlyWithoutRecords
+                ? ColoresVitalia.pendienteSuave : ColoresVitalia.verdeSuave,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: ColoresVitalia.borde),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(readOnlyWithoutRecords
+                  ? Icons.history_edu_outlined : Icons.task_alt_outlined,
+                  color: ColoresVitalia.azul, size: 25),
+                const SizedBox(width: 12),
+                Expanded(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      readOnlyWithoutRecords ? 'Consulta histórica de la orden'
+                        : open ? 'Orden activa · Muestras por registrar'
+                        : 'Seguimiento de la orden',
+                      style: const TextStyle(
+                        color: ColoresVitalia.azulActivo,
+                        fontWeight: FontWeight.w800, fontSize: 16)),
+                    const SizedBox(height: 5),
+                    Text(readOnlyWithoutRecords
+                      ? 'Esta orden ya tiene un informe adjunto y no registra '
+                        'recepción de muestras ni resultados por analito en '
+                        'Vitalia. Puedes consultar el PDF y el historial.'
+                      : open
+                        ? 'Revisa los contenedores requeridos, registra su '
+                          'recepción y continúa con los resultados.'
+                        : 'Consulta los registros disponibles y las '
+                          'acciones habilitadas para su estado.'),
+                  ],
+                )),
+              ],
+            ),
+          ),
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
@@ -353,8 +402,9 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
               'Puedes descargar la solicitud desde Vitalia en el navegador.',
             ),
           const SizedBox(height: 12),
-          const Text('Contenedores requeridos'),
-          for (final row in containers)
+
+          if (open || hasLocalSamples) const Text('Contenedores requeridos'),
+          for (final row in containers.where((row) => open || row['barcode'] != null))
             ListTile(
               title: Text(row['label'] as String),
               subtitle: Text(

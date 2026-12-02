@@ -5,6 +5,81 @@ import 'package:http/testing.dart';
 import 'package:vitalia_health/core/auth_api.dart';
 
 void main() {
+  test('SIL HTTPS usa API del mismo origen aunque la compilación omita SAME_ORIGIN', () {
+    final result = vitaliaApiBaseForOrigin(
+      page: Uri.parse('https://laboratorio.tail.example.ts.net/#/informes'),
+      silMain: true,
+      sameOrigin: false,
+      configured: 'http://127.0.0.1:3000',
+    );
+    expect(result.toString(), 'https://laboratorio.tail.example.ts.net');
+  });
+
+  test('Flutter local HTTP conserva API de desarrollo sin proxy', () {
+    final result = vitaliaApiBaseForOrigin(
+      page: Uri.parse('http://localhost:51234/#/informes'),
+      silMain: true,
+      sameOrigin: false,
+      configured: 'http://127.0.0.1:3000',
+    );
+    expect(result.toString(), 'http://127.0.0.1:3000');
+  });
+
+  test('configuración de mismo origen usa proxy web Nginx', () {
+    final result = vitaliaApiBaseForOrigin(
+      page: Uri.parse('http://127.0.0.1:5173/'),
+      silMain: true,
+      sameOrigin: true,
+      configured: 'http://127.0.0.1:3000',
+    );
+    expect(result.toString(), 'http://127.0.0.1:5173');
+  });
+
+  test('registro informa validación del servidor sin revelar la cuenta', () async {
+    final api = AuthApi(
+      baseUrl: 'http://127.0.0.1:3000',
+      client: MockClient((_) async => http.Response('{"error":{"code":"INVALID_REGISTRATION"}}', 400)),
+    );
+    await expectLater(
+      api.register('paciente@example.invalid', 'contraseña-larga'),
+      throwsA(isA<AuthFailure>().having(
+        (error) => error.message, 'message',
+        contains('mínimo 12 caracteres'),
+      )),
+    );
+    api.close();
+  });
+
+  test('registro indica el dominio permitido en evaluación', () async {
+    final api = AuthApi(
+      client: MockClient((_) async => http.Response(
+        '{"error":{"code":"EVALUATION_EMAIL_REQUIRED"}}',
+        400,
+      )),
+    );
+    addTearDown(api.close);
+    await expectLater(
+      api.register('prueba@example.com', 'contraseña-larga'),
+      throwsA(isA<AuthFailure>().having(
+        (error) => error.message, 'message', contains('@example.invalid'),
+      )),
+    );
+  });
+
+  test('registro descarta un 200 inesperado del proxy', () async {
+    final api = AuthApi(
+      client: MockClient((_) async => http.Response('<html></html>', 200)),
+    );
+    addTearDown(api.close);
+    await expectLater(
+      api.register('prueba@example.invalid', 'contraseña-larga'),
+      throwsA(isA<AuthFailure>().having(
+        (error) => error.message, 'message',
+        contains('no confirmó la solicitud de registro'),
+      )),
+    );
+  });
+
   test('login confirma identidad con me y logout elimina sesión', () async {
     final paths = <String>[];
     final api = AuthApi(

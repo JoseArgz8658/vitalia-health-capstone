@@ -4,8 +4,13 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../../core/auth_api.dart';
 import '../../core/tema_vitalia.dart';
+import 'sil_record_picker.dart';
 import 'sil_workspace.dart';
+import 'sil_activation_links.dart';
+import 'sil_operator_workbench.dart';
 import 'sil_admin_sites.dart';
+import 'sil_admin_operator_dialog.dart';
+import 'sil_admin_visuals.dart';
 import 'sil_patient_search_dialog.dart';
 import 'sil_main_clinical_panel.dart';
 import 'operator_design.dart';
@@ -18,12 +23,14 @@ class SilPrincipalPage extends StatefulWidget {
     super.key,
     required this.api,
     required this.role,
+    this.email,
     required this.onExpired,
     required this.onLogout,
   });
 
   final AuthApi api;
   final String role;
+  final String? email;
   final VoidCallback onExpired;
   final VoidCallback onLogout;
 
@@ -82,8 +89,16 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   Map<String,dynamic>? _reviewSelectedOrder;
   List<Map<String,dynamic>> _reviewOrders = [];
   int _reviewOffset = 0;
+  String _reviewSearch = '';
+  final _reviewSearchInput = TextEditingController();
+  final _reviewDetailKey = GlobalKey();
+  final _reviewDownloadFocus = FocusNode();
   bool _moreReviewOrders = false;
-  static const _reviewPageSize = 20;
+  static const _reviewPageSize = 8;
+  String _reviewSite = '';
+  String _orderSite = '';
+  List<Map<String, dynamic>> _operatorSites = [];
+  static const _patientPageSize = 10;
   XFile? _pdf;
   List<Map<String,dynamic>> _labs = [];
   List<Map<String,dynamic>> _orders = [];
@@ -99,7 +114,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   Map<String,dynamic>? _ordersPatient;
   int _orderOffset = 0;
   bool _moreOrders = false;
-  static const _orderPageSize = 20;
+  static const _orderPageSize = 10;
 
   Iterable<Map<String,dynamic>> get _workflowOrders => {
     if (_clinicalOrder != null) _clinicalOrder!['id']: _clinicalOrder!,
@@ -139,11 +154,12 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   @override
   void dispose(){
     for(final ctrl in [
-      _name,_inviteEmail,_staffAccount,_invitedPatientEmail,_patientSearch,_orderSearch,_evidence,
+      _name,_inviteEmail,_staffAccount,_invitedPatientEmail,_patientSearch,_orderSearch,_reviewSearchInput,_evidence,
       _requestPatient,_requestInviteEmail,_requestIdentityEvidence,
       _requestPrescriber,_requestDate,
       _reportProfessional,_reportReference,_reportDate,
     ]){ctrl.dispose();}
+    _reviewDownloadFocus.dispose();
     super.dispose();
   }
 
@@ -168,6 +184,136 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     }
   }
 
+  Future<({Map<String, dynamic>? lab, List<String> sites})> _operatorProfile() async {
+    final selected = _labId;
+    final data = await widget.api.silMainRequest('/labs');
+    final labs = (data['laboratories'] as List? ?? [])
+        .map((value) => Map<String, dynamic>.from(value as Map)).toList();
+    final lab = labs.where((value) => value['id'] == selected).firstOrNull;
+    final String? labId = lab?['id'] as String?;
+    if (mounted && _labId == selected) {
+      setState(() {
+        _labs = labs;
+        if (lab == null && selected != null) _resetLab(null);
+        if (lab == null || lab['canReviewReports'] != true) {
+          _setReviewSelection(null);
+          if (_activeSection == _StationSection.review) {
+            _activeSection = _StationSection.dashboard;
+          }
+        }
+      });
+    }
+    if (labId == null) return (lab: null, sites: <String>[]);
+    final directory = await widget.api.silMainRequest('/labs/$labId/sites');
+    final sites = (directory['sites'] as List? ?? [])
+        .map((site) => (site as Map)['name']).whereType<String>().toList();
+    return (lab: lab, sites: sites);
+  }
+
+  Future<void> _openOperatorProfile() async {
+    var request = _operatorProfile();
+    await showDialog<void>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          scrollable: true,
+          title: const Text('Mi perfil y permisos'),
+          content: SizedBox(
+            width: 430,
+            child: FutureBuilder(
+              future: request,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const LinearProgressIndicator(semanticsLabel: 'Consultando permisos');
+                }
+                if (snapshot.hasError) {
+                  final failure = snapshot.error;
+                  return Semantics(
+                    liveRegion: true,
+                    child: Text(failure is AuthFailure
+                        ? failure.message : 'No pudimos consultar tus permisos.'),
+                  );
+                }
+                final profile = snapshot.data!;
+                final lab = profile.lab;
+                final canReview = lab?['canReviewReports'] == true;
+                final sites = profile.sites;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _permissionSection(
+                      Icons.badge_outlined, 'Cuenta', [
+                        if (widget.email case final String email) SelectableText(email),
+                        const Text('Operador de laboratorio'),
+                        Text(lab == null ? 'Vinculación no disponible' : 'Vinculación activa'),
+                        if (DateTime.tryParse('${lab?['linkedAt']}') case final DateTime date)
+                          Text('Vinculado desde ${MaterialLocalizations.of(context).formatMediumDate(date.toLocal())}'),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    _permissionSection(
+                      Icons.business_outlined, 'Laboratorio y sedes', [
+                        Text(lab?['displayName'] as String? ?? 'Sin vínculo activo'),
+                        if (lab != null)
+                          Text(lab['siteAccessMode'] == 'all'
+                              ? 'Acceso a todas las sedes activas'
+                              : 'Acceso a las sedes asignadas'),
+                        if (lab != null && sites.isEmpty) const Text('Sin sedes activas disponibles'),
+                        for (final site in sites) Text('• $site'),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    _permissionSection(
+                      Icons.shield_outlined, 'Permisos vigentes', [
+                        if (lab != null)
+                          const Text('Consulta de pacientes, recepción de solicitudes y gestión de órdenes en el alcance autorizado.'),
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: SilWorkspaceStatus(
+                            label: canReview
+                                ? 'Revisión y publicación habilitadas'
+                                : 'Revisión y publicación sin permiso',
+                            positive: canReview,
+                          ),
+                        ),
+                        if (!canReview && lab != null)
+                          const Text('Solicita autorización al administrador de este laboratorio.'),
+                      ],
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => update(() => request = _operatorProfile()),
+              child: const Text('Actualizar permisos')),
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cerrar')),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _permissionSection(IconData icon, String title, List<Widget> fields) =>
+      SilWorkspaceSurface(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Icon(icon, color: ColoresVitalia.azul),
+              const SizedBox(width: 8),
+              Expanded(child: Semantics(header: true, child: Text(title,
+                style: Theme.of(context).textTheme.titleSmall))),
+            ]),
+            for (final field in fields)
+              Padding(padding: const EdgeInsets.only(top: 6), child: field),
+          ],
+        ),
+      );
+
   Future<void> _loadLabs() async {
     final data=await widget.api.silMainRequest('/labs');
     final labs=(data['laboratories'] as List? ?? [])
@@ -179,12 +325,19 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     setState((){
       _labs=labs;
       if (selected != _labId) _resetLab(selected);
+      if (_operator && !_canReview) {
+        _setReviewSelection(null);
+        if (_activeSection == _StationSection.review) {
+          _activeSection = _StationSection.dashboard;
+        }
+      }
     });
     // Administración carga el personal del laboratorio de forma independiente.
     // Órdenes y derivaciones se consultan desde la estación del operador.
     if (_operator) {
       await _loadOrders();
       await _loadPendingRequests();
+      await _loadOperatorSites();
     } else if (_admin && _labId != null) {
       await _loadStaff();
     }
@@ -309,12 +462,14 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     if (lab == null) return;
     final term = search ?? _activeOrderSearch;
     final state = status ?? _orderStatus;
+    final site = _orderSite;
     final patient = _ordersPatient?['id'] as String?;
     final query = Uri(queryParameters: {
       'limit': '$_orderPageSize', 'offset': '$offset',
       if (term.isNotEmpty) 'search': term,
       if (state.isNotEmpty) 'status': state,
       if (patient != null) 'patientId': patient,
+      if (site.isNotEmpty) 'siteId': site,
     }).query;
     final data = await widget.api.silMainRequest('/labs/$lab/orders?$query');
     if (!mounted || _labId != lab) return;
@@ -350,6 +505,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       'limit': '$_reviewPageSize',
       'offset': '$offset',
       'status': 'report_attached',
+      if (_reviewSearch.isNotEmpty) 'search': _reviewSearch,
+      if (_reviewSite.isNotEmpty) 'siteId': _reviewSite,
     }).query;
     final data = await widget.api.silMainRequest('/labs/$lab/orders?$query');
     if (!mounted || _labId != lab || !_canReview) return;
@@ -391,6 +548,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     if (_busy) return;
     setState(() {
       _ordersPatient = patient;
+      _orderSite = '';
       _orderSearch.clear();
       _activeOrderSearch = '';
       _orderStatus = '';
@@ -405,6 +563,9 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
 
   void _resetLab(String? value) {
     _labId = value;
+    _operatorSites = [];
+    _orderSite = '';
+    _reviewSite = '';
     _labStaff = [];
     _staffLoaded = false;
     _staffAccount.clear();
@@ -454,6 +615,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     _reviewSelectedOrder = null;
     _reviewOrders = [];
     _reviewOffset = 0;
+    _reviewSearch = '';
+    _reviewSearchInput.clear();
     _moreReviewOrders = false;
     _reviewPdfDownloaded = false;
     _reviewConfirmed = false;
@@ -466,11 +629,45 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       if (_operator) {
         await _loadOrders();
         await _loadPendingRequests();
+        await _loadOperatorSites();
       } else if (_admin) {
         await _loadStaff();
       }
     },showNotice:false);
   }
+
+  Future<void> _loadOperatorSites() async {
+    final lab = _labId;
+    if (lab == null) return;
+    final response = await widget.api.silMainRequest('/labs/$lab/sites');
+    if (!mounted || _labId != lab) return;
+    final sites = (response['sites'] as List? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .where((site) => site['id'] is String && site['name'] is String)
+        .toList();
+    setState(() {
+      _operatorSites = sites;
+      if (!sites.any((site) => site['id'] == _orderSite)) _orderSite = '';
+      if (!sites.any((site) => site['id'] == _reviewSite)) _reviewSite = '';
+    });
+  }
+
+  Widget _siteFilter(String selected, ValueChanged<String> update) =>
+      DropdownButtonFormField<String>(
+        key: ValueKey((_labId, selected)),
+        initialValue: _operatorSites.any((site) => site['id'] == selected) ? selected : '',
+        isExpanded: true,
+        decoration: const InputDecoration(labelText: 'Sede'),
+        items: [
+          const DropdownMenuItem(value: '', child: Text('Todas las sedes')),
+          for (final site in _operatorSites)
+            DropdownMenuItem(
+              value: site['id'] as String,
+              child: Text(site['name'] as String),
+            ),
+        ],
+        onChanged: _busy ? null : (value) => update(value ?? ''),
+      );
 
   String? _requireUuid(String value) {
     final normalized=value.trim().toLowerCase();
@@ -486,7 +683,59 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     await _loadLabs();
   }
 
-  Future<void> _inviteOperator() async {
+  Future<void> _manageOperator({Map<String,dynamic>? member}) async {
+    final lab = _labId;
+    if (!_admin || _busy || lab == null) return;
+    // El diálogo no debe mantener el indicador global de carga animándose:
+    // Flutter necesita estabilizar el árbol mientras el usuario decide.
+    Map<String,dynamic>? dialog;
+    try {
+      dialog = await SilAdminOperatorDialog.open(
+        context: context,api: widget.api,labId: lab,
+        labName: _labs.where((item) => item['id'] == lab)
+            .firstOrNull?['displayName'] as String? ?? 'Laboratorio',
+        member: member,
+      );
+    } on AuthFailure catch (error) {
+      if (!mounted) return;
+      if (error.status == 401) {
+        widget.onExpired();
+      } else {
+        setState(() => _error = error.message);
+      }
+      return;
+    } catch (_) {
+      if (mounted) setState(() => _error =
+          'No se pudieron cargar las sedes del laboratorio.');
+      return;
+    }
+    if (dialog == null || !mounted || lab != _labId) return;
+    final siteAccess = Map<String,dynamic>.from(dialog['siteAccess'] as Map);
+    final email = dialog['email'] as String;
+    final isExisting = dialog['existing'] == true;
+    await _execute(() async {
+      if (member != null) {
+        await widget.api.silMainRequest('/labs/$lab/staff/sites',body: {
+          'accountId': member['accountId'], 'siteAccess': siteAccess,
+        });
+        await _loadStaff();
+        if (mounted && lab == _labId) {
+          setState(() => _notice = 'Sedes del operador actualizadas.');
+        }
+      } else if (isExisting) {
+        _staffAccount.text = email;
+        await _grantStaff(siteAccess: siteAccess);
+        if (mounted && lab == _labId) {
+          setState(() => _notice = 'Operador asociado y sedes asignadas.');
+        }
+      } else {
+        _inviteEmail.text = email;
+        await _inviteOperator(siteAccess: siteAccess);
+      }
+    },showNotice:false);
+  }
+
+  Future<void> _inviteOperator({Map<String,dynamic>? siteAccess}) async {
     final lab=_labId;
     final email=_inviteEmail.text.trim().toLowerCase();
     if(lab==null||!email.contains('@')||email.length>254){
@@ -494,10 +743,11 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     }
     final response=await widget.api.silMainRequest(
       '/labs/$lab/operator-invitations',
-      body:{'email':email},
+      body:{'email':email,if(siteAccess!=null)'siteAccess':siteAccess},
     );
     final invitation=Map<String,dynamic>.from(response['invitation'] as Map);
     final code=invitation['code'] as String;
+    final activationLink=silActivationLink(page:Uri.base,patient:false);
     if(!mounted)return;
     await showDialog<void>(
       context:context,
@@ -527,10 +777,13 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                 Text('Destinatario: $email'),
                 const SizedBox(height:7),
                 const Text(
-                  'El operador debe acceder a /#/activar-operador '
-                  'y crear su contraseña. La invitación vence en 24 horas.',
+                  'El operador debe abrir el enlace en su propio dispositivo, '
+                  'ingresar su correo, código y una contraseña nueva. '
+                  'La invitación vence en 24 horas.',
                   style:TextStyle(fontSize:12,height:1.45),
                 ),
+                const SizedBox(height:10),
+                SelectableText(activationLink),
               ],
             ),
           ),
@@ -540,6 +793,12 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
             onPressed:()=>Clipboard.setData(ClipboardData(text:code)),
             icon:const Icon(Icons.copy_outlined),
             label:const Text('Copiar código'),
+          ),
+          TextButton.icon(
+            onPressed:()=>Clipboard.setData(
+              ClipboardData(text:activationLink)),
+            icon:const Icon(Icons.link_outlined),
+            label:const Text('Copiar enlace'),
           ),
           FilledButton(
             onPressed:()=>Navigator.of(dialogContext).pop(),
@@ -551,14 +810,16 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     _inviteEmail.clear();
   }
 
-  Future<void> _grantStaff() async {
+  Future<void> _grantStaff({Map<String,dynamic>? siteAccess}) async {
     final lab = _labId;
     final email = _staffAccount.text.trim().toLowerCase();
     if (lab == null || !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
       throw const AuthFailure('Selecciona el laboratorio e ingresa un correo válido.');
     }
     try {
-      await widget.api.silMainRequest('/labs/$lab/staff', body: {'email': email});
+      await widget.api.silMainRequest('/labs/$lab/staff', body: {
+        'email': email,if(siteAccess!=null)'siteAccess':siteAccess,
+      });
     } on AuthFailure catch (error) {
       if (error.status == 404) {
         throw const AuthFailure('No hay un operador activo con ese correo. Si aún no tiene cuenta, usa Invitar operador.');
@@ -572,15 +833,33 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     await _loadStaff();
   }
 
-  Future<void> _setReviewPermission(String rawAccountId,bool enabled) async {
+  Future<void> _setReviewPermission(String rawAccountId, String email, bool enabled) async {
     final lab=_labId,accountId=_requireUuid(rawAccountId);
     if(lab==null||accountId==null){
-      throw const AuthFailure('Selecciona laboratorio y escribe el UUID del operador.');
+      throw const AuthFailure('Selecciona un laboratorio y un operador.');
     }
-    await widget.api.silMainRequest('/labs/$lab/staff/review-permission',body:{
-      'accountId':accountId,'enabled':enabled,
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(enabled ? 'Autorizar revisión de informes' : 'Retirar permiso de revisión'),
+        content: Text(
+          '$email · ${_labs.firstWhere((item) => item['id'] == lab)['displayName']}\n'
+          '${enabled ? 'Podrá revisar y publicar informes ya autorizados.' : 'Conservará el acceso al laboratorio y dejará de revisar y publicar informes.'}',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Confirmar permiso')),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted || _labId != lab) return;
+    await _execute(() async {
+      await widget.api.silMainRequest('/labs/$lab/staff/review-permission', body: {
+        'accountId': accountId,
+        'enabled': enabled,
+      });
+      await _loadStaff();
     });
-    await _loadStaff();
   }
 
   // Control exclusivo de la membresía del laboratorio seleccionado.
@@ -639,6 +918,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     final invite = await widget.api.silMainRequest('/labs/$lab/patient-invitations', body: {
       'email': email, 'identityReference': reference, 'identityConfirmed': true,
     });
+    final activationLink=silActivationLink(page:Uri.base,patient:true);
     if (!mounted) return;
     setState(() {
       if (fromRequest) {
@@ -663,6 +943,9 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
             Text('Entrega el código a $email por un canal verificado. Vence en 24 horas.'),
             const SizedBox(height: 12),
             SelectableText(invite['code'] as String),
+            const SizedBox(height: 12),
+            const Text('Enlace de activación (no contiene el código):'),
+            SelectableText(activationLink),
             if (fromRequest) ...[
               const SizedBox(height: 12),
               const Text('El paciente debe abrir «Activar cuenta de paciente», ingresar su correo y código, y crear una contraseña personal. Después vuelve aquí y pulsa «Buscar paciente activado». El código no se envía automáticamente por correo.'),
@@ -675,6 +958,12 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
               ClipboardData(text: invite['code'] as String)),
             icon: const Icon(Icons.copy_outlined),
             label: const Text('Copiar código'),
+          ),
+          TextButton.icon(
+            onPressed: () => Clipboard.setData(
+              ClipboardData(text: activationLink)),
+            icon: const Icon(Icons.link_outlined),
+            label: const Text('Copiar enlace'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context),
@@ -1208,7 +1497,10 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
             ),
             const SizedBox(width:11),
             Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-              Text(title,style:const TextStyle(fontSize:18,fontWeight:FontWeight.w800)),
+              Semantics(
+                header: true,
+                child: Text(title,style:const TextStyle(fontSize:18,fontWeight:FontWeight.w800)),
+              ),
               if (detail.isNotEmpty) ...[
                 const SizedBox(height:5),
                 Text(detail,style:const TextStyle(
@@ -1225,7 +1517,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   }
 
   Widget _field(TextEditingController ctrl,String label,{
-    String? hint,int lines=1,String? identifier,ValueChanged<String>? onChanged
+    String? hint,int lines=1,String? identifier,ValueChanged<String>? onChanged,
+    VoidCallback? onSearch,
   })=>Padding(
     padding:const EdgeInsets.only(bottom:11),
     child:Semantics(
@@ -1233,6 +1526,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       child:TextField(
         controller:ctrl,
         onChanged:onChanged,
+        textInputAction:onSearch == null ? null : TextInputAction.search,
+        onSubmitted:onSearch == null ? null : (_) => onSearch(),
         maxLines:lines,
         enabled:!_busy,
         decoration:InputDecoration(
@@ -1242,16 +1537,6 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           isDense:true,
         ),
       ),
-    ),
-  );
-
-  Widget _action(String text,IconData icon,Future<void> Function() task,
-      {bool showNotice=true})=>SizedBox(
-    width:double.infinity,
-    child:FilledButton.icon(
-      onPressed:_busy?null:()=>_execute(task,showNotice:showNotice),
-      icon:Icon(icon),
-      label:Text(text),
     ),
   );
 
@@ -1285,8 +1570,123 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     );
   }
 
+  Widget _orderFilters() {
+    void search() => _execute(
+      () => _loadOrderPage(offset: 0, search: _orderSearch.text.trim()),
+      showNotice: false,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _field(_orderSearch, 'Folio, nombre o correo del paciente',
+          identifier: 'sil-order-search', onSearch: search),
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _busy ? null : search,
+              icon: const Icon(Icons.search),
+              label: const Text('Buscar órdenes'),
+            ),
+            if (_activeOrderSearch.isNotEmpty || _orderStatus.isNotEmpty || _orderSite.isNotEmpty)
+              TextButton(
+                onPressed: _busy ? null : () {
+                  _orderSearch.clear();
+                  setState(() => _orderSite = '');
+                  _execute(() => _loadOrderPage(offset: 0, search: '', status: ''), showNotice: false);
+                },
+                child: const Text('Limpiar filtros'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 220),
+              child: DropdownButtonFormField<String>(
+                key: ValueKey((_labId, _orderStatus)),
+                initialValue: _orderStatus,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Estado de la orden'),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('Todos los estados')),
+                  for (final status in ['registered', 'report_attached', 'report_published'])
+                    DropdownMenuItem(value: status, child: Text(_status(status))),
+                ],
+                onChanged: _busy ? null : (value) => _execute(
+                  () => _loadOrderPage(offset: 0, status: value, search: _orderSearch.text.trim()),
+                  showNotice: false,
+                ),
+              ),
+            ),
+            if (_operatorSites.isNotEmpty)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 220),
+                child: _siteFilter(_orderSite, (value) {
+                  setState(() => _orderSite = value);
+                  search();
+                }),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _orderRow(Map<String, dynamic> order) => SilWorkbenchRow(
+    icon: Icons.description_outlined,
+    primary: Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(_folio(order), style: const TextStyle(fontWeight: FontWeight.w800)),
+        _orderStatusLabel(order['status']),
+      ],
+    ),
+    secondary: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (order['patientName'] case final String name) Text(name),
+        Text([order['siteName'], for (final code in (order['examCodes'] as List? ?? []).whereType<String>())
+          _catalog.where((item) => item.$1 == code).firstOrNull?.$2 ?? code]
+            .whereType<String>().join(' · '),
+          style: const TextStyle(color: ColoresVitalia.textoSecundario)),
+      ],
+    ),
+    action: Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      children: [
+        TextButton(
+          onPressed: _busy ? null : () => setState(() {
+            _clinicalOrder = order;
+            _activeSection = _StationSection.clinical;
+          }),
+          child: Text('Abrir ${_folio(order)}'),
+        ),
+        if (_canReview && _isReviewable(order))
+          TextButton(
+            onPressed: _busy ? null : () {
+              setState(() {
+                _setReviewSelection(order);
+                _activeSection = _StationSection.review;
+              });
+              _execute(() => _loadReviewPage(offset: 0), showNotice: false);
+            },
+            child: const Text('Revisar informe'),
+          ),
+      ],
+    ),
+  );
+
   Widget _ordersPanel({bool recent = false}){
-    final list=recent ? _orders.take(5) : _orderPage;
+    final list = recent ? _orders.take(3) : _orderPage;
     return _section(
       recent ? 'Órdenes recientes' : 'Órdenes del laboratorio',
       '',
@@ -1301,125 +1701,9 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                 onDeleted: _busy ? null : () => _showPatientOrders(null),
               ),
             ),
-          LayoutBuilder(builder: (context, constraints) {
-            final search = _field(_orderSearch, 'Folio o correo del paciente',
-              identifier: 'sil-order-search');
-            final statusFilter = DropdownButtonFormField<String>(
-              key: ValueKey((_labId, _orderStatus)),
-              initialValue: _orderStatus,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Estado de la orden'),
-              items: [
-                const DropdownMenuItem(value: '', child: Text('Todos los estados')),
-                for (final status in ['registered', 'report_attached', 'report_published'])
-                  DropdownMenuItem(value: status, child: Text(_status(status))),
-              ],
-              onChanged: _busy ? null : (value) => _execute(
-                () => _loadOrderPage(offset: 0, status: value, search: _orderSearch.text.trim()),
-                showNotice: false,
-              ),
-            );
-            final submit = OutlinedButton.icon(
-              onPressed: _busy ? null : () => _execute(
-                () => _loadOrderPage(offset: 0, search: _orderSearch.text.trim()),
-                showNotice: false,
-              ),
-              icon: const Icon(Icons.search),
-              label: const Text('Buscar órdenes'),
-            );
-            if (constraints.maxWidth < 640) {
-              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                search,
-                statusFilter,
-                const SizedBox(height: 8),
-                Align(alignment: AlignmentDirectional.centerStart, child: submit),
-              ]);
-            }
-            return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(flex: 5, child: search),
-              const SizedBox(width: 10),
-              Expanded(flex: 4, child: statusFilter),
-              const SizedBox(width: 10),
-              submit,
-            ]);
-          }),
+          _orderFilters(),
           const SizedBox(height: 12),
         ],
-        if (list.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: OperatorNextStep(
-              icon: Icons.assignment_outlined,
-              title: 'No hay órdenes para mostrar',
-              message: recent
-                  ? 'Todavía no aparecen órdenes recientes en este laboratorio. Al completar una solicitud, podrás consultarla aquí.'
-                  : 'No hay órdenes que coincidan con los filtros. Prueba otra búsqueda o comienza recibiendo una solicitud médica.',
-              action: OutlinedButton.icon(
-                onPressed: _busy ? null : () => _openSection(_StationSection.requests),
-                icon: const Icon(Icons.note_add_outlined),
-                label: const Text('Recibir una solicitud'),
-              ),
-            ),
-          )
-        else
-          for(final order in list.take(50))
-            Container(
-              padding:const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
-              decoration: const BoxDecoration(
-                border: Border(top: BorderSide(color: ColoresVitalia.bordeTenue)),
-              ),
-              child:Row(
-                children:[
-                  const Icon(Icons.description_outlined,
-                      color:ColoresVitalia.azul,size:21),
-                  const SizedBox(width:11),
-                  Expanded(child:Column(
-                    crossAxisAlignment:CrossAxisAlignment.start,
-                    children:[
-                      Wrap(
-                        spacing: 8, runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(_folio(order), style: const TextStyle(fontWeight: FontWeight.w800)),
-                          _orderStatusLabel(order['status']),
-                        ],
-                      ),
-                      const SizedBox(height:4),
-                      Text((order['examCodes'] as List? ?? []).join(' · '),
-                        style:const TextStyle(
-                          fontSize:12,color:ColoresVitalia.textoSecundario)),
-                      if (order['siteName'] case final String name)
-                        Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                      if (_operator)
-                        Wrap(spacing: 8, children: [
-                          TextButton(
-                            onPressed: _busy ? null : () => setState(() {
-                              _clinicalOrder = order;
-                              _activeSection = _StationSection.clinical;
-                            }),
-                            child: Text('Abrir ${_folio(order)}'),
-                          ),
-                          if (_canReview && _isReviewable(order))
-                            TextButton(
-                              onPressed: _busy ? null : () {
-                                setState(() {
-                                  _reviewOrderId = order['id'] as String;
-                                  _reviewSelectedOrder = order;
-                                  _reviewPdfDownloaded = false;
-                                  _reviewConfirmed = false;
-                                  _activeSection = _StationSection.review;
-                                });
-                                _execute(() => _loadReviewPage(offset: 0),
-                                    showNotice: false);
-                              },
-                              child: const Text('Revisar informe'),
-                            ),
-                        ]),
-                    ],
-                  )),
-                ],
-              ),
-            ),
         if (!recent && (_orderOffset > 0 || _moreOrders))
           Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             OutlinedButton(
@@ -1438,6 +1722,24 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
               child: const Text('Órdenes siguientes'),
             ),
           ]),
+        if (list.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: OperatorNextStep(
+              icon: Icons.assignment_outlined,
+              title: 'No hay órdenes para mostrar',
+              message: recent
+                  ? 'Todavía no aparecen órdenes recientes en este laboratorio. Al completar una solicitud, podrás consultarla aquí.'
+                  : 'No hay órdenes que coincidan con los filtros. Prueba otra búsqueda o comienza recibiendo una solicitud médica.',
+              action: OutlinedButton.icon(
+                onPressed: _busy ? null : () => _openSection(_StationSection.requests),
+                icon: const Icon(Icons.note_add_outlined),
+                label: const Text('Recibir una solicitud'),
+              ),
+            ),
+          )
+        else
+          for (final order in list) _orderRow(order),
         if (!recent)
           OutlinedButton.icon(
             onPressed: _busy ? null : () => _execute(_loadLabs, showNotice: false),
@@ -1499,88 +1801,179 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     if (accepted == true) await _execute(submit);
   }
 
-  Widget _laboratoryDirectory() => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      SilWorkspaceHeading(
-        title: 'Administración de laboratorios',
-        actions: [
-          if (_labId != null)
-            OutlinedButton.icon(
-              onPressed: _busy
-                  ? null
-                  : () =>
-                        setState(() => _adminSection = _AdminSection.operators),
-              icon: const Icon(Icons.people_outline),
-              label: const Text('Gestionar operadores'),
-            ),
-          FilledButton.icon(
-            onPressed: _busy
-                ? null
-                : () => _adminEditor(
-                    title: 'Registrar laboratorio',
-                    label: 'Nombre del laboratorio',
-                    submitLabel: 'Registrar laboratorio',
-                    controller: _name,
-                    submit: _createLab,
+  Widget _laboratoryDirectory() {
+    final active = _labs.where((lab) => lab['active'] == true).length;
+    final selected = _labs.where((lab) => lab['id'] == _labId).firstOrNull;
+    final selectedName = selected?['displayName'] as String? ?? 'Sin laboratorio';
+    final labList = SilWorkspaceSurface(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Laboratorios registrados',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
-            icon: const Icon(Icons.add_business_outlined),
-            label: const Text('Registrar laboratorio'),
+                ),
+                Text(
+                  _labs.length.toString() + ' en total',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: ColoresVitalia.textoSecundario,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (_labs.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Text(_busy
+                  ? 'Cargando laboratorios…'
+                  : 'Registra un laboratorio para comenzar.'),
+            ),
+          for (final lab in _labs) ...[
+            const Divider(height: 1),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 20, vertical: 12),
+              leading: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: ColoresVitalia.azulSuave,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Icon(Icons.apartment_outlined,
+                      color: ColoresVitalia.azul),
+                ),
+              ),
+              selected: lab['id'] == _labId,
+              selectedTileColor: ColoresVitalia.azulSuave,
+              title: Text(
+                lab['displayName'] as String,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: Text(lab['active'] == true
+                  ? 'Laboratorio activo'
+                  : 'Laboratorio inactivo'),
+              trailing: lab['id'] == _labId
+                  ? const Tooltip(
+                      message: 'Laboratorio seleccionado',
+                      child: Icon(Icons.check_circle,
+                          color: ColoresVitalia.verde),
+                    )
+                  : const Icon(Icons.chevron_right),
+              onTap: _busy || lab['id'] == _labId
+                  ? null
+                  : () => _selectLab(lab['id'] as String),
+            ),
+          ],
+        ],
+      ),
+    );
+    final shortcuts = SilWorkspaceSurface(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Accesos de administración',
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w800)),
+          const SizedBox(height: 5),
+          Text('Laboratorio seleccionado: ' + selectedName,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: ColoresVitalia.textoSecundario)),
+          const SizedBox(height: 16),
+          SilAdminQuickAction(
+            icon: Icons.location_on_outlined,
+            title: 'Administrar sedes',
+            description: 'Ubicaciones y datos de contacto',
+            onTap: _labId == null || _busy ? null
+                : () => setState(() => _adminSection = _AdminSection.sites),
+          ),
+          const SizedBox(height: 10),
+          SilAdminQuickAction(
+            icon: Icons.people_alt_outlined,
+            title: 'Gestionar operadores',
+            description: 'Cuentas, permisos y sedes asignadas',
+            onTap: _labId == null || _busy ? null
+                : () => setState(() => _adminSection = _AdminSection.operators),
+          ),
+          const SizedBox(height: 10),
+          SilAdminQuickAction(
+            icon: Icons.insights_outlined,
+            title: 'Revisar actividad',
+            description: 'Monitoreo y auditoría administrativa',
+            onTap: _labId == null || _busy ? null
+                : () => setState(() => _adminSection = _AdminSection.activity),
           ),
         ],
       ),
-      const SizedBox(height: 14),
-      SilWorkspaceSurface(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (_labs.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(20),
-                child: Text(
-                  _busy
-                      ? 'Cargando laboratorios…'
-                      : 'Registra un laboratorio para comenzar.',
-                ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SilWorkspaceHeading(
+          title: 'Administración de laboratorios',
+          description: 'Selecciona una institución para gestionar sus sedes y personal.',
+          actions: [
+            FilledButton.icon(
+              onPressed: _busy ? null : () => _adminEditor(
+                title: 'Registrar laboratorio',
+                label: 'Nombre del laboratorio',
+                submitLabel: 'Registrar laboratorio',
+                controller: _name,
+                submit: _createLab,
               ),
-            for (final (index, lab) in _labs.indexed) ...[
-              if (index > 0) const Divider(height: 1),
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 6,
-                ),
-                selected: lab['id'] == _labId,
-                selectedTileColor: ColoresVitalia.azulSuave,
-                leading: const Icon(Icons.business_outlined),
-                title: Text(
-                  lab['displayName'] as String,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                subtitle: Text(switch (lab['active']) {
-                  true => 'Activo',
-                  false => 'Inactivo',
-                  _ => 'Estado sin informar',
-                }),
-                trailing: lab['id'] == _labId
-                    ? const Tooltip(
-                        message: 'Laboratorio seleccionado',
-                        child: Icon(
-                          Icons.check_circle_outline,
-                          color: ColoresVitalia.verde,
-                        ),
-                      )
-                    : const Icon(Icons.chevron_right),
-                onTap: _busy || lab['id'] == _labId
-                    ? null
-                    : () => _selectLab(lab['id'] as String),
-              ),
-            ],
+              icon: const Icon(Icons.add_business_outlined),
+              label: const Text('Registrar laboratorio'),
+            ),
           ],
         ),
-      ),
-    ],
-  );
+        const SizedBox(height: 20),
+        SilAdminMetrics(metrics: [
+          SilAdminMetric(label: 'Laboratorios', value: _labs.length.toString(),
+              icon: Icons.business_outlined, detail: 'Instituciones registradas'),
+          SilAdminMetric(label: 'Activos', value: active.toString(),
+              icon: Icons.verified_outlined, detail: 'Disponibles para operar'),
+          SilAdminMetric(label: 'Operadores activos',
+              value: _labId == null || !_staffLoaded ? '—' :
+                _labStaff.where((member) => member['active'] == true).length.toString(),
+              icon: Icons.badge_outlined, detail: 'En el laboratorio seleccionado'),
+        ]),
+        const SizedBox(height: 18),
+        LayoutBuilder(
+          builder: (context, dimensions) {
+            if (dimensions.maxWidth < 960) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  labList,
+                  const SizedBox(height: 14),
+                  shortcuts,
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: labList),
+                const SizedBox(width: 18),
+                SizedBox(width: 330, child: shortcuts),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
 
   Widget _staffRow(Map<String, dynamic> member, {required bool wide}) {
     final active = member['active'] == true;
@@ -1613,14 +2006,23 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       ],
       icon: const Icon(Icons.more_horiz),
     );
+    final siteMode = member['siteAccessMode'] == 'selected';
+    final siteCount = (member['siteIds'] as List? ?? []).length;
+    final siteLabel = Text(siteMode
+        ? '$siteCount sedes autorizadas' : 'Todas las sedes',
+      style: Theme.of(context).textTheme.bodySmall);
+    final sitesAction = OutlinedButton.icon(
+      onPressed: _busy ? null : () => _manageOperator(member: member),
+      icon: const Icon(Icons.location_on_outlined),
+      label: const Text('Asignar sedes'),
+    );
     final action = OutlinedButton.icon(
       onPressed: _busy || !active
           ? null
-          : () => _execute(
-              () => _setReviewPermission(
-                member['accountId'] as String,
-                !canReview,
-              ),
+          : () => _setReviewPermission(
+              member['accountId'] as String,
+              member['email'] as String,
+              !canReview,
             ),
       icon: Icon(
         canReview
@@ -1636,7 +2038,10 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       child: wide
           ? Row(
               children: [
-                Expanded(flex: 4, child: email),
+                Expanded(flex: 4, child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [email,const SizedBox(height: 4),siteLabel],
+                )),
                 Expanded(
                   flex: 2,
                   child: Align(
@@ -1660,7 +2065,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       spacing: 4,
                       runSpacing: 4,
-                      children: [action, accessAction],
+                      children: [sitesAction, action, accessAction],
                     ),
                   ),
                 ),
@@ -1670,6 +2075,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 email,
+                const SizedBox(height: 4),
+                siteLabel,
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
@@ -1689,7 +2096,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                   spacing: 6,
                   runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [action, accessAction],
+                  children: [sitesAction, action, accessAction],
                 ),
               ],
             ),
@@ -1713,6 +2120,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     'operator_review_permission_changed' => 'Permiso de revisión modificado',
     'operator_membership_disabled' => 'Operador suspendido',
     'operator_membership_enabled' => 'Operador reactivado',
+    'operator_sites_changed' => 'Sedes asignadas al operador',
     _ => value,
   };
 
@@ -1851,120 +2259,156 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     );
   }
 
-  Widget _staffDirectory() => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      SilWorkspaceHeading(
-        title: 'Directorio de operadores',
-        actions: [
-          _labSelector(),
-          OutlinedButton.icon(
-            onPressed: _busy ? null : () => _showAdminHistory(invitations: true),
-            icon: const Icon(Icons.mail_outline),
-            label: const Text('Ver invitaciones'),
-          ),
-          OutlinedButton.icon(
-            onPressed: _busy
-                ? null
-                : () => _execute(_loadStaff, showNotice: false),
-            icon: const Icon(Icons.refresh),
-            label: const Text('Actualizar operadores'),
-          ),
-          OutlinedButton.icon(
-            onPressed: _busy
-                ? null
-                : () => _adminEditor(
-                    title: 'Vincular operador',
-                    label: 'Correo del operador',
-                    keyboardType: TextInputType.emailAddress,
-                    submitLabel: 'Vincular al laboratorio',
-                    controller: _staffAccount,
-                    submit: _grantStaff,
-                    instruction:
-                        'La cuenta debe estar activa y tener rol de operador.',
-                  ),
-            icon: const Icon(Icons.link),
-            label: const Text('Vincular cuenta'),
-          ),
-          FilledButton.icon(
-            onPressed: _busy
-                ? null
-                : () => _adminEditor(
-                    title: 'Invitar operador',
-                    label: 'Correo del nuevo operador',
-                    submitLabel: 'Crear invitación',
-                    controller: _inviteEmail,
-                    submit: _inviteOperator,
-                    keyboardType: TextInputType.emailAddress,
-                    instruction: 'Entrega el código de un solo uso al destinatario por el canal oficial del laboratorio.',
-                  ),
-            icon: const Icon(Icons.person_add_alt_1_outlined),
-            label: const Text('Invitar operador'),
-          ),
-        ],
-      ),
-      const SizedBox(height: 14),
-      SilWorkspaceSurface(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final wide =
-                constraints.maxWidth >= 810 &&
-                MediaQuery.textScalerOf(context).scale(14) <= 17;
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _staffDirectory() {
+    final active = _labStaff.where((member) => member['active'] == true).length;
+    final reviewers = _labStaff.where((member) =>
+        member['active'] == true && member['canReviewReports'] == true).length;
+    final limited = _labStaff.where((member) =>
+        member['active'] == true && member['siteAccessMode'] == 'selected').length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SilWorkspaceHeading(
+          title: 'Directorio de operadores',
+          description: 'Administra el acceso del personal y sus sedes autorizadas.',
+          actions: [
+            OutlinedButton.icon(
+              onPressed: _busy ? null : () => _showAdminHistory(invitations: true),
+              icon: const Icon(Icons.mail_outline),
+              label: const Text('Ver invitaciones'),
+            ),
+            FilledButton.icon(
+              onPressed: _busy ? null : () => _manageOperator(),
+              icon: const Icon(Icons.person_add_alt_1_outlined),
+              label: const Text('Agregar operador'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        SilWorkspaceSurface(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          child: LayoutBuilder(builder: (context, bounds) {
+            final label = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (_labStaff.isEmpty)
+                Text('Laboratorio', style:
+                  Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: ColoresVitalia.textoSecundario)),
+                const SizedBox(height: 4),
+                _labSelector(),
+              ],
+            );
+            final refresh = OutlinedButton.icon(
+              onPressed: _busy ? null :
+                  () => _execute(_loadStaff, showNotice: false),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Actualizar operadores'),
+            );
+            if (bounds.maxWidth < 630) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  label,
+                  const SizedBox(height: 12),
+                  Align(alignment: Alignment.centerLeft, child: refresh),
+                ],
+              );
+            }
+            return Row(children: [
+              Expanded(child: label),
+              const SizedBox(width: 12),
+              refresh,
+            ]);
+          }),
+        ),
+        const SizedBox(height: 16),
+        SilAdminMetrics(metrics: [
+          SilAdminMetric(label: 'Operadores asociados',
+            value: _staffLoaded ? _labStaff.length.toString() : '—',
+            icon: Icons.groups_outlined, detail: 'Cuentas vinculadas'),
+          SilAdminMetric(label: 'Con acceso activo',
+            value: _staffLoaded ? active.toString() : '—',
+            icon: Icons.verified_user_outlined, detail: 'Habilitados para trabajar'),
+          SilAdminMetric(label: 'Asignados a sedes',
+            value: _staffLoaded ? limited.toString() : '—',
+            icon: Icons.hub_outlined, detail: 'Con alcance restringido'),
+        ]),
+        const SizedBox(height: 16),
+        SilWorkspaceSurface(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final wide = constraints.maxWidth >= 840 &&
+                  MediaQuery.textScalerOf(context).scale(14) <= 17;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
                   Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Text(
-                      !_staffLoaded
-                          ? (_busy
-                                ? 'Cargando operadores…'
-                                : 'Actualiza para consultar el personal.')
-                          : 'Todavía no hay operadores vinculados a este laboratorio.',
+                    padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Personal del laboratorio',
+                          style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 4),
+                        Text(
+                          _staffLoaded
+                              ? active.toString() + ' activos · ' +
+                                  reviewers.toString() + ' autorizados para revisar'
+                              : 'Consulta el estado del equipo',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: ColoresVitalia.textoSecundario),
+                        ),
+                      ],
                     ),
                   ),
-                if (_labStaff.isNotEmpty && wide)
-                  ColoredBox(
-                    color: ColoresVitalia.fondoAzul,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                      child: DefaultTextStyle.merge(
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                        child: const Row(
-                          children: [
-                            Expanded(flex: 4, child: Text('Cuenta')),
-                            Expanded(flex: 2, child: Text('Estado')),
-                            Expanded(
-                              flex: 3,
-                              child: Text('Revisión de informes'),
-                            ),
-                            Expanded(
-                              flex: 4,
-                              child: Align(
-                                alignment: AlignmentDirectional.centerEnd,
-                                child: Text('Permisos'),
+                  if (_labStaff.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Text(!_staffLoaded
+                          ? (_busy ? 'Cargando operadores…'
+                              : 'Actualiza para consultar el personal.')
+                          : 'Todavía no hay operadores vinculados a este laboratorio.'),
+                    ),
+                  if (_labStaff.isNotEmpty && wide)
+                    ColoredBox(
+                      color: ColoresVitalia.fondoAzul,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        child: DefaultTextStyle.merge(
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                          child: const Row(
+                            children: [
+                              Expanded(flex: 4, child: Text('Cuenta')),
+                              Expanded(flex: 2, child: Text('Estado')),
+                              Expanded(flex: 3, child: Text('Revisión de informes')),
+                              Expanded(
+                                flex: 4,
+                                child: Align(
+                                  alignment: AlignmentDirectional.centerEnd,
+                                  child: Text('Permisos'),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                for (final (index, member) in _labStaff.indexed) ...[
-                  if (index > 0 || wide) const Divider(height: 1),
-                  _staffRow(member, wide: wide),
+                  for (final (index, member) in _labStaff.indexed) ...[
+                    if (index > 0 || wide) const Divider(height: 1),
+                    _staffRow(member, wide: wide),
+                  ],
                 ],
-              ],
-            );
-          },
+              );
+            },
+          ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 
   Future<void> _redeemPatientLink() async {
     final lab = _labId;
@@ -2220,7 +2664,14 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
             builder: (dialogContext) => AlertDialog(
               title: const Text('Guía postanalítica'),
               scrollable: true,
-              content: const SizedBox(width: 480, child: SilWorkspaceProcessPath()),
+              content: SizedBox(
+                width: 540,
+                child: SilWorkspaceProcessPath(initialStep: switch (current) {
+                  0 => 0,
+                  1 || 2 => 1,
+                  _ => 2,
+                }),
+              ),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.of(dialogContext).pop(),
@@ -2265,7 +2716,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
               decoration: BoxDecoration(
                 color: index == current
-                    ? const Color(0xFFBEEFE3)
+                    ? const Color(0xFFD8EDCA)
                     : Colors.transparent,
                 borderRadius: BorderRadius.circular(8),
               ),
@@ -2323,7 +2774,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     children: [
       _section(
         'Documento de origen',
-        'Al registrar, selecciona la sede si hay varias activas. Si aún no hay sedes configuradas, el registro puede quedar sin sede.',
+        'Carga la solicitud médica o recupera una derivación pendiente para continuar.',
         Icons.description_outlined,
         [
           if (_medicalRequestFile != null)
@@ -2360,39 +2811,57 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                     if (value) _pendingRequestId = null;
                   }),
           ),
-          if (!_attachToExistingOrder) ...[
-            OutlinedButton.icon(
-              onPressed: _busy
-                  ? null
-                  : () => _execute(_loadPendingRequests, showNotice: false),
-              icon: const Icon(Icons.refresh_outlined),
-              label: const Text('Actualizar derivaciones pendientes'),
-            ),
-            if (_pendingRequests.isNotEmpty) ...[
-              const SizedBox(height: 9),
-              DropdownButtonFormField<String>(
-                key: ValueKey((_labId, _pendingRequestId, 'pending-referrals')),
-                initialValue: _pendingRequestId,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  border: OutlineInputBorder(),
-                  labelText: 'Derivación pendiente guardada',
-                ),
-                items: [
-                  for (final pending in _pendingRequests)
-                    DropdownMenuItem<String>(
-                      value: pending['id'] as String,
-                      child: Text(
-                        '${pending['fileName']} · '
-                        '${pending['patientEmail'] ?? 'Paciente por identificar'}',
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-                onChanged: _busy ? null : _selectPendingRequest,
+          if (!_attachToExistingOrder)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: ColoresVitalia.azulSuave,
+                borderRadius: BorderRadius.circular(12),
               ),
-            ],
-          ],
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Semantics(
+                    header: true,
+                    child: Text('Retomar una derivación',
+                      style: Theme.of(context).textTheme.titleMedium),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (_pendingRequests.isNotEmpty)
+                        SilRecordPicker(
+                          label: 'Buscar derivación pendiente',
+                          searchLabel: 'Buscar por archivo o correo del paciente',
+                          selectedId: _pendingRequestId,
+                          options: [
+                            for (final pending in _pendingRequests)
+                              (
+                                id: pending['id'] as String,
+                                title: pending['fileName'] as String,
+                                detail: pending['patientEmail'] as String? ??
+                                    'Paciente por identificar',
+                              ),
+                          ],
+                          onSelected: _busy ? null : _selectPendingRequest,
+                        )
+                      else
+                        const Text('No hay derivaciones pendientes.'),
+                      IconButton.outlined(
+                        onPressed: _busy ? null
+                            : () => _execute(_loadPendingRequests, showNotice: false),
+                        icon: const Icon(Icons.refresh_outlined),
+                        tooltip: 'Actualizar derivaciones pendientes',
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           if (_medicalRequestFile != null) ...[
             const SizedBox(height: 8),
             Wrap(
@@ -2790,66 +3259,74 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     ],
   );
 
+  void _setReviewSelection(Map<String, dynamic>? order) {
+    _reviewOrderId = order?['id'] as String?;
+    _reviewSelectedOrder = order;
+    _reviewPdfDownloaded = false;
+    _reviewConfirmed = false;
+  }
+
+  void _continueReview(Map<String, dynamic> order) {
+    setState(() {
+      if (_reviewOrderId != order['id']) _setReviewSelection(order);
+      _error = null;
+      _notice = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final detail = _reviewDetailKey.currentContext;
+      if (detail != null) {
+        _reviewDownloadFocus.requestFocus();
+        Scrollable.ensureVisible(detail, alignment: 0.1);
+      }
+    });
+  }
+
   Widget _reviewPanel() {
-    // Un acceso directo desde una orden reciente conserva esa selección,
-    // incluso cuando la orden no esté en la página actual de la bandeja.
-    final choices = <String, Map<String, dynamic>>{
-      for (final order in _reviewOrders) order['id'] as String: order,
-      if (_reviewSelectedOrder != null &&
-          _reviewSelectedOrder!['id'] is String &&
-          _isReviewable(_reviewSelectedOrder!))
-        _reviewSelectedOrder!['id'] as String: _reviewSelectedOrder!,
-    }.values.toList();
-    return _section(
-      'Validación y publicación',
-      'Revisa el PDF y confirma su autorización externa antes de publicarlo.',
-      Icons.fact_check_outlined,
+    final selected = _reviewSelectedOrder;
+    final queue = _section(
+      'Informes pendientes',
+      '',
+      Icons.inbox_outlined,
       [
-        if (choices.isNotEmpty)
-          Semantics(
-            identifier: 'sil-review-order',
-            child: DropdownButtonFormField<String>(
-              key: ValueKey((
-                _labId,
-                _reviewOffset,
-                _reviewOrderId,
-                'review-queue',
-              )),
-              initialValue: _reviewOrderId,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(),
-                labelText: 'Informe pendiente de revisión',
-              ),
-              items: [
-                for (final order in choices)
-                  DropdownMenuItem<String>(
-                    value: order['id'] as String,
-                    child: Text(
-                      _orderLabel(order),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-              onChanged: _busy
-                  ? null
-                  : (v) => setState(() {
-                      _reviewOrderId = v;
-                      _reviewSelectedOrder = v == null
-                          ? null
-                          : choices
-                                .where((order) => order['id'] == v)
-                                .firstOrNull;
-                      _reviewPdfDownloaded = false;
-                      _reviewConfirmed = false;
-                    }),
+        _field(_reviewSearchInput, 'Folio, nombre o correo del paciente',
+          onSearch: _searchReviewQueue),
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            FilledButton.tonalIcon(
+              onPressed: _busy ? null : _searchReviewQueue,
+              icon: const Icon(Icons.search),
+              label: const Text('Buscar informes'),
             ),
-          ),
-        const SizedBox(height: 10),
-        if (choices.isEmpty && !_busy)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 10),
-            child: Text('No hay informes pendientes en esta página.'),
+            if (_operatorSites.isNotEmpty)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 215),
+                child: _siteFilter(_reviewSite, (value) {
+                  setState(() => _reviewSite = value);
+                  _searchReviewQueue();
+                }),
+              ),
+            if (_reviewSearch.isNotEmpty || _reviewSite.isNotEmpty)
+              TextButton(
+                onPressed: _busy ? null : () {
+                  _reviewSearchInput.clear();
+                  setState(() => _reviewSite = '');
+                  _searchReviewQueue();
+                },
+                child: const Text('Limpiar filtros'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (!_busy)
+          Semantics(
+            liveRegion: true,
+            child: Text(_reviewOrders.isEmpty
+                ? 'No hay informes para los filtros seleccionados.'
+                : '${_reviewOrders.length} informes en esta página'),
           ),
         Wrap(
           spacing: 8,
@@ -2858,43 +3335,75 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           children: [
             if (_reviewOffset > 0)
               OutlinedButton(
-                onPressed: _busy
-                    ? null
-                    : () => _execute(
-                        () =>
-                            _changeReviewPage(_reviewOffset - _reviewPageSize),
-                        showNotice: false,
-                      ),
+                onPressed: _busy ? null : () => _execute(
+                  () => _changeReviewPage(_reviewOffset - _reviewPageSize), showNotice: false),
                 child: const Text('Revisiones anteriores'),
               ),
             if (_reviewOffset > 0 || _moreReviewOrders)
               Text('Página ${_reviewOffset ~/ _reviewPageSize + 1}'),
             if (_moreReviewOrders && _reviewOffset < 10000)
               OutlinedButton(
-                onPressed: _busy
-                    ? null
-                    : () => _execute(
-                        () =>
-                            _changeReviewPage(_reviewOffset + _reviewPageSize),
-                        showNotice: false,
-                      ),
+                onPressed: _busy ? null : () => _execute(
+                  () => _changeReviewPage(_reviewOffset + _reviewPageSize), showNotice: false),
                 child: const Text('Revisiones siguientes'),
               ),
-            OutlinedButton.icon(
-              onPressed: _busy
-                  ? null
-                  : () => _execute(
-                      () => _loadReviewPage(offset: _reviewOffset),
-                      showNotice: false,
-                    ),
+            IconButton.outlined(
+              onPressed: _busy ? null : () => _execute(
+                () => _loadReviewPage(offset: _reviewOffset), showNotice: false),
               icon: const Icon(Icons.refresh_outlined),
-              label: const Text('Actualizar revisiones'),
+              tooltip: 'Actualizar revisiones',
             ),
           ],
         ),
+        const SizedBox(height: 10),
+        for (final order in _reviewOrders)
+          SilWorkbenchRow(
+            key: ValueKey('sil-review-order-${order['id']}'),
+            icon: Icons.description_outlined,
+            selected: _reviewOrderId == order['id'],
+            primary: Text(_folio(order), style: const TextStyle(fontWeight: FontWeight.w800)),
+            secondary: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (order['patientName'] case final String name) Text(name),
+                if (order['siteName'] case final String site) Text(site),
+              ],
+            ),
+            action: Semantics(
+              identifier: 'sil-review-order-${order['id']}',
+              selected: _reviewOrderId == order['id'],
+              child: TextButton.icon(
+                onPressed: _busy ? null : () => _continueReview(order),
+                icon: const Icon(Icons.arrow_forward),
+                label: const Text('Continuar revisión'),
+              ),
+            ),
+          ),
+      ],
+    );
+    final detail = _section(
+      'Revisión y publicación',
+      selected == null
+          ? 'Selecciona un informe de la bandeja para revisar el PDF y su autorización.'
+          : [_folio(selected), selected['patientName'], selected['siteName']]
+              .whereType<String>().join(' · '),
+      Icons.fact_check_outlined,
+      [
         if (_reviewOrderId != null) ...[
           const SizedBox(height: 10),
+          if (_error case final String error)
+            Semantics(liveRegion: true, child: Text(error,
+              style: TextStyle(color: Theme.of(context).colorScheme.error))),
+          const Text('Descarga el PDF original, coteja la autorización externa y confirma antes de publicar.'),
+          const SizedBox(height: 8),
+          SilWorkspaceStatus(
+            label: _reviewPdfDownloaded
+                ? 'Paso 1 completado · PDF preparado'
+                : 'Paso 1 pendiente · Descargar PDF',
+            positive: _reviewPdfDownloaded),
+          const SizedBox(height: 8),
           FilledButton.icon(
+            focusNode: _reviewDownloadFocus,
             onPressed: _busy
                 ? null
                 : () => _execute(_downloadReportForReview, showNotice: false),
@@ -2904,15 +3413,15 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         ],
         if (_reviewOrderId != null && _reviewPdfDownloaded) ...[
           const SizedBox(height: 8),
-          const Text(
-            'Antes de publicar, revisa el PDF original y su autorización '
-            'en el procedimiento clínico de tu laboratorio. '
-            'Esta pantalla no sustituye ese procedimiento.',
-            style: TextStyle(
-              fontSize: 12,
-              color: ColoresVitalia.textoSecundario,
-            ),
+          Semantics(
+            liveRegion: true,
+            child: SilWorkspaceStatus(
+              label: _reviewConfirmed
+                  ? 'Paso 2 completado · Autorización cotejada'
+                  : 'Paso 2 pendiente · Cotejar autorización externa',
+              positive: _reviewConfirmed),
           ),
+          const SizedBox(height: 8),
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
@@ -2927,13 +3436,36 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           FilledButton.icon(
             onPressed: _busy || !_reviewConfirmed
                 ? null
-                : () => _execute(_publishReport),
+                : () => _execute(() async {
+                    await _publishReport();
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Informe publicado en el portal del paciente.')),
+                      );
+                    }
+                  }, showNotice: false),
             icon: const Icon(Icons.verified_outlined),
             label: const Text('Publicar informe'),
           ),
         ],
       ],
     );
+    return SilWorkspaceColumns(
+      primaryFlex: 7,
+      secondaryFlex: 5,
+      primary: queue,
+      secondary: KeyedSubtree(key: _reviewDetailKey, child: detail),
+    );
+  }
+
+  void _searchReviewQueue() {
+    _execute(() async {
+      setState(() {
+        _reviewSearch = _reviewSearchInput.text.trim();
+        _setReviewSelection(null);
+      });
+      await _loadReviewPage(offset: 0);
+    }, showNotice: false);
   }
 
   Future<void> _loadPatients({required int offset, String? search}) async {
@@ -2941,7 +3473,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     if (lab == null) return;
     final term = search ?? _activePatientSearch;
     final query = Uri(queryParameters: {
-      'limit': '20', 'offset': '$offset', if (term.isNotEmpty) 'search': term,
+      'limit': '$_patientPageSize', 'offset': '$offset', if (term.isNotEmpty) 'search': term,
     }).query;
     final data = await widget.api.silMainRequest('/labs/$lab/patients?$query');
     if (!mounted || _labId != lab) return;
@@ -2961,6 +3493,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       if (orderStatus != null) {
         _orderSearch.clear();
         _activeOrderSearch = '';
+        _orderSite = '';
         _ordersPatient = null;
         _orderPage = [];
       }
@@ -2984,12 +3517,54 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     return name.isEmpty ? patient['email'] as String : name;
   }
 
+  Future<void> _searchPatients() =>
+      _loadPatients(offset: 0, search: _patientSearch.text.trim());
+
   Widget _patientDirectory() => _section(
     'Directorio de pacientes', '',
     Icons.badge_outlined, [
-      _field(_patientSearch, 'Buscar por nombre o correo'),
-      _action('Buscar pacientes', Icons.search,
-        () => _loadPatients(offset: 0, search: _patientSearch.text.trim())),
+      _field(_patientSearch, 'Buscar por nombre o correo',
+        onSearch: () => _execute(_searchPatients, showNotice: false)),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          FilledButton.tonalIcon(
+            onPressed: _busy ? null : () => _execute(_searchPatients, showNotice: false),
+            icon: const Icon(Icons.search),
+            label: const Text('Buscar pacientes'),
+          ),
+          if (_activePatientSearch.isNotEmpty)
+            TextButton(
+              onPressed: _busy ? null : () {
+                _patientSearch.clear();
+                _execute(_searchPatients, showNotice: false);
+              },
+              child: const Text('Limpiar búsqueda'),
+            ),
+        ],
+      ),
+      if (!_busy)
+        Semantics(
+          liveRegion: true,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text('Página ${_patientOffset ~/ _patientPageSize + 1} · ${_patients.length} pacientes en esta página'),
+          ),
+        ),
+      if (_patientOffset > 0 || _morePatients)
+        Wrap(spacing: 8, children: [
+          OutlinedButton(
+            onPressed: _busy || _patientOffset == 0 ? null :
+              () => _execute(() => _loadPatients(offset: _patientOffset - _patientPageSize), showNotice: false),
+            child: const Text('Anterior'),
+          ),
+          OutlinedButton(
+            onPressed: _busy || !_morePatients || _patientOffset >= 10000 ? null :
+              () => _execute(() => _loadPatients(offset: _patientOffset + _patientPageSize), showNotice: false),
+            child: const Text('Siguiente'),
+          ),
+        ]),
       if (_patients.isEmpty)
         const Padding(
           padding: EdgeInsets.symmetric(vertical: 12),
@@ -3000,13 +3575,19 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           ),
         ),
       for (final patient in _patients)
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(_patientName(patient)),
-          subtitle: _patientName(patient) == patient['email']
+        SilWorkbenchRow(
+          icon: Icons.person_outline,
+          primary: Text(_patientName(patient),
+            style: const TextStyle(fontWeight: FontWeight.w700)),
+          secondary: _patientName(patient) == patient['email']
               ? null : Text(patient['email'] as String),
-          trailing: PopupMenuButton<_StationSection>(
-            tooltip: 'Acciones del paciente',
+          action: PopupMenuButton<_StationSection>(
+            itemBuilder: _patientActions,
+            child: const SizedBox(
+              height: 48,
+              child: Center(widthFactor: 1.3, child: Text('Acciones')),
+            ),
+            tooltip: 'Acciones del paciente: ${_patientName(patient)} (${patient['email']})',
             enabled: !_busy,
             onSelected: (section) {
               if (section == _StationSection.patients) {
@@ -3024,28 +3605,16 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
               }
               _openSection(section);
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: _StationSection.patients, child: Text('Ver órdenes del paciente')),
-              PopupMenuItem(value: _StationSection.requests, child: Text('Recibir solicitud')),
-              PopupMenuItem(value: _StationSection.orders, child: Text('Crear orden manual')),
-            ],
           ),
         ),
-      if (_patientOffset > 0 || _morePatients)
-        Wrap(spacing: 8, children: [
-          OutlinedButton(
-            onPressed: _busy || _patientOffset == 0 ? null :
-              () => _execute(() => _loadPatients(offset: _patientOffset - 20), showNotice: false),
-            child: const Text('Anterior'),
-          ),
-          OutlinedButton(
-            onPressed: _busy || !_morePatients || _patientOffset >= 10000 ? null :
-              () => _execute(() => _loadPatients(offset: _patientOffset + 20), showNotice: false),
-            child: const Text('Siguiente'),
-          ),
-        ]),
     ],
   );
+
+  List<PopupMenuEntry<_StationSection>> _patientActions(BuildContext context) => const [
+    PopupMenuItem(value: _StationSection.patients, child: Text('Ver órdenes del paciente')),
+    PopupMenuItem(value: _StationSection.requests, child: Text('Recibir solicitud')),
+    PopupMenuItem(value: _StationSection.orders, child: Text('Crear orden manual')),
+  ];
 
   List<SilWorkspaceTab> _operatorTabs() {
     final pending = _summaryCount(
@@ -3095,6 +3664,114 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       ),
   ];
 
+  Widget _adminActivity() {
+    final active = _labStaff.where((member) => member['active'] == true).length;
+    final allowed = _labStaff.where((member) =>
+        member['active'] == true && member['canReviewReports'] == true).length;
+    final overview = SilWorkspaceSurface(
+      padding: const EdgeInsets.all(20),
+      child: SilAdministrationOverview(
+        api: widget.api,
+        onExpired: widget.onExpired,
+      ),
+    );
+    final audit = SilWorkspaceSurface(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: ColoresVitalia.azulSuave,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Padding(
+              padding: EdgeInsets.all(12),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Icon(Icons.manage_history_outlined,
+                    color: ColoresVitalia.azul, size: 24),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text('Auditoría administrativa',
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          Text(
+            'Consulta los cambios de personal, invitaciones y sedes '
+            'con el registro de quién realizó cada acción.',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: ColoresVitalia.textoSecundario,
+              height: 1.45,
+            ),
+          ),
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: _busy
+                ? null
+                : () => _showAdminHistory(invitations: false),
+            icon: const Icon(Icons.history),
+            label: const Text('Ver auditoría administrativa'),
+          ),
+        ],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SilWorkspaceHeading(
+          section: true,
+          title: 'Estado administrativo',
+          description: 'Resumen actualizado del personal y los permisos del laboratorio.',
+          actions: [
+            OutlinedButton.icon(
+              onPressed: _busy
+                  ? null
+                  : () => _execute(_loadStaff, showNotice: false),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Actualizar estado administrativo'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        SilAdminMetrics(metrics: [
+          SilAdminMetric(label: 'Operadores asociados',
+            value: _staffLoaded ? _labStaff.length.toString() : '—',
+            icon: Icons.people_outline, detail: 'Personal vinculado'),
+          SilAdminMetric(label: 'Operadores activos',
+            value: _staffLoaded ? active.toString() : '—',
+            icon: Icons.check_circle_outline, detail: 'Con acceso habilitado'),
+          SilAdminMetric(label: 'Permisos de revisión',
+            value: _staffLoaded ? allowed.toString() : '—',
+            icon: Icons.fact_check_outlined, detail: 'Operadores autorizados'),
+        ]),
+        const SizedBox(height: 18),
+        LayoutBuilder(builder: (context, dimensions) {
+          if (dimensions.maxWidth < 920) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                overview,
+                const SizedBox(height: 14),
+                audit,
+              ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(flex: 7, child: overview),
+              const SizedBox(width: 18),
+              Expanded(flex: 4, child: audit),
+            ],
+          );
+        }),
+      ],
+    );
+  }
+
   Widget _adminContent() => switch (_adminSection) {
     _AdminSection.laboratories => _laboratoryDirectory(),
     _AdminSection.sites => Column(
@@ -3129,58 +3806,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
               title: 'Selecciona un laboratorio',
               description: 'El estado administrativo corresponde al laboratorio seleccionado.',
             )
-          : SilWorkspaceSurface(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SilWorkspaceHeading(
-                    section: true,
-                    title: 'Estado administrativo',
-                    description: 'Resumen del personal y sus permisos.',
-                    actions: [
-                      OutlinedButton.icon(
-                        onPressed: _busy
-                            ? null
-                            : () => _execute(_loadStaff, showNotice: false),
-                        icon: const Icon(Icons.refresh),
-                        label: const Text('Actualizar estado administrativo'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  if (_staffLoaded)
-                    Wrap(
-                      spacing: 32,
-                      runSpacing: 10,
-                      children: [
-                        Text('${_labStaff.length} operadores asociados'),
-                        Text(
-                          '${_labStaff.where((member) => member['active'] == true && member['canReviewReports'] == true).length} '
-                          'operadores con permiso de revisión',
-                        ),
-                      ],
-                    )
-                  else
-                    Text(
-                      _busy
-                          ? 'Cargando personal…'
-                          : 'Datos de personal pendientes de consulta.',
-                    ),
-                  const SizedBox(height: 20),
-                  SilAdministrationOverview(api: widget.api, onExpired: widget.onExpired),
-                  const Divider(height: 28),
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: OutlinedButton.icon(
-                      onPressed: _busy ? null : () => _showAdminHistory(invitations: false),
-                      icon: const Icon(Icons.history),
-                      label: const Text('Ver auditoría administrativa'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          : _adminActivity(),
   };
 
   Widget _dashboard() {
@@ -3241,13 +3867,11 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           ),
         ),
         const SizedBox(height: 20),
-        SilWorkspaceBanner(
-          title: 'Panel del laboratorio',
-          detail: 'Carga la solicitud médica para iniciar el registro de una orden.',
+        SilOperatorDeskBanner(
           action: FilledButton.icon(
             style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFFBEEFE3),
-              foregroundColor: const Color(0xFF102C3F),
+              backgroundColor: const Color(0xFFD8EDCA),
+              foregroundColor: const Color(0xFF18382C),
             ),
             onPressed: _busy ? null : () => _openSection(_StationSection.requests),
             icon: const Icon(Icons.note_add_outlined),
@@ -3257,17 +3881,19 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         const SizedBox(height: 28),
         SilWorkspaceHeading(
           section: true,
+          key: ValueKey(isTotal ? 'sil-summary-full' : 'sil-summary-recent'),
           title: 'Tareas del laboratorio',
           description: isTotal
-              ? 'Totales actuales del laboratorio seleccionado.'
+              ? 'Tareas y órdenes visibles según tus permisos de sede.'
               : 'Cifras parciales de los registros recientes cargados.',
         ),
         const SizedBox(height: 14),
         LayoutBuilder(builder: (context, constraints) {
           const gap = 16.0;
-          final tileWidth = constraints.maxWidth >= tasks.length * 218
-              ? (constraints.maxWidth - gap * (tasks.length - 1)) / tasks.length
-              : constraints.maxWidth;
+          final columns = constraints.maxWidth >= tasks.length * 218
+              ? tasks.length
+              : constraints.maxWidth >= 500 ? 2 : 1;
+          final tileWidth = (constraints.maxWidth - gap * (columns - 1)) / columns;
           return Wrap(
             spacing: gap,
             runSpacing: gap,
@@ -3320,7 +3946,29 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           );
         }),
         const SizedBox(height: 24),
-        _ordersPanel(recent: true),
+        SilWorkspaceColumns(
+          primaryFlex: 7,
+          secondaryFlex: 4,
+          primary: _ordersPanel(recent: true),
+          secondary: _section(
+            'Acciones del laboratorio',
+            '',
+            Icons.bolt_outlined,
+            [
+              OutlinedButton.icon(
+                onPressed: _busy ? null : () => _openSection(_StationSection.orders),
+                icon: const Icon(Icons.assignment_outlined),
+                label: const Text('Consultar todas las órdenes'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : () => _openSection(_StationSection.patients),
+                icon: const Icon(Icons.badge_outlined),
+                label: const Text('Buscar un paciente'),
+              ),
+            ],
+          ),
+        ),
         const SizedBox(height: 16),
         Wrap(
           spacing: 24,
@@ -3329,7 +3977,11 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
             for (final (title, count) in totals)
               Row(
                 mainAxisSize: MainAxisSize.min,
-                children: [Text(title), const SizedBox(width: 8), Text('$count')],
+                children: [
+                  Flexible(child: Text(title)),
+                  const SizedBox(width: 8),
+                  Text('$count'),
+                ],
               ),
           ],
         ),
@@ -3345,12 +3997,23 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   }) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      SilWorkspaceHeading(
-        title: title,
-        description: description,
-        actions: [_labSelector()],
+      DecoratedBox(
+        decoration: const BoxDecoration(
+          color: ColoresVitalia.blanco,
+          borderRadius: BorderRadius.all(Radius.circular(18)),
+          border: Border.fromBorderSide(BorderSide(color: ColoresVitalia.borde)),
+          boxShadow: [BoxShadow(color: Color(0x15102C28), blurRadius: 16, offset: Offset(0, 5))],
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          child: SilWorkspaceHeading(
+            title: title,
+            description: description,
+            actions: [_labSelector()],
+          ),
+        ),
       ),
-      const SizedBox(height: 14),
+      const SizedBox(height: 18),
       if (support != null) ...[
         support,
         const SizedBox(height: 14),
@@ -3365,27 +4028,19 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _StationSection.dashboard => _dashboard(),
       _StationSection.orders => _operatorSubpage(
         title: 'Órdenes',
-        child: SilWorkspaceColumns(
-          primaryFlex: 7,
-          secondaryFlex: 4,
-          primary: _ordersPanel(),
-          secondary: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SilWorkspaceDisclosure(
-                title: 'Adjuntar informe autorizado',
-                icon: Icons.upload_file_outlined,
-                child: _reportUpload(),
-              ),
-              const SizedBox(height: 16),
-              SilWorkspaceDisclosure(
-                title: 'Crear orden sin derivación PDF',
-                icon: Icons.post_add_outlined,
-                child: _newOrder(),
-              ),
-            ],
+        support: SilWorkspaceColumns(
+          primary: SilWorkspaceDisclosure(
+            title: 'Adjuntar informe autorizado',
+            icon: Icons.upload_file_outlined,
+            child: _reportUpload(),
+          ),
+          secondary: SilWorkspaceDisclosure(
+            title: 'Crear orden sin derivación PDF',
+            icon: Icons.post_add_outlined,
+            child: _newOrder(),
           ),
         ),
+        child: _ordersPanel(),
       ),
       _StationSection.requests => _operatorSubpage(
         title: 'Recibir solicitud',
@@ -3393,27 +4048,19 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       ),
       _StationSection.patients => _operatorSubpage(
         title: 'Pacientes',
-        child: SilWorkspaceColumns(
-          primaryFlex: 7,
-          secondaryFlex: 4,
-          primary: _patientDirectory(),
-          secondary: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              OutlinedButton.icon(
-                onPressed: _busy ? null : _redeemPatientLink,
-                icon: const Icon(Icons.link),
-                label: const Text('Vincular cuenta paciente'),
-              ),
-              const SizedBox(height: 16),
-              SilWorkspaceDisclosure(
-                title: 'Invitar paciente',
-                icon: Icons.person_add_alt_1_outlined,
-                child: _patientLink(),
-              ),
-            ],
+        support: SilWorkspaceColumns(
+          primary: SilWorkspaceDisclosure(
+            title: 'Invitar paciente',
+            icon: Icons.person_add_alt_1_outlined,
+            child: _patientLink(),
+          ),
+          secondary: OutlinedButton.icon(
+            onPressed: _busy ? null : _redeemPatientLink,
+            icon: const Icon(Icons.link),
+            label: const Text('Vincular cuenta paciente'),
           ),
         ),
+        child: _patientDirectory(),
       ),
       _StationSection.clinical => _operatorSubpage(
         title: 'Control de muestras y resultados',
@@ -3432,8 +4079,14 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
             : null,
         child: _section(
           'Muestras y resultados',
-          'Registra la recepción y revisa los analitos de la orden.',
+          'Abre una orden de la estación o busca en el directorio completo por sede y folio.',
           Icons.science_outlined, [
+            TextButton.icon(
+              onPressed: _busy ? null : () => _openSection(_StationSection.orders),
+              icon: const Icon(Icons.manage_search_outlined),
+              label: const Text('Buscar en todas las órdenes'),
+            ),
+            const SizedBox(height: 8),
             SilMainClinicalPanel(
               key: ValueKey(_labId),
               api: widget.api,
@@ -3485,15 +4138,29 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, viewport) {
+      final showProfileLabel = viewport.maxWidth >= 760;
+      return Scaffold(
       backgroundColor: ColoresVitalia.fondoAzul,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: ColoresVitalia.superficie,
         surfaceTintColor: Colors.transparent,
         title: const SilWorkspaceBrand(),
         actions: [
-          if (MediaQuery.sizeOf(context).width >= 700)
+          if (_operator)
+            showProfileLabel
+                ? TextButton.icon(
+                    onPressed: _busy ? null : _openOperatorProfile,
+                    icon: const Icon(Icons.account_circle_outlined),
+                    label: const Text('Mi perfil y permisos'),
+                  )
+                : IconButton(
+                    onPressed: _busy ? null : _openOperatorProfile,
+                    tooltip: 'Mi perfil y permisos',
+                    icon: const Icon(Icons.account_circle_outlined),
+                  ),
+          if (_admin && MediaQuery.sizeOf(context).width >= 700)
             Padding(
               padding: const EdgeInsets.only(right: 12),
               child: Center(child: SilWorkspaceRoleLabel(
@@ -3510,8 +4177,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         ],
       ),
       body: SafeArea(
-        child: LayoutBuilder(builder: (context, viewport) {
-          final sideNavigation = viewport.maxWidth >= 1100;
+        child: LayoutBuilder(builder: (context, _) {
           final tabs = _admin ? _adminTabs() : _operatorTabs();
           final label = _admin
               ? 'Navegación de administración'
@@ -3520,26 +4186,43 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                 return SingleChildScrollView(
                   key: ValueKey((_activeSection, _adminSection)),
                   padding: EdgeInsets.symmetric(
-                    horizontal: constraints.maxWidth < 600 ? 16 : 36,
-                    vertical: constraints.maxWidth < 600 ? 20 : 32,
+                    horizontal: constraints.maxWidth < 600 ? 16 : 28,
+                    vertical: constraints.maxWidth < 600 ? 20 : 26,
                   ),
                   child: Align(
                     alignment: Alignment.topCenter,
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1320),
+                      constraints: const BoxConstraints(maxWidth: 1480),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           if (_admin && _adminSection == _AdminSection.activity) ...[
                             SilWorkspaceHeading(
                               title: 'Actividad del laboratorio',
+                              description: 'Supervisa sedes, personal y operaciones administrativas.',
                               actions: [_labSelector()],
                             ),
                             const SizedBox(height: 18),
                           ],
-                          if (_busy) const LinearProgressIndicator(
-                            semanticsLabel: 'Cargando operación',
-                          ),
+                          if (_busy)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 18),
+                              child: Semantics(
+                                liveRegion: true,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    LinearProgressIndicator(
+                                      semanticsLabel: 'Procesando operación en Vitalia'),
+                                    SizedBox(height: 8),
+                                    Text('Procesando tu acción. Los botones se habilitarán al terminar.',
+                                      style: TextStyle(
+                                        color: ColoresVitalia.textoSecundario,
+                                        fontWeight: FontWeight.w600)),
+                                  ],
+                                ),
+                              ),
+                            ),
                           if (_error != null || _notice != null)
                             Padding(
                               padding: const EdgeInsets.only(bottom: 20),
@@ -3573,15 +4256,6 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                   ),
                 );
           });
-          if (sideNavigation) {
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SilWorkspaceSidebar(label: label, tabs: tabs),
-                Expanded(child: content),
-              ],
-            );
-          }
           return Column(
             children: [
               SilWorkspaceTopNavigation(label: label, tabs: tabs),
@@ -3591,5 +4265,6 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         }),
       ),
     );
-  }
+    },
+  );
 }

@@ -9,12 +9,14 @@ on:
       - backend/**
       - apps/vitalia/**
       - deploy/**
+      - compose.evaluacion-047.yaml
       - .github/workflows/sil-main-integration.yml
   pull_request:
     paths:
       - backend/**
       - apps/vitalia/**
       - deploy/**
+      - compose.evaluacion-047.yaml
       - .github/workflows/sil-main-integration.yml
 jobs:
   deploy-preflight:
@@ -43,6 +45,54 @@ jobs:
       - run: npm run check
       - run: npm test
 
+  database-safety:
+    name: Actualización 046 y seguridad del inventario sintético
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci && npm run build
+      - name: Iniciar PostgreSQL temporal en loopback
+        run: |
+          docker run --detach --rm --name "vitalia-db-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --network host -e POSTGRES_USER=vitalia_restore -e POSTGRES_DB=vitalia_restored \
+            -e POSTGRES_PASSWORD=isolated-ci-only postgres:16.15-bookworm -c listen_addresses=127.0.0.1
+          for attempt in {1..30}; do
+            if docker exec "vitalia-db-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+              pg_isready -h 127.0.0.1 -U vitalia_restore -d vitalia_restored; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Ensayar en PostgreSQL descartable
+        env:
+          VITALIA_ISOLATED_REHEARSAL: 'YES'
+          PGHOST: 127.0.0.1
+          PGUSER: vitalia_restore
+          PGDATABASE: vitalia_restored
+          PGPASSWORD: isolated-ci-only
+        run: node test/sil-main-journey.cjs
+      - name: Retirar PostgreSQL temporal
+        if: always()
+        run: docker stop "vitalia-db-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true
+
+  windows-evaluation-preflight:
+    name: PowerShell Windows y protecciones del volumen 047
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verificar protecciones en Windows PowerShell
+        shell: powershell
+        run: ./deploy/tests/evaluacion-047.test.ps1
+
   flutter:
     name: Flutter y recorrido web del SIL principal
     runs-on: ubuntu-24.04
@@ -57,9 +107,9 @@ jobs:
           flutter-version: '3.47.9'
           cache: true
       - run: flutter pub get
-      - run: flutter analyze lib/app/vitalia_mvp_app.dart lib/core/auth_api.dart lib/features/laboratorio/sil_main_clinical_panel.dart
+      - run: flutter analyze lib/app/vitalia_mvp_app.dart lib/core/auth_api.dart lib/features/laboratorio/sil_main_clinical_panel.dart lib/features/laboratorio/paciente_informes_sil_page.dart lib/features/laboratorio/sil_principal_page.dart
       - run: flutter test
-      - name: Regresión del retorno a login tras activar paciente SIL
+      - name: Regresión del retorno al acceso tras activar paciente u operador
         run: >-
           flutter test
           --dart-define=VITALIA_SIL_MAIN_MODE=true
@@ -69,6 +119,11 @@ jobs:
           flutter test
           --dart-define=VITALIA_SIL_MAIN_MODE=true
           test/camino_b_paciente_sil_main_test.dart
+      - name: Probar historial del paciente y filtros autenticados del SIL
+        run: >-
+          flutter test
+          --dart-define=VITALIA_SIL_MAIN_MODE=true
+          test/sil_report_history_test.dart
       - run: >-
           flutter build web --no-web-resources-cdn
           --dart-define=VITALIA_SIL_MAIN_MODE=true
@@ -81,6 +136,7 @@ jobs:
       - run: npm ci && npm run build
         working-directory: backend
       - name: Preparar Microsoft Edge
+        id: edge_runtime
         working-directory: backend
         run: |
           npm install --prefix "$RUNNER_TEMP/vitalia-browser" --no-save playwright@1.58.2
@@ -98,10 +154,11 @@ jobs:
             sleep 1
           done
           exit 1
-      - name: Probar administración, operador y paciente en Edge
+      - name: Probar administración, operador y paciente en Edge por HTTPS
         working-directory: backend
         env:
           VITALIA_ISOLATED_REHEARSAL: 'YES'
+          VITALIA_JOURNEY_OPERATOR_UI: 'YES'
           PGHOST: 127.0.0.1
           PGUSER: vitalia_restore
           PGDATABASE: vitalia_restored
@@ -111,18 +168,31 @@ jobs:
           export VITALIA_JOURNEY_WEB="$GITHUB_WORKSPACE/apps/vitalia/build/web"
           export VITALIA_JOURNEY_SCREENSHOTS="$RUNNER_TEMP/vitalia-sil-visual"
           mkdir -p "$VITALIA_JOURNEY_SCREENSHOTS"
-          node test/sil-main-journey.cjs
+          export VITALIA_JOURNEY_TLS="$RUNNER_TEMP/vitalia-sil-tls"
+          mkdir -p "$VITALIA_JOURNEY_TLS"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
+            -keyout "$VITALIA_JOURNEY_TLS/key.pem" -out "$VITALIA_JOURNEY_TLS/cert.pem"
+          NODE_EXTRA_CA_CERTS="$VITALIA_JOURNEY_TLS/cert.pem" node test/sil-main-journey.cjs
       - name: Validar configuración Nginx para proxy interno de API
         working-directory: .
         run: |
           docker run --rm --add-host api:127.0.0.1 \
             -v "$GITHUB_WORKSPACE/deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
             nginx:1.28-alpine nginx -t
-      - name: Compilar web con API del mismo origen (Tailscale privado)
+      - name: Compilar web con API del mismo origen
+        id: local_web
+        if: ${{ !cancelled() && steps.edge_runtime.outcome == 'success' }}
         run: >-
           flutter build web --no-web-resources-cdn
           --dart-define=VITALIA_SIL_MAIN_MODE=true
           --dart-define=VITALIA_API_SAME_ORIGIN=true
+          --dart-define=VITALIA_EVALUATION_047=true
+      - name: Probar Compose 047 en Edge y registro de paciente por HTTPS
+        if: ${{ !cancelled() && steps.local_web.outcome == 'success' }}
+        working-directory: .
+        shell: pwsh
+        run: ./deploy/tests/integration-evaluacion-047.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
