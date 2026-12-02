@@ -15,7 +15,7 @@ import {DocumentInputError} from '../documents/file-validation';
 import {SilEducationNotFound,SilEducationBusy,SilEducationUnavailable}
   from './patient-education';
 import {
-  SilMainAccessDenied,SilMainNotFound,SilMainConflict,type SilMainServices
+  administrativeAuditActions,SilMainAccessDenied,SilMainNotFound,SilMainConflict,type SilMainServices
 } from './main-service';
 
 const identityEvidence=z.union([
@@ -246,12 +246,17 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
   });
 
   router.get('/labs/:labId/administrative-audit',administrator,labPath,async(req,res)=>{
-    const page=adminHistoryPage.safeParse(req.query);
+    const page=adminHistoryPage.extend({
+      action:z.enum(administrativeAuditActions).optional(),
+      actor:z.string().trim().min(1).max(254).optional(),
+      days:z.coerce.number().int().min(1).max(365).optional(),
+    }).strict().safeParse(req.query);
     if(!page.success){
       res.status(400).json({error:{code:'INVALID_PAGINATION'}});return;
     }
+    const {limit,offset,...filters}=page.data;
     res.json(await main.listAdministrativeAudit(
-      req.params.labId as string,page.data.limit,page.data.offset));
+      req.params.labId as string,limit,offset,filters));
   });
 
   router.post('/labs/:labId/operator-invitations/revoke',administrator,labPath,
