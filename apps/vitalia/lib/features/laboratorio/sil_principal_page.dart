@@ -56,6 +56,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   final _evidence = TextEditingController();
   Map<String,dynamic>? _manualPatient;
   String? _patientInviteStatus;
+  bool _useExistingIdentityFolio = false;
   final _requestPatient = TextEditingController();
   final _requestInviteEmail = TextEditingController();
   final _requestIdentityEvidence = TextEditingController();
@@ -629,6 +630,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     _orderSearch.clear();
     _manualPatient = null;
     _patientInviteStatus = null;
+    _useExistingIdentityFolio = false;
     _activeOrderSearch = '';
     _orderStatus = '';
     _orderOffset = 0;
@@ -964,11 +966,16 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     if (fromRequest && _medicalRequestFile == null && _pendingRequestId == null) {
       throw const AuthFailure('Selecciona primero el PDF de la derivación.');
     }
-    if (lab == null || !email.contains('@') || reference.length < 6 || !verified) {
-      throw const AuthFailure('Verifica la identidad e ingresa el correo y la referencia.');
+    final requiresFolio = fromRequest || _useExistingIdentityFolio;
+    if (lab == null || !_validInvitationEmail(email) ||
+        (requiresFolio && (reference.length < 6 || reference.length > 150)) || !verified) {
+      throw const AuthFailure('Verifica la identidad y completa los datos solicitados.');
     }
     final invite = await widget.api.silMainRequest('/labs/$lab/patient-invitations', body: {
-      'email': email, 'identityReference': reference, 'identityConfirmed': true,
+      'email': email,
+      if (requiresFolio) 'identityReference': reference
+      else 'identityMethod': 'in_person_document',
+      'identityConfirmed': true,
     });
     final activationLink=silActivationLink(page:Uri.base,patient:true);
     if (!mounted) return;
@@ -993,6 +1000,10 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           child: Column(mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Entrega el código a $email por un canal verificado. Vence en 24 horas.'),
+            if (invite['identityReference'] is String) ...[
+              const SizedBox(height: 8),
+              Text("Registro de admisión: ${invite['identityReference']}"),
+            ],
             const SizedBox(height: 12),
             SelectableText(invite['code'] as String),
             const SizedBox(height: 12),
@@ -2566,53 +2577,81 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     });
   }
 
+  bool _validInvitationEmail(String email) =>
+      email.length <= 254 && RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email);
+
   Future<void> _checkPatientActivation() async {
     final lab = _labId;
     final email = _invitedPatientEmail.text.trim().toLowerCase();
-    if (lab == null || !email.contains('@')) {
-      throw const AuthFailure('Escribe el correo que utilizó el paciente para activar su cuenta.');
+    if (lab == null || !_validInvitationEmail(email)) {
+      throw const AuthFailure('Ingresa un correo electrónico válido.');
     }
-    final query = Uri(queryParameters: {
-      'limit': '20', 'offset': '0', 'search': email,
-    }).query;
-    final data = await widget.api.silMainRequest('/labs/$lab/patients?$query');
+    final query = Uri(queryParameters: {'email': email}).query;
+    final data = await widget.api.silMainRequest('/labs/$lab/patient-invitations/status?$query');
     if (!mounted || lab != _labId) return;
-    final found = (data['patients'] as List? ?? [])
-        .whereType<Map>()
-        .any((row) => (row['email'] as String?)?.toLowerCase() == email);
-    setState(() => _patientInviteStatus = found
-        ? 'Cuenta activa y asociada al laboratorio. Ya puedes crear una orden para este paciente.'
-        : 'Todavía no se encuentra una cuenta activada para este correo. El paciente debe ingresar su código y configurar una contraseña.');
-    if (found) await _loadPatients(offset: 0, search: email);
+    final status = data['status'];
+    final expires = DateTime.tryParse(data['expiresAt']?.toString() ?? '')?.toLocal();
+    String date(DateTime value) =>
+        "${value.day.toString().padLeft(2,'0')}/${value.month.toString().padLeft(2,'0')}/${value.year} ${value.hour.toString().padLeft(2,'0')}:${value.minute.toString().padLeft(2,'0')}";
+    setState(() => _patientInviteStatus = switch (status) {
+      'active' => 'Cuenta activa y asociada al laboratorio. Ya puedes crear una orden.',
+      'pending' => 'Invitación pendiente de activación.${expires == null ? '' : ' Vence el ${date(expires)}.'}',
+      'expired' => 'La invitación venció. Verifica nuevamente la identidad y emite otro código.',
+      'used' => 'El código ya se utilizó, pero el acceso no está activo en este laboratorio.',
+      _ => 'Sin invitación vigente en este laboratorio. Registra el acceso o vincula una cuenta existente.',
+    });
+    if (status == 'active') {
+      _patientSearch.text = email;
+      await _loadPatients(offset: 0, search: email);
+    }
   }
 
   Widget _patientLink() => _section(
-    'Registrar acceso de paciente',
-    'No necesitas una orden médica. Verifica la identidad y entrega el código de activación por un canal seguro.',
+    'Nueva admisión',
+    'Registra el acceso al portal sin crear una orden médica. La persona configura su contraseña al activar la cuenta.',
     Icons.person_add_alt_1_outlined, [
       _field(_invitedPatientEmail, 'Correo electrónico del paciente',
           onChanged: (_) => setState(() {
             _verifiedPatient = false;
             _patientInviteStatus = null;
           })),
-      _field(_evidence, 'Folio de verificación de identidad',
-          onChanged: (_) => setState(() => _verifiedPatient = false)),
-      const Padding(
-        padding: EdgeInsets.only(bottom: 8),
-        child: Text('Ingresa el folio de admisión o registro interno con el que verificaste la identidad (mínimo 6 caracteres). No ingreses RUT, diagnósticos ni resultados.'),
+      DropdownButtonFormField<bool>(
+        initialValue: _useExistingIdentityFolio,
+        isExpanded: true,
+        decoration: const InputDecoration(labelText: 'Método de verificación'),
+        items: const [
+          DropdownMenuItem(value: false, child: Text('Documento de identidad revisado presencialmente')),
+          DropdownMenuItem(value: true, child: Text('Verificación registrada por el laboratorio')),
+        ],
+        onChanged: _busy ? null : (value) => setState(() {
+          _useExistingIdentityFolio = value ?? false;
+          _verifiedPatient = false;
+          _evidence.clear();
+        }),
       ),
+      const SizedBox(height: 10),
+      if (_useExistingIdentityFolio)
+        _field(_evidence, 'Folio del registro interno',
+          hint: 'Ej.: ADM-001245',
+          onChanged: (_) => setState(() => _verifiedPatient = false))
+      else
+        const Text('Vitalia genera el folio de admisión al confirmar la verificación presencial. No ingreses números de documentos ni datos clínicos.'),
+      const SizedBox(height: 8),
       CheckboxListTile(
         contentPadding: EdgeInsets.zero,
         value: _verifiedPatient,
         onChanged: _busy ? null : (value) =>
           setState(() => _verifiedPatient = value ?? false),
         title: const Text('He verificado la identidad del paciente'),
-        subtitle: const Text('La coincidencia del correo por sí sola no confirma la identidad.'),
+        subtitle: Text(_useExistingIdentityFolio
+          ? 'Confirmo que revisé el registro de verificación indicado.'
+          : 'Confirmo que revisé presencialmente el documento de identidad. El correo por sí solo no acredita identidad.'),
         controlAffinity: ListTileControlAffinity.leading,
       ),
       FilledButton.icon(
-        onPressed: _busy || !_verifiedPatient || _evidence.text.trim().length < 6 ||
-            !_invitedPatientEmail.text.contains('@')
+        onPressed: _busy || !_verifiedPatient ||
+            (_useExistingIdentityFolio && (_evidence.text.trim().length < 6 || _evidence.text.trim().length > 150)) ||
+            !_validInvitationEmail(_invitedPatientEmail.text.trim())
             ? null : () => _execute(() => _invitePatient(), showNotice: false),
         icon: const Icon(Icons.mark_email_read_outlined),
         label: const Text('Emitir código de activación'),
@@ -2629,7 +2668,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         const SizedBox(height: 12),
       ],
       OutlinedButton.icon(
-        onPressed: _busy ? null : () => _execute(_checkPatientActivation, showNotice: false),
+        onPressed: _busy || !_validInvitationEmail(_invitedPatientEmail.text.trim()) ? null
+          : () => _execute(_checkPatientActivation, showNotice: false),
         icon: const Icon(Icons.person_search_outlined),
         label: const Text('Comprobar si activó su cuenta'),
       ),
@@ -3739,7 +3779,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           child: OperatorNextStep(
             icon: Icons.person_search_outlined,
             title: 'Sin pacientes en esta búsqueda',
-            message: 'Prueba otro nombre o correo. Si el paciente aún no tiene acceso, usa «Invitar paciente».',
+            message: 'Prueba otro nombre o correo. Si la persona aún no tiene acceso, usa «Registrar acceso sin orden médica».',
           ),
         ),
       for (final patient in _patients)
