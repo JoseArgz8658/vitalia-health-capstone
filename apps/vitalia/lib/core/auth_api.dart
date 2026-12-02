@@ -160,7 +160,7 @@ class AuthApi {
     }
     final candidate=Uri.tryParse(path);
     final allowed=RegExp(
-      r'^/(?:administration-overview|site-territories|labs(?:/[a-f0-9-]{36}(?:/(?:orders(?:/[a-f0-9-]{36}/(?:report/publish|clinical(?:/(?:samples|results|review|audit))?))?|summary|sites(?:/state)?|staff(?:/(?:review-permission|membership|sites))?|patients(?:/[a-f0-9-]{36}/profile)?|preadmissions(?:/[a-f0-9-]{36}(?:/cancel)?)?|patient-invitations(?:/status)?|patient-link-code|operator-invitations(?:/revoke)?|administrative-audit))?)?|patient/(?:profile|sites|link-code|reports(?:/overview|/[a-f0-9-]{36}/chat)?))$',
+      r'^/(?:administration-overview|site-territories|labs(?:/[a-f0-9-]{36}(?:/(?:orders(?:/[a-f0-9-]{36}/(?:report/publish|clinical(?:/(?:samples|results|review|audit))?))?|summary|sites(?:/state)?|staff(?:/(?:review-permission|membership|sites))?|patients(?:/[a-f0-9-]{36}/profile)?|preadmissions(?:/[a-f0-9-]{36}(?:/cancel)?)?|patient-invitations(?:/status)?|patient-link-code|operator-invitations(?:/revoke)?|administrative-audit))?)?|patient/(?:profile|email-verification|sites|link-code|reports(?:/overview|/[a-f0-9-]{36}/chat)?))$',
     );
     final pendingPath=RegExp(
       r'^/labs/[a-f0-9-]{36}/medical-requests/pending(?:/[a-f0-9-]{36}/(?:complete|cancel))?$',
@@ -212,6 +212,12 @@ class AuthApi {
         String? code;
         try { code = (jsonDecode(response.body) as Map)['error']?['code'] as String?; }
         catch (_) { /* conservar respuesta genérica */ }
+        if (code == 'INVALID_CODE') {
+          throw AuthFailure('Código incorrecto, vencido o asociado a otra sesión.', response.statusCode);
+        }
+        if (code == 'EMAIL_VERIFICATION_UNAVAILABLE') {
+          throw AuthFailure('No se pudo enviar el código de verificación. Intenta más tarde.', response.statusCode);
+        }
         if (code == 'PREADMISSION_EMAIL_UNAVAILABLE') {
           throw AuthFailure('La preadmisión requiere Gmail configurado y un correo autorizado para esta evaluación.', response.statusCode);
         }

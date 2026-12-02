@@ -177,6 +177,17 @@ async function main(){
           await hashPassword('Password-CI-048!'),true);
         assert.equal((await tx.query(`SELECT method FROM public.vitalia_sil_main_email_evidence
           WHERE account_id=$1`,[registered.id])).rows[0].method,'registration_otp');
+        const oldAccount=await insertPatientAccount(tx,'existing-048@example.invalid',await hashPassword('Password-CI-048!'));
+        const withEvidence=createSilMainService(adapter,{allowPublicationOutbox:true,allowLocalModel:false});
+        const target=await withEvidence.patientEmailVerificationTarget(oldAccount.id);
+        assert.equal(target.email,oldAccount.email);
+        assert.equal((await withEvidence.patientProfile(oldAccount.id)).profile.emailVerified,false);
+        await assert.rejects(withEvidence.confirmPatientEmail(oldAccount.id,()=>{throw Error('wrong code');}));
+        assert.equal((await withEvidence.patientProfile(oldAccount.id)).profile.emailVerified,false);
+        assert.deepEqual(await withEvidence.confirmPatientEmail(oldAccount.id,(email,binding)=>{
+          assert.equal(email,target.email);assert.equal(binding,target.binding);
+        }),{verified:true});
+        assert.equal((await withEvidence.patientProfile(oldAccount.id)).profile.emailVerified,true);
         // Reutilizar el aviso de la prueba SQL, ya incierto; no debe volver a reclamarse.
         const mailEnv={VITALIA_RECOVERY_PROVIDER:'gmail',VITALIA_RECOVERY_SIGNING_KEY:'a'.repeat(64),
           VITALIA_RECOVERY_GMAIL_USER:'ensayo@gmail.com',VITALIA_RECOVERY_GMAIL_APP_PASSWORD:'a'.repeat(16)};

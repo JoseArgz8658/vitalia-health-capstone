@@ -1,5 +1,7 @@
 import {sendPublicationNotice} from './publication-notice';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
+import {createRegistrationEmailVerifier,RegistrationCodeInvalid,RegistrationEmailUnavailable,RegistrationCodeLimited}
+  from '../auth/registration-email-verifier';
 import {readEmailRecoveryConfig,deliverableRecoveryAddress,sendPatientEmail} from './patient-email-recovery';
 
 import {readFile} from 'node:fs/promises';
@@ -81,7 +83,10 @@ const labPath=async(req:express.Request,res:express.Response,next:express.NextFu
  * Todos los recursos de operador se limitan por labId y pertenencia activa.
  */
 export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
-  main:SilMainServices, notifyPublication=sendPublicationNotice) {
+  main:SilMainServices, notifyPublication=sendPublicationNotice,
+  verifyExistingEmail=createRegistrationEmailVerifier(readEmailRecoveryConfig(process.env),Date.now,
+    (config,email,_subject,body)=>sendPatientEmail(config,email,'Confirma tu correo - Vitalia Health',
+      body.replace('código de registro','código de verificación').replace('solicitaste el registro','solicitaste esta verificación')))) {
   const router=Router();
   const allowOperatorActivation=createAccountAwareAttemptLimiter();
   // Activación pública solo con invitación de 256 bits ya emitida por admin.
@@ -909,6 +914,26 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
       res.locals.account.id,req.params.id as string,
       data.data.question,data.data.simple)});
   });
+  const allowEmailProof=createAccountAwareAttemptLimiter();
+  // Nunca aceptar email ni id de cuenta enviados por el cliente. El desafío
+  // solo vale para la cuenta autenticada, su credencial actual y esta sesión.
+  router.post('/patient/email-verification',patient,async(req,res)=>{
+    const data=z.object({code:z.string().regex(/^\d{8}$/).optional()}).strict().safeParse(req.body);
+    if(!data.success||Object.keys(req.query).length){
+      res.status(400).json({error:{code:'INVALID_CODE'}});return;
+    }
+    if(!allowEmailProof(req.ip??req.socket.remoteAddress??'local',res.locals.account.id)){
+      res.status(429).json({error:{code:'RATE_LIMITED'}});return;
+    }
+    const sessionBinding=createHash('sha256').update(req.get('Authorization')??'').digest('hex');
+    if(!data.data.code){
+      const target=await main.patientEmailVerificationTarget(res.locals.account.id);
+      await verifyExistingEmail.issue(target.email,target.binding+sessionBinding);
+      res.json({verificationRequired:true});return;
+    }
+    res.json(await main.confirmPatientEmail(res.locals.account.id,(email,binding)=>
+      verifyExistingEmail.consume(email,binding+sessionBinding,data.data.code!)));
+  });
   router.get('/patient/profile',patient,async(_req,res)=>{
     res.json(await main.patientProfile(res.locals.account.id));
   });
@@ -953,6 +978,15 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
     }
     if(error instanceof SilEducationUnavailable){
       res.status(503).json({error:{code:'ASSISTANT_UNAVAILABLE'}});return;
+    }
+    if(error instanceof RegistrationCodeInvalid){
+      res.status(400).json({error:{code:'INVALID_CODE'}});return;
+    }
+    if(error instanceof RegistrationCodeLimited){
+      res.status(429).json({error:{code:'RATE_LIMITED'}});return;
+    }
+    if(error instanceof RegistrationEmailUnavailable){
+      res.status(503).json({error:{code:'EMAIL_VERIFICATION_UNAVAILABLE'}});return;
     }
     if(error instanceof SilMainAccessDenied){
       res.status(403).json({error:{code:'FORBIDDEN'}});return;

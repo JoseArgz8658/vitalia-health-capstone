@@ -1769,6 +1769,31 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
       return recipient.rows[0]?.email??null;
     },
 
+    async patientEmailVerificationTarget(patientId:string){
+      if(!allowPublicationOutbox)throw new SilMainConflict();
+      const row=(await db.query<{email:string;password_hash:string}>(`SELECT a.email,a.password_hash
+        FROM public.vitalia_accounts a JOIN public.vitalia_account_roles r
+          ON r.account_id=a.id AND r.role_code='paciente' AND r.active
+        WHERE a.id=$1 AND a.role_code='paciente'`,[patientId])).rows[0];
+      if(!row)throw new SilMainAccessDenied();
+      return {email:row.email,binding:createHash('sha256').update(JSON.stringify([patientId,row.password_hash])).digest('hex')};
+    },
+    async confirmPatientEmail(patientId:string,consume:(email:string,binding:string)=>void){
+      if(!allowPublicationOutbox)throw new SilMainConflict();
+      return transaction(async tx=>{
+        const row=(await tx.query<{email:string;password_hash:string}>(`SELECT a.email,a.password_hash
+          FROM public.vitalia_accounts a JOIN public.vitalia_account_roles r
+            ON r.account_id=a.id AND r.role_code='paciente' AND r.active
+          WHERE a.id=$1 AND a.role_code='paciente' FOR UPDATE OF a FOR SHARE OF r`,[patientId])).rows[0];
+        if(!row)throw new SilMainAccessDenied();
+        consume(row.email,createHash('sha256').update(JSON.stringify([patientId,row.password_hash])).digest('hex'));
+        await tx.query(`INSERT INTO public.vitalia_sil_main_email_evidence(account_id,email,method)
+          VALUES($1,$2,'authenticated_otp')
+          ON CONFLICT(account_id,email) DO UPDATE SET method='authenticated_otp',
+            verified_at=clock_timestamp(),revoked_at=NULL`,[patientId,row.email]);
+        return {verified:true};
+      });
+    },
     async patientProfile(patientId:string){
       const profile=await db.query(
         `SELECT a.email,concat_ws(' ',p.first_name,p.additional_names) AS "givenNames",
@@ -1790,7 +1815,12 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
            AND ri.country_code='CL' AND ri.identifier_type='RUT'
          WHERE a.id=$1 AND a.role_code='paciente'`,[patientId]);
       if(!profile.rows.length)throw new SilMainNotFound();
-      return {profile:profile.rows[0]};
+      if(!allowPublicationOutbox)return {profile:profile.rows[0]};
+      const evidence=await db.query<{verified:boolean}>(`SELECT EXISTS(
+        SELECT 1 FROM public.vitalia_sil_main_email_evidence
+        WHERE account_id=$1 AND email=$2 AND revoked_at IS NULL) AS verified`,
+        [patientId,profile.rows[0].email]);
+      return {profile:{...profile.rows[0],emailVerificationEnabled:true,emailVerified:evidence.rows[0]?.verified===true}};
     },
 
     async patientReports(patientId:string,options:{

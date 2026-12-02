@@ -169,3 +169,15 @@ habilitada, reclama hasta 50 fichas vencidas por pasada cada 60 s con SKIP LOCKE
 Invalida la invitación, retira los datos personales y audita el vencimiento con
 actor nulo reservado al sistema. No depende de SMTP ni de una sesión humana.
 La retención mínima y las pruebas nuevas aún requieren verificación CI.
+
+## H. Acreditación de correo de cuentas existentes
+
+Mi perfil ofrece Verificar mi correo solo si está habilitado el outbox 048.
+El desafío de ocho dígitos usa el mecanismo HMAC en memoria existente, pero
+con instancia independiente, destinatario tomado de la cuenta autenticada y
+vinculación a cuenta, credencial vigente y sesión. La confirmación consume el
+código bajo bloqueo de cuenta y registra evidencia authenticated_otp en la
+misma transacción; no acredita cuentas antiguas por su mera existencia. No
+se puede cambiar el correo ni consultar credenciales desde la API. El OTP
+vence a los diez minutos, con límites de solicitud e intentos. Las pruebas
+usan correo sintético y callback controlado, no SMTP real.
