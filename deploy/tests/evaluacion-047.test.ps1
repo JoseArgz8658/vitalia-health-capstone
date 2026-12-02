@@ -45,6 +45,20 @@ $errors = $null
 $null = [System.Management.Automation.Language.Parser]::ParseFile(
     (Join-Path $PSScriptRoot '..\evaluacion-047.ps1'),[ref]$tokens,[ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }
+$installer = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\evaluacion-047.ps1') -Raw
+$updateStart = $installer.IndexOf("if (\u0024Accion -eq 'ActualizarAplicacion')")
+$replaceStart = $installer.IndexOf("if (\u0024Accion -eq 'ReemplazarEscenario')", $updateStart + 1)
+if ($updateStart -lt 0 -or $replaceStart -le $updateStart) {
+    throw 'Falta la acción independiente de actualización no destructiva.'
+}
+$updateBlock = $installer.Substring($updateStart, $replaceStart - $updateStart)
+if ($updateBlock -match "Invoke-VitaliaPrepare\s+'--(?:prepare|replace-scenario)'") {
+    throw 'La actualización no puede ejecutar operaciones de carga o reemplazo de datos.'
+}
+if ($updateBlock -notmatch "Invoke-VitaliaPrepare\s+'--status'") {
+    throw 'La actualización debe verificar el esquema y la instancia existente.'
+}
+Write-Host 'Actualización web/API: sin reconstrucción y con verificación 047.'
 Write-Host 'Preflight: rechaza el volumen anterior, alias bind, identidades ajenas y montajes incorrectos.'
 
 $web = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
