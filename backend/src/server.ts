@@ -31,7 +31,7 @@ import { createDatabasePool } from './database/pool';
 import { checkDatabaseAvailability } from './database/availability';
 import { createCredentialAuthenticator } from './auth/credentials';
 import { issueSession, findSessionAccount, revokeSession } from './auth/sessions';
-import { createPatientRegistrar } from './auth/registration';
+import { createPatientRegistrar,readEvaluationRegistrationEmails } from './auth/registration';
 import { access } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { verifyEvaluationSchema } from './database/evaluation-047';
@@ -138,7 +138,10 @@ async function main(): Promise<void> {
       }
     }
     const authenticate = await createCredentialAuthenticator(database,{guardPatientSession:process.env.VITALIA_SIL_MAIN_MODE==='YES'});
-    const register = createPatientRegistrar(database,{demoOnly:evaluation});
+    const register = createPatientRegistrar(database,{demoOnly:evaluation,
+      allowedEvaluationEmails:evaluation
+        ?readEvaluationRegistrationEmails(process.env.VITALIA_047_REGISTRATION_EMAIL_ALLOWLIST)
+        :undefined});
     const auth = {
       authenticate,
       issue: (id: Parameters<typeof issueSession>[1],
