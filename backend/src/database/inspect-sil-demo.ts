@@ -10,21 +10,22 @@ export async function inspectSyntheticSeed(
   tx: PoolClient, id: (key: string) => string, email: (role: string,index: number)=>string,
 ) {
   const labs=[id('lab:0'),id('lab:1')];
-  const operators=list(10,i=>id('operator:'+i));
-  const patients=list(132,i=>id('patient:'+i));
+  const operatorIndices=[1,2,3,4,8,9,10];
+  const operators=operatorIndices.map(i=>id('operator:'+i));
+  const patients=list(20,i=>id('patient:'+i));
   const accounts=[...operators,...patients];
-  const addresses=[...list(10,i=>email('operador',i)),...list(132,i=>email('paciente',i))];
-  const orderKeys=list(660,i=>id('order:'+i));
-  const published=(i:number)=>i<=54||i%10<6;
-  const reports=list(660,i=>published(i)||i%10<8?id('report:'+i):'').filter(Boolean);
+  const addresses=[...operatorIndices.map(i=>email('operador',i)),...list(20,i=>email('paciente',i))];
+  const orderKeys=list(100,i=>id('order:'+i));
+  const published=(i:number)=>i<=54||i%4===0;
+  const reports=list(100,i=>published(i)||i%4===1?id('report:'+i):'').filter(Boolean);
   const auditKeys=[
     ...list(2,i=>id('audit:lab:'+(i-1))),
-    ...list(6,i=>id('audit:site:'+Math.floor((i-1)/3)+':'+((i-1)%3))),
-    ...list(10,i=>id('audit:staff:'+i)),
-    ...list(660,i=>id('audit:order:'+i)),
-    ...list(660,i=>published(i)||i%10<8?id('audit:report:'+i):'').filter(Boolean),
-    ...list(660,i=>published(i)?id('audit:published:'+i):'').filter(Boolean),
-    ...list(72,i=>id('audit:pending:'+i)),
+    ...list(4,i=>id('audit:site:'+Math.floor((i-1)/2)+':'+((i-1)%2))),
+    ...operatorIndices.map(i=>id('audit:staff:'+i)),
+    ...list(100,i=>id('audit:order:'+i)),
+    ...list(100,i=>published(i)||i%4===1?id('audit:report:'+i):'').filter(Boolean),
+    ...list(100,i=>published(i)?id('audit:published:'+i):'').filter(Boolean),
+    ...list(12,i=>id('audit:pending:'+i)),
   ];
   type Rule={sql: (alias:string,offset?:number)=>string; params:string[][]};
   const rules=new Map<string,Rule>();
@@ -38,14 +39,14 @@ export async function inspectSyntheticSeed(
     });
   }
   add('sil_main_laboratories',['id'],labs);
-  add('sil_main_sites',['lab_id','id'],list(6,i=>{
-    const lab=Math.floor((i-1)/3);
-    return labs[lab]+'|'+id('site:'+lab+':'+((i-1)%3));
+  add('sil_main_sites',['lab_id','id'],list(4,i=>{
+    const lab=Math.floor((i-1)/2);
+    return labs[lab]+'|'+id('site:'+lab+':'+((i-1)%2));
   }));
   add('accounts',['id','email','role_code'],accounts.map((account,i)=>
-    account+'|'+addresses[i]+'|'+(i<10?'operador_laboratorio':'paciente')));
+    account+'|'+addresses[i]+'|'+(i<operators.length?'operador_laboratorio':'paciente')));
   // Solo estas dos identidades de ensayo pueden cambiar su correo de acceso.
-  // Se siguen verificando su UUID y rol; los otros 140 correos son inmutables.
+  // Se siguen verificando UUID y rol; las restantes cuentas no se renombran.
   const seededAccounts=rules.get('vitalia_accounts')!;
   rules.set('vitalia_accounts',{
     sql:(a,n=0)=>`(${seededAccounts.sql(a,n)} OR
@@ -54,23 +55,24 @@ export async function inspectSyntheticSeed(
     params:[...seededAccounts.params,[id('operator:3')],[id('patient:1')]],
   });
   add('account_roles',['account_id','role_code'],accounts.map((account,i)=>
-    account+'|'+(i<10?'operador_laboratorio':'paciente')),
+    account+'|'+(i<operators.length?'operador_laboratorio':'paciente')),
   "@grant_source='account_created' AND @invitation_id IS NULL");
-  add('people',['id','account_id'],list(132,i=>id('person:'+i)+'|'+patients[i-1]));
-  add('patient_profiles',['person_id'],list(132,i=>id('person:'+i)));
-  add('sil_main_staff',['lab_id','account_id'],operators.map((account,i)=>labs[i<7?0:1]+'|'+account));
+  add('people',['id','account_id'],list(20,i=>id('person:'+i)+'|'+patients[i-1]));
+  add('patient_profiles',['person_id'],list(20,i=>id('person:'+i)));
+  add('sil_main_staff',['lab_id','account_id'],operators.map((account,i)=>labs[i<4?0:1]+'|'+account));
   add('sil_main_staff_sites',['lab_id','account_id','site_id'],operators.flatMap((account,i)=>{
-    const lab=i<7?0:1;
-    return Array.from({length:(i+1)%3},(_,site)=>labs[lab]+'|'+account+'|'+id('site:'+lab+':'+site));
+    const lab=i<4?0:1;
+    const scope=operatorIndices[i]%3;
+    return Array.from({length:scope},(_,site)=>labs[lab]+'|'+account+'|'+id('site:'+lab+':'+site));
   }));
   add('sil_main_patients',['lab_id','patient_id','identity_evidence_reference'],patients.map((account,i)=>
-    labs[i<120?0:1]+'|'+account+'|IDENTIDAD-FICTICIA-'+(i+1)));
+    labs[i<12?0:1]+'|'+account+'|IDENTIDAD-FICTICIA-'+(i+1)));
   add('sil_main_orders',['id'],orderKeys);
   add('sil_main_order_exams',['order_id','exam_code'],orderKeys.flatMap((order,i)=>
     (i+1)%3===0?[order+'|glicemia',order+'|hba1c']:[order+'|glicemia']));
-  add('sil_main_medical_requests',['id'],list(660,i=>id('request:'+i)));
+  add('sil_main_medical_requests',['id'],list(100,i=>id('request:'+i)));
   add('sil_main_reports',['id'],reports);
-  add('sil_main_pending_requests',['id'],list(72,i=>id('pending:'+i)));
+  add('sil_main_pending_requests',['id'],list(12,i=>id('pending:'+i)));
   add('sil_main_audit',['id'],auditKeys,`@details = '{"showcase":true,"origin":"synthetic_seed"}'::jsonb`);
 
   const markers=await tx.query<{total:number}>(`SELECT count(*)::int AS total

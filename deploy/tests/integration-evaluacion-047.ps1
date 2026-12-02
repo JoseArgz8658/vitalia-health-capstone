@@ -146,4 +146,4 @@ if (!$fixtureBody.Contains($custom.paciente.email)) {
     throw 'El PDF ficticio no usa el correo actual del paciente.'
 }
 Write-Host 'Accesos personalizados: tres roles verificados, historial preservado y PDF coherente.'
-Write-Host 'Compose 047: volumen 046 separado, carga repetible, 132 pacientes, PDF y sesiones verificados.'
+Write-Host 'Compose 047: volumen 046 separado, carga repetible, 20 pacientes, 7 operadores, 4 sedes, 100 órdenes, PDF y sesiones verificados.'

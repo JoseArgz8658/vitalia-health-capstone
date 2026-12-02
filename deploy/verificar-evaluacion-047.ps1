@@ -69,7 +69,7 @@ function Test-VitaliaEvaluationAccess {
                         $offset += 20
                         if ($offset -gt 2000) { throw 'La paginación excede el límite de verificación.' }
                     } while ($page.hasMore)
-                    $minimum = if ($name -eq 'operador') { 120 } else { 12 }
+                    $minimum = if ($name -eq 'operador') { 12 } else { 8 }
                     if ($seen.Count -lt $minimum -or ($InitialDataset -and $seen.Count -ne $minimum)) {
                         throw "Cantidad de pacientes inesperada en el rol $name."
                     }

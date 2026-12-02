@@ -36,13 +36,18 @@ const normalize=(value:string)=>value.normalize('NFKD')
     .toLowerCase().replace(/[^a-z0-9]+/g,' ').replace(/\s+/g,' ').trim();
 
 function suggestRequestExams(text:string,catalog:{code:string;name:string}[]){
-  const normalized=normalize(text);
+  // Coincidencia por palabras o frase completa, no por subcadena. Por ejemplo,
+  // "hiperglicemia" en antecedentes no equivale a un examen "glicemia" solicitado.
+  const normalized=' '+normalize(text)+' ';
   return catalog.filter(item=>{
       const candidate=normalize(item.name);
       const hints=item.code==='glicemia'?['glicemia','glucosa','glucemia']:
         item.code==='hba1c'?['hba1c','hemoglobina glicosilada','hemoglobina glucosilada']:
         [candidate];
-      return hints.some(h=>normalized.includes(normalize(h)));
+      return hints.some(h=>{
+        const phrase=normalize(h);
+        return phrase.length>0 && normalized.includes(' '+phrase+' ');
+      });
     }).map(item=>({code:item.code,name:item.name}));
 }
 

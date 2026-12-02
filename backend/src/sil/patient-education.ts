@@ -99,6 +99,14 @@ export function createSilPatientEducation(
       if(blocked?.kind==='restricted'){
         return result(blocked.answer,'politica');
       }
+      // Unidades y referencias son conocimiento educativo general: no es
+      // necesario que Ollama esté disponible ni se interpretan cifras.
+      if(/\b(?:que significa|que es|explica(?:me)?|para que sirve)\b.{0,45}\bmg\s*\/\s*dl\b/.test(normalized)){
+        return result('mg/dL significa miligramos por decilitro: expresa una cantidad de sustancia por volumen de líquido. Para interpretar una medición se utiliza el contexto y el rango informado por el laboratorio.','catalogo');
+      }
+      if(/\bpor que\b.{0,55}\b(?:rangos?|intervalos?)\b.{0,70}\b(?:laboratorios?|cambian|diferentes?)\b/.test(normalized)){
+        return result('Los intervalos de referencia pueden variar según el método de medición y los criterios de cada laboratorio. Consulta los rangos impresos en tu informe y pregunta al profesional tratante si necesitas interpretarlos.','catalogo');
+      }
       // La ayuda de navegación no necesita un modelo y se sirve solo después
       // de comprobar la propiedad del informe publicado y las restricciones.
       const portalGuidance=patientPortalGuidance(normalized);

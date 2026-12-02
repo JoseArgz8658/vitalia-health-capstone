@@ -4,6 +4,64 @@ const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {registerInEdge} = require('./evaluation-047-registration.cjs');
 const dockerRoot = 'http://127.0.0.1:5173';
+// Fixture explícito, independiente del directorio dist (el instalador nativo
+// compila el backend en una ubicación privada distinta del checkout).
+const firstNames=['Francisca','Daniela','Martín','Valentina','Cristóbal','Camila',
+  'Javiera','Felipe','Sofía','Tomás','Paula','Antonia'];
+const surnames=['Valenzuela','Araya','Sepúlveda','Contreras','Rojas','Mella',
+  'Fuentes','Tapia','Soto','Navarro'];
+const slug=name=>name.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+const evaluationAccessAccounts={
+  operators:[1,2,3,4,8,9,10].map(index=>({
+    email:slug(firstNames[index-1]+'.'+surnames[index-1]+'.'+
+      ['central','norte'][(index-1)%2])+'@'+
+      (index<=4?'altocanelo.example':'bahiaarrayan.example'),
+    laboratory:index<=4?'Laboratorio Clínico Alto Canelo':'Laboratorio Clínico Bahía Arrayán',
+  })),
+  patients:Array.from({length:20},(_,offset)=>{
+    const index=offset+1;
+    return {
+      email:slug(firstNames[offset%12]+(offset<12?'Valenzuela':'Araya')+
+        String(24+index%60))+'@correo.example',
+      laboratory:index<=12?'Laboratorio Clínico Alto Canelo':'Laboratorio Clínico Bahía Arrayán',
+    };
+  }),
+};
+
+async function verifySeedLogins(root, credentials){
+  const entries=[
+    ...evaluationAccessAccounts.operators.map(item=>({
+      ...item,mode:'operador_laboratorio',password:credentials.operador.password,
+    })),
+    ...evaluationAccessAccounts.patients.map(item=>({
+      ...item,mode:'paciente',password:credentials.paciente.password,
+    })),
+  ];
+  assert.equal(evaluationAccessAccounts.operators.length,7);
+  assert.equal(evaluationAccessAccounts.patients.length,20);
+  for(const entry of entries){
+    const login=await fetch(root+'/api/auth/login',{
+      method:'POST',signal:AbortSignal.timeout(15000),
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({mode:entry.mode,email:entry.email,password:entry.password}),
+    });
+    assert.equal(login.status,200,'Inicio de sesión sintético '+entry.mode);
+    const session=await login.json();
+    assert.equal(session.user.role,entry.mode);
+    const resource=entry.mode==='paciente'?'/api/sil/main/patient/profile':'/api/sil/main/labs';
+    const response=await fetch(root+resource,{
+      signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+session.token},
+    });
+    assert.equal(response.status,200,'Acceso autorizado '+entry.mode);
+    const data=await response.json();
+    const associations=entry.mode==='paciente'
+      ?data.profile.associations.map(item=>item.laboratory)
+      :data.laboratories.map(item=>item.displayName);
+    assert.deepEqual(associations,[entry.laboratory], 'Asociación a laboratorio de la cuenta de evaluación');
+  }
+  console.log('Evaluación 047: acceso real y laboratorio asociado verificados para 7 operadores y 20 pacientes.');
+}
+
 
 async function postanalyticalJourney(root, sessions, credentials, fixtures, newSession) {
   const sil='/api/sil/main';
@@ -98,7 +156,7 @@ async function verifyReportHistory(root, sessions, credentials, fixtures, newPat
   assert.equal(lab.siteAccessMode,'all');
   const base = prefix+'/labs/'+lab.id;
   const {sites} = await (await ask(sofia,base+'/sites',200)).json();
-  assert.equal(sites.length,3,'Sofía accede a las tres sedes activas de Bahía Arrayán.');
+  assert.equal(sites.length,2,'Sofía accede a las dos sedes activas de Bahía Arrayán.');
   const {code} = await (await ask(patient,prefix+'/patient/link-code',201,'POST','{}',json)).json();
   await ask(sofia,base+'/patient-link-code',200,'POST',JSON.stringify({
     code,identityReference:'IDENTIDAD-FICTICIA-EVALUACION',identityConfirmed:true,
@@ -133,7 +191,7 @@ async function verifyReportHistory(root, sessions, credentials, fixtures, newPat
   const fetchReports = async (query, token=patient) =>
     (await ask(token,reportsPath+'?'+new URLSearchParams(query),200)).json();
   const first = await fetchReports({limit:10,facets:1});
-  assert.ok(first.total>=56);
+  assert.ok(first.total>=55);
   assert.equal(first.reports.length,10);
   assert.equal(first.reports[0].id,report.id);
   assert.equal(first.filters.laboratories.length,2);
@@ -162,7 +220,7 @@ async function verifyReportHistory(root, sessions, credentials, fixtures, newPat
   assert.equal(empty.total,0);
   assert.deepEqual(empty.filters,{laboratories:[],sites:[],exams:[]});
   await ask(newPatient.token,reportsPath+'/'+report.id+'/file',404);
-  console.log('Evaluación 047: Sofía revisó y publicó en Bahía Arrayán. Historial del paciente: 56+ informes, dos laboratorios, filtros combinados, paginación y privacidad verificados.');
+  console.log('Evaluación 047: Sofía revisó y publicó en Bahía Arrayán. Historial del paciente: 55+ informes, dos laboratorios, filtros combinados, paginación y privacidad verificados.');
 }
 
 async function verifyPersistedReport(credentials, fixtures, receipt) {
@@ -265,6 +323,7 @@ async function main(){
         await page.close();
       }
     }
+    await verifySeedLogins(root,credentials);
     const registered=await registerInEdge(browser,registrationEmail,nativeRoot);
     const published = await postanalyticalJourney(root,sessions,credentials,fixtures,registered);
     await require('./evaluation-047-native-journey.cjs').verifyAdministration(root, sessions, createdLab);

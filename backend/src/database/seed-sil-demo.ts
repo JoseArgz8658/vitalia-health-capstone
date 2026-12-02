@@ -7,7 +7,7 @@ import {inspectSyntheticSeed} from './inspect-sil-demo';
 
 const digest=(input:string|Buffer)=>createHash('sha256').update(input).digest('hex');
 function id(key:string){
-  const hex=digest('vitalia-showcase-v1:'+key);
+  const hex=digest('vitalia-showcase-v2:'+key);
   return [hex.slice(0,8),hex.slice(8,12),'4'+hex.slice(13,16),
     '8'+hex.slice(17,20),hex.slice(20,32)].join('-');
 }
@@ -16,18 +16,27 @@ const siteId=(lab:number,index:number)=>id('site:'+lab+':'+index);
 const operatorId=(index:number)=>id('operator:'+index);
 const patientId=(index:number)=>id('patient:'+index);
 const labs=['Laboratorio Clínico Alto Canelo','Laboratorio Clínico Bahía Arrayán'];
+// Inventario acotado para evaluación académica 047; no reutiliza las claves de la carga anterior.
+const operatorIndices=[1,2,3,4,8,9,10] as const;
+const operatorsPerLab=4;
+const patientsPerFirstLab=12;
+const historicalReports=54;
+const totalOrders=100;
+const pendingRequests=12;
+const hasPublishedReport=(index:number)=>index<=historicalReports || index%4===0;
+const hasAttachedReport=(index:number)=>hasPublishedReport(index) || index%4===1;
 const firstNames=['Francisca','Daniela','Martín','Valentina','Cristóbal','Camila','Javiera','Felipe','Sofía','Tomás','Paula','Antonia'];
 const surnames=['Valenzuela','Araya','Sepúlveda','Contreras','Rojas','Mella','Fuentes','Tapia','Soto','Navarro','Vidal','Salinas','Leiva','Carrasco','Peña','Molina','Parra'];
 const slug=(name:string)=>name.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
 const patientName=(index:number)=>[firstNames[(index-1)%12],surnames[Math.floor((index-1)/12)]];
 function email(role:string,index:number){
   if(role==='operador'){
-    const domain=index<=7?'altocanelo.example.invalid':'bahiaarrayan.example.invalid';
-    const site=['central','norte','sur'][(index-1)%3];
+    const domain=index<=4?'altocanelo.example':'bahiaarrayan.example';
+    const site=['central','norte'][(index-1)%2];
     return slug(firstNames[index-1]+'.'+surnames[index-1])+'.'+site+'@'+domain;
   }
-  const [first,last]=patientName(role==='por-activar'?index+132:index);
-  return slug(first.slice(0,4)+(24+index%60)+last)+'@correo.example.invalid';
+  const [first,last]=patientName(role==='por-activar'?index+20:index);
+  return slug(first+last+String(24+index%60))+'@correo.example';
 }
 
 export const evaluationAccountIds = {
@@ -39,6 +48,19 @@ export const evaluationEmails = {
   reviewer: email('operador',3),
   secondaryReviewer: email('operador',9),
   longitudinalPatient: email('paciente',1),
+};
+
+// Inventario público de identidades sintéticas sin contraseñas ni tokens.
+// Las claves de evaluación permanecen en la configuración DPAPI local.
+export const evaluationAccessAccounts = {
+  operators:operatorIndices.map(index=>({
+    email:email('operador',index),
+    laboratory:labs[index<=operatorsPerLab?0:1],
+  })),
+  patients:Array.from({length:20},(_,i)=>({
+    email:email('paciente',i+1),
+    laboratory:labs[i<patientsPerFirstLab?0:1],
+  })),
 };
 
 export function pdf(lines:string[]){
@@ -78,18 +100,18 @@ export async function seed(tx:PoolClient,admin:string,credentials:{operator:stri
     await tx.query('INSERT INTO vitalia_sil_main_laboratories(id,display_name,created_by,created_at) VALUES ($1,$2,$3,$4)',
       [labId(lab),labs[lab],admin,date(740)]);
     await audit('lab:'+lab,labId(lab),admin,'laboratory_created',null,date(740));
-    for(let site=0;site<3;site++){
+    for(let site=0;site<2;site++){
       await tx.query(`INSERT INTO vitalia_sil_main_sites(id,lab_id,name,address,commune,region)
         VALUES ($1,$2,$3,$4,$5,$6)`,[siteId(lab,site),labId(lab),
-        ['Casa matriz','Sede Norte','Sede Sur'][site],
+        ['Casa matriz','Sede Norte'][site],
         ['Paseo del Canelo','Pasaje del Mirador','Camino del Arrayán'][site]+' '+(100+site),
         (lab===0?['Providencia','Conchalí','Ñuñoa']:['Valparaíso','Viña del Mar','Quilpué'])[site],
         lab===0?'Metropolitana de Santiago':'Valparaíso']);
       await audit('site:'+lab+':'+site,labId(lab),admin,'site_created',null,date(739));
     }
   }
-  for(let index=1;index<=10;index++){
-    const lab=index<=7?0:1;
+  for(const index of operatorIndices){
+    const lab=index<=operatorsPerLab?0:1;
     const scope=index%3;
     await account(operatorId(index),email('operador',index),'operador_laboratorio',operatorHash);
     await tx.query(`INSERT INTO vitalia_sil_main_staff
@@ -102,8 +124,8 @@ export async function seed(tx:PoolClient,admin:string,credentials:{operator:stri
     }
     await audit('staff:'+index,labId(lab),admin,'staff_granted',null,date(738));
   }
-  for(let index=1;index<=132;index++){
-    const lab=index<=120?0:1;
+  for(let index=1;index<=20;index++){
+    const lab=index<=patientsPerFirstLab?0:1;
     await account(patientId(index),email('paciente',index),'paciente',patientHash);
     const person=id('person:'+index);
     await tx.query(`INSERT INTO vitalia_people(id,account_id,first_name,first_surname,birth_date)
@@ -116,15 +138,15 @@ export async function seed(tx:PoolClient,admin:string,credentials:{operator:stri
       VALUES ($1,$2,$3,$4,$5)`,[labId(lab),patientId(index),operatorId(lab===0?3:9),
       'IDENTIDAD-FICTICIA-'+index,date(737)]);
   }
-  for(let index=1;index<=660;index++){
-    const lab=index<=600?0:1;
+  for(let index=1;index<=totalOrders;index++){
+    const lab=index<=85?0:1;
     const actor=operatorId(lab===0?3:9);
-    const patient=patientId(index<=54?1:lab===0?2+(index-55)%119:121+(index-601)%12);
-    const site=siteId(lab,index<=54?0:index%3);
+    const patient=patientId(index<=historicalReports?1:lab===0?2+(index-55)%11:13+(index-86)%8);
+    const site=siteId(lab,index<=historicalReports?0:index%2);
     const order=id('order:'+index);
-    const created=date(index<=54?(54-index)*13+2:1+index%170);
-    const published=index<=54||index%10<6;
-    const status=published?'report_published':index%10<8?'report_attached':'registered';
+    const created=date(index<=historicalReports?(historicalReports-index)*13+2:1+index%170);
+    const published=hasPublishedReport(index);
+    const status=published?'report_published':hasAttachedReport(index)?'report_attached':'registered';
     const glucose=(84+index%29+(index%10)/10).toFixed(1);
     const includesA1c=index%3===0;
     const a1c=(5.1+(index%13)/10).toFixed(1);
@@ -156,14 +178,14 @@ export async function seed(tx:PoolClient,admin:string,credentials:{operator:stri
     await audit('report:'+index,labId(lab),actor,'report_attached',order,created);
     if(published)await audit('published:'+index,labId(lab),actor,'report_published',order,publication);
   }
-  for(let index=1;index<=72;index++){
-    const lab=index<=60?0:1;
+  for(let index=1;index<=pendingRequests;index++){
+    const lab=index<=8?0:1;
     const actor=operatorId(lab===0?3:9);
     const pending=pdf(['Vitalia | Derivacion ficticia '+index,'Glicemia']);
     await tx.query(`INSERT INTO vitalia_sil_main_pending_requests
       (id,lab_id,site_id,uploaded_by,patient_email,file_name,pdf_data,pdf_sha256,extraction_status,created_at)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-      [id('pending:'+index),labId(lab),siteId(lab,index%3),actor,email('por-activar',index),
+      [id('pending:'+index),labId(lab),siteId(lab,index%2),actor,email('por-activar',index),
         'derivacion-simulada-'+index+'.pdf',pending,digest(pending),index%4?'text_ready':'needs_ocr',date(index%31)]);
     await audit('pending:'+index,labId(lab),actor,'pending_request_saved',null,date(index%31));
   }
@@ -190,9 +212,9 @@ async function retire(tx:PoolClient){
     UNION ALL
     SELECT 1 FROM public.vitalia_sil_main_pending_requests
      WHERE lab_id=ANY($1::uuid[]) AND id<>ALL($4::uuid[])
-  ) AS found`,[ids,Array.from({length:132},(_,i)=>patientId(i+1)),
-    Array.from({length:10},(_,i)=>operatorId(i+1)),
-    Array.from({length:72},(_,i)=>id('pending:'+(i+1)))]);
+  ) AS found`,[ids,Array.from({length:20},(_,i)=>patientId(i+1)),
+    operatorIndices.map(operatorId),
+    Array.from({length:pendingRequests},(_,i)=>id('pending:'+(i+1)))]);
   if(outsideSeed.rows[0].found){
     throw new Error('Hay pacientes, personal o solicitudes agregados después de la carga. Revisa esos vínculos antes de archivar.');
   }
@@ -256,7 +278,7 @@ async function main(){
       };
       await seed(tx,admin,credentials);
       await tx.query('COMMIT');
-      console.info('Carga completada: 2 laboratorios DEMO, 132 pacientes, 660 órdenes y 416 informes publicados.');
+      console.info('Carga completada: 2 laboratorios, 4 sedes, 7 operadores, 20 pacientes y 100 órdenes de evaluación.');
       console.info('Operadores DEMO: '+[1,2,3].map(index=>email('operador',index)).join(', '));
       console.info('Contraseña de operador DEMO: '+credentials.operator);
       console.info('Paciente DEMO: '+email('paciente',1));
