@@ -12,6 +12,10 @@ class AuthFailure implements Exception {
   final int? status;
 }
 
+class RegistrationVerificationRequired extends AuthFailure {
+  const RegistrationVerificationRequired() : super('Revisa tu correo e ingresa el código de verificación.');
+}
+
 class ProfessionalPasswordSetupRequired extends AuthFailure {
   const ProfessionalPasswordSetupRequired(this.token)
     : super('Configura tu contraseña profesional para continuar.');
@@ -1773,6 +1777,17 @@ class AuthApi {
         // El registro público no revela si un correo ya existe. Aun así,
         // distinguimos errores de entrada, servidor o acceso remoto.
         if (path == 'register') {
+          if (response.statusCode == 422) {
+            throw const AuthFailure('Código incorrecto, vencido o no válido. Solicita uno nuevo si es necesario.', 422);
+          }
+          if (response.statusCode == 503) {
+            try {
+              final payload = jsonDecode(response.body) as Map;
+              if (payload['error']?['code'] == 'REGISTRATION_EMAIL_UNAVAILABLE') {
+                throw const AuthFailure('No se pudo enviar el código. Intenta nuevamente o contacta al laboratorio.', 503);
+              }
+            } on FormatException { /* conservar mensaje genérico */ }
+          }
           if (response.statusCode == 400) {
             try {
               final body = jsonDecode(response.body);
@@ -1990,10 +2005,22 @@ class AuthApi {
   }
 
   Future<void> register(String email, String password) async {
-    await _request(
+    final result = await _request(
       'register',
       body: {'email': email.trim(), 'password': password},
     );
+    if (result['verificationRequired'] == true) {
+      throw const RegistrationVerificationRequired();
+    }
+  }
+
+  Future<void> completeRegistration(String email, String password, String code) async {
+    final result = await _request('register', body: {
+      'email': email.trim(), 'password': password, 'verificationCode': code.trim(),
+    });
+    if (result['verificationRequired'] == true) {
+      throw const RegistrationVerificationRequired();
+    }
   }
 
   Future<void> logout() async {
