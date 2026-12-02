@@ -39,6 +39,7 @@ export async function grantEvaluation048Access(tx:PoolClient){
   if(marker)await tx.query(`GRANT SELECT ON public.vitalia_evaluation_047 TO ${evaluationApi048}`);
   await tx.query(`GRANT SELECT,INSERT,UPDATE ON public.vitalia_sil_main_pending_admissions,
     public.vitalia_sil_main_email_evidence TO ${evaluationApi048}`);
+  await tx.query(`GRANT INSERT ON public.vitalia_sil_main_patient_profile_audit TO ${evaluationApi048}`);
   await tx.query(`GRANT SELECT,INSERT ON public.vitalia_sil_main_admission_audit,
     public.vitalia_sil_main_publication_notices TO ${evaluationApi048}`);
   await tx.query(`GRANT EXECUTE ON FUNCTION public.vitalia_sil_main_enqueue_notice(uuid) TO ${evaluationApi048}`);
