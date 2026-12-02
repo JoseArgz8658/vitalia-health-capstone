@@ -156,6 +156,9 @@ async function main(): Promise<void> {
         dbConfig.user!==evaluationApi048)throw new Error('048 requiere identidad Docker restringida.');
       await verifyPublicationNoticeSchema(database);
       await verifyEvaluation048Role(database,evaluationApi048);
+      const auditSchema=await database.query<{ok:boolean}>(
+        "SELECT to_regclass('public.vitalia_sil_main_patient_profile_audit') IS NOT NULL AS ok");
+      if(auditSchema.rows[0]?.ok!==true)throw new Error('Falta auditoría de autoservicio 048.');
       if(process.env.VITALIA_048_WORKER_PASSWORD)throw new Error('La API no debe recibir la credencial del worker.');
     }
     const register = createPatientRegistrar(database,{demoOnly:evaluation,
