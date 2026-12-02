@@ -197,6 +197,20 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
       res.status(400).json({error:{code:'INVALID_SITE_TERRITORY'}});return;
     }
 
+    const key=process.env.GOOGLE_MAPS_ADDRESS_VALIDATION_KEY;
+    if(key?.trim()){
+      const {id,role}=res.locals.account;
+      await main.listSites(req.params.labId as string,id,role);
+      if(!allowAddressCheck(id)){
+        res.status(429).json({error:{code:'RATE_LIMITED'}});return;
+      }
+      const verification=await verifySiteAddress(fields,key);
+      if(verification.status!=='verified'){
+        res.status(verification.status==='needs_review'?422:503).json({error:{
+          code:verification.status==='needs_review'?'SITE_ADDRESS_NEEDS_REVIEW':'SITE_ADDRESS_UNAVAILABLE',
+        }});return;
+      }
+    }
     res.status(siteId?200:201).json(await main.saveSite(
       req.params.labId as string,res.locals.account.id,fields,siteId));
   });
