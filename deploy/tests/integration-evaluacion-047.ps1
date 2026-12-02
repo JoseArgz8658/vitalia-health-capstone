@@ -195,6 +195,10 @@ $credentialsBlocked = $false
 try { $null = Invoke-CheckDocker ($upgrade + @('--credentials')) }
 catch { $credentialsBlocked = $true }
 if (!$credentialsBlocked) { throw 'Se permitió consultar accesos 048 antes de migrar.' }
+$fixturesBlocked = $false
+try { $null = Invoke-CheckDocker ($upgrade + @('--fixtures')) }
+catch { $fixturesBlocked = $true }
+if (!$fixturesBlocked) { throw 'Se permitió obtener documentos 048 antes de migrar.' }
 if ($preflight048.schema -ne 47 -or $preflight048.changed) { throw 'Preflight 048 incorrecto.' }
 $denied048 = $false
 try { $null = Invoke-CheckDocker ($upgrade + @('--apply')) }
@@ -259,6 +263,14 @@ foreach ($role in @('administrador','operador','operadorBahia','paciente')) {
     }
 }
 Write-Host '048: accesos consultados solo tras verificar historial, sin alterar credenciales.'
+$fixtures048 = Invoke-CheckDocker ($upgrade + @('--fixtures')) | Out-String | ConvertFrom-Json
+foreach ($name in @('solicitud-evaluacion.pdf','informe-evaluacion.pdf')) {
+    $bytes048 = [Convert]::FromBase64String($fixtures048.$name)
+    if ($bytes048.Length -lt 100 -or [Text.Encoding]::ASCII.GetString($bytes048,0,5) -cne '%PDF-') {
+        throw 'El generador 048 no entregó un PDF válido.'
+    }
+}
+Write-Host '048: generación de documentos sintéticos sin reconstruir ni migrar.'
 $runtime048 = $compose + @('-f','compose.evaluacion-048.yaml')
 try {
     Invoke-CheckDocker ($runtime048 + @('up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','api','web','publication-worker'))
