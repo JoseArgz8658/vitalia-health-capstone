@@ -1,0 +1,11 @@
+# Superposición explícita para una base 047 ya actualizada y verificada a 048.
+# Mantiene el proyecto, volumen y puerto originales. No ejecuta migraciones.
+# No usar en una base 047 ni para preparar/reconstruir el escenario.
+services:
+  api:
+    environment:
+      PGUSER: vitalia_eval048_api
+      PGPASSWORD: ${VITALIA_048_API_PASSWORD:?Falta credencial API 048}
+      VITALIA_048_WORKER_PASSWORD: ${VITALIA_048_WORKER_PASSWORD:?Falta credencial worker 048}
+      VITALIA_SIL_PREADMISSION: "YES"
+      VITALIA_SIL_PUBLICATION_OUTBOX: "YES"
