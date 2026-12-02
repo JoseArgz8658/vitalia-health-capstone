@@ -419,7 +419,12 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
         click(button('Buscar órdenes disponibles'),'Buscar órdenes disponibles'),
       ]);
       assert.equal(searched.status(),200);
-      await page.getByText('1 orden disponible en esta página',{exact:true}).waitFor();
+      const result=await searched.json();
+      assert.deepEqual(result.orders.map(item=>'VH-'+String(item.orderNumber).padStart(6,'0')),[folio],
+        'La búsqueda debe devolver exclusivamente la orden registrada indicada.');
+      // El texto de conteo puede quedar fuera de la ventana semántica Flutter al
+      // desplazarse. La selección y el estado del archivo se comprueban a continuación.
+      await reach(page,id('sil-upload-order'),'Orden disponible tras búsqueda');
     };
     await searchUpload(sampleFolio);
     await button('informe-operador.pdf').waitFor({state:'hidden'});
