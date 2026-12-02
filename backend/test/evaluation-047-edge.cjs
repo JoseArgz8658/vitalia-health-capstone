@@ -4,7 +4,29 @@ const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {registerInEdge} = require('./evaluation-047-registration.cjs');
 const dockerRoot = 'http://127.0.0.1:5173';
-const {evaluationAccessAccounts}=require('../dist/database/seed-sil-demo');
+// Fixture explícito, independiente del directorio dist (el instalador nativo
+// compila el backend en una ubicación privada distinta del checkout).
+const firstNames=['Francisca','Daniela','Martín','Valentina','Cristóbal','Camila',
+  'Javiera','Felipe','Sofía','Tomás','Paula','Antonia'];
+const surnames=['Valenzuela','Araya','Sepúlveda','Contreras','Rojas','Mella',
+  'Fuentes','Tapia','Soto','Navarro'];
+const slug=name=>name.normalize('NFD').replace(/\\p{M}/gu,'').toLowerCase();
+const evaluationAccessAccounts={
+  operators:[1,2,3,4,8,9,10].map(index=>({
+    email:slug(firstNames[index-1]+'.'+surnames[index-1]+'.'+
+      ['central','norte'][(index-1)%2])+'@'+
+      (index<=4?'altocanelo.example':'bahiaarrayan.example'),
+    laboratory:index<=4?'Laboratorio Clínico Alto Canelo':'Laboratorio Clínico Bahía Arrayán',
+  })),
+  patients:Array.from({length:20},(_,offset)=>{
+    const index=offset+1;
+    return {
+      email:slug(firstNames[offset%12]+(offset<12?'Valenzuela':'Araya')+
+        String(24+index%60))+'@correo.example',
+      laboratory:index<=12?'Laboratorio Clínico Alto Canelo':'Laboratorio Clínico Bahía Arrayán',
+    };
+  }),
+};
 
 async function verifySeedLogins(root, credentials){
   const entries=[
