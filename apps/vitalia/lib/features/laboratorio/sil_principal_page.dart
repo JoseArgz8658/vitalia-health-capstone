@@ -1524,7 +1524,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     return Card(
       clipBehavior:Clip.antiAlias,
       child:Padding(
-        padding:const EdgeInsets.all(24),
+        padding:const EdgeInsets.all(18),
         child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           Row(children:[
             Container(
@@ -2482,8 +2482,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                   onChanged: (value) => update(() => reference = value.trim()),
                   maxLength: 150,
                   decoration: const InputDecoration(
-                    labelText: 'Referencia de verificación de identidad',
-                    helperText: 'Usa una referencia sin datos clínicos.',
+                    labelText: 'Folio de admisión o verificación',
+                    helperText: 'Código interno de 6 a 150 caracteres. No uses RUT ni datos clínicos.',
                   ),
                 ),
               ],
@@ -2542,19 +2542,19 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   }
 
   Widget _patientLink() => _section(
-    'Registrar paciente nuevo',
-    '',
+    'Registrar acceso de paciente',
+    'No necesitas una orden médica. Verifica la identidad y entrega el código de activación por un canal seguro.',
     Icons.person_add_alt_1_outlined, [
       _field(_invitedPatientEmail, 'Correo electrónico del paciente',
           onChanged: (_) => setState(() {
             _verifiedPatient = false;
             _patientInviteStatus = null;
           })),
-      _field(_evidence, 'Referencia del procedimiento de verificación',
+      _field(_evidence, 'Folio de verificación de identidad',
           onChanged: (_) => setState(() => _verifiedPatient = false)),
       const Padding(
         padding: EdgeInsets.only(bottom: 8),
-        child: Text('Usa un folio o referencia no sensible que permita auditar la verificación de identidad. No escribas diagnósticos ni datos clínicos aquí.'),
+        child: Text('Ingresa el folio de admisión o registro interno con el que verificaste la identidad (mínimo 6 caracteres). No ingreses RUT, diagnósticos ni resultados.'),
       ),
       CheckboxListTile(
         contentPadding: EdgeInsets.zero,
@@ -3477,17 +3477,18 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
             action: Semantics(
               identifier: 'sil-review-order-${order['id']}',
               selected: _reviewOrderId == order['id'],
-              child: TextButton.icon(
+              child: FilledButton.tonalIcon(
                 onPressed: _busy ? null : () => _continueReview(order),
-                icon: const Icon(Icons.arrow_forward),
-                label: const Text('Continuar revisión'),
+                icon: Icon(_reviewOrderId == order['id'] ? Icons.check_circle_outline : Icons.open_in_new),
+                label: Text(_reviewOrderId == order['id']
+                    ? 'Revisión abierta' : 'Abrir revisión'),
               ),
             ),
           ),
       ],
     );
     final detail = _section(
-      'Revisión y publicación',
+      selected == null ? 'Revisión y publicación' : 'Revisando ${_folio(selected)}',
       selected == null
           ? 'Selecciona un informe de la bandeja para revisar el PDF y su autorización.'
           : [_folio(selected), selected['patientName'], selected['siteName']]
@@ -3495,6 +3496,27 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       Icons.fact_check_outlined,
       [
         if (_reviewOrderId != null) ...[
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.primaryContainer,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(children: [
+                Icon(Icons.fact_check_outlined,
+                    color: Theme.of(context).colorScheme.onPrimaryContainer),
+                const SizedBox(width: 10),
+                Expanded(child: Text(
+                  'Revisión abierta · ${_folio(selected!)}',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onPrimaryContainer,
+                    fontWeight: FontWeight.w700,
+                  ),
+                )),
+              ]),
+            ),
+          ),
           const SizedBox(height: 10),
           if (_error case final String error)
             Semantics(liveRegion: true, child: Text(error,
@@ -4155,7 +4177,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         title: 'Pacientes',
         support: SilWorkspaceColumns(
           primary: SilWorkspaceDisclosure(
-            title: 'Invitar paciente',
+            title: 'Registrar acceso sin orden médica',
             icon: Icons.person_add_alt_1_outlined,
             child: _patientLink(),
           ),
@@ -4348,13 +4370,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                           if (_operator)
                             _labId == null ? _labSelector() : _station(),
                           if (_admin) _adminContent(),
-                          const SizedBox(height: 20),
-                          const Text(
-                            'Vitalia Health · Entorno de integración. '
-                            'No utilizar datos clínicos reales antes de aprobar '
-                            'seguridad, procedimientos y cumplimiento.',
-                            style: TextStyle(fontSize: 12, color: ColoresVitalia.textoSecundario),
-                          ),
+                          const SizedBox(height: 12),
                         ],
                       ),
                     ),
