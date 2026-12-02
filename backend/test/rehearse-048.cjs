@@ -9,6 +9,7 @@ const {Pool}=require('pg');
 const candidateTables=[
   'vitalia_sil_main_pending_admissions','vitalia_sil_main_admission_audit',
   'vitalia_sil_main_email_evidence','vitalia_sil_main_publication_notices',
+  'vitalia_sil_main_patient_profile_audit',
 ];
 async function main(){
   if(process.env.GITHUB_ACTIONS!=='true'||process.env.VITALIA_ISOLATED_REHEARSAL!=='YES'||
