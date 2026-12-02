@@ -22,6 +22,30 @@ export function evaluationAccessCredentials(derive:(purpose:string)=>string){
     paciente:{email:evaluationEmails.longitudinalPatient,password:derive('patient'),mode:'paciente'},
   };
 }
+export function evaluationFixtureDocuments(currentFixturePatientEmail:string) {
+  const date = new Date().toISOString().slice(0,10);
+  const series = randomBytes(8).toString('hex');
+  return {
+    'solicitud-evaluacion.pdf':pdf([
+      'Solicitud ficticia para uso academico',
+      'Serie academica: '+series,
+      'Paciente: Francisca Valenzuela',
+      'Correo: '+currentFixturePatientEmail,
+      'Profesional solicitante: Profesionista Ficticia',
+      'Fecha de solicitud: '+date,
+      'Glicemia',
+    ]).toString('base64'),
+    'informe-evaluacion.pdf':pdf([
+      'Informe ficticio para uso academico',
+      'Serie academica: '+series,
+      'Paciente: Francisca Valenzuela',
+      'Fecha: '+date,
+      'Glucosa: 98.4 mg/dL',
+      'Autorizacion externa ficticia: AUT-EVAL-047',
+    ]).toString('base64'),
+  };
+}
+
 const table = 'public.vitalia_evaluation_047';
 const migrationPath = resolve(__dirname, '../../database/migrations');
 
@@ -261,29 +285,7 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv, inp
       }
       await tx.query('SET CONSTRAINTS ALL IMMEDIATE');
       await tx.query('COMMIT');
-      if (command === '--fixtures') {
-        const date = new Date().toISOString().slice(0,10);
-        const series = randomBytes(8).toString('hex');
-        return {
-          'solicitud-evaluacion.pdf':pdf([
-            'Solicitud ficticia para uso academico',
-            'Serie academica: '+series,
-            'Paciente: Francisca Valenzuela',
-            'Correo: '+currentFixturePatientEmail,
-            'Profesional solicitante: Profesionista Ficticia',
-            'Fecha de solicitud: '+date,
-            'Glicemia',
-          ]).toString('base64'),
-          'informe-evaluacion.pdf':pdf([
-            'Informe ficticio para uso academico',
-            'Serie academica: '+series,
-            'Paciente: Francisca Valenzuela',
-            'Fecha: '+date,
-            'Glucosa: 98.4 mg/dL',
-            'Autorizacion externa ficticia: AUT-EVAL-047',
-          ]).toString('base64'),
-        };
-      }
+      if (command === '--fixtures' && currentFixturePatientEmail) return evaluationFixtureDocuments(currentFixturePatientEmail);
       return command === '--custom-credentials' ? {personalized:true,accounts:3} : command === '--credentials' 
         ? evaluationAccessCredentials(derive)
         : {schema:47, migrations:plan.length, ...inventory};
