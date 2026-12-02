@@ -79,7 +79,12 @@ async function verifyReportHistory(root, sessions, credentials, fixtures, newPat
   const ask = async (token, path, status, method='GET', body, headers) => {
     const result = await fetch(root+path,{method,body,signal:AbortSignal.timeout(15000),
       headers:{...(token ? {Authorization:'Bearer '+token} : {}),...headers}});
-    assert.equal(result.status,status,method+' '+path.split('?')[0]);
+    if (result.status !== status) {
+      // Solo se registra el codigo de error, nunca el cuerpo ni datos de pacientes.
+      const error = await result.clone().json().catch(() => null);
+      const code = typeof error?.error?.code === 'string' ? error.error.code : 'unknown';
+      assert.equal(result.status,status,method+' '+path.split('?')[0]+' (API: '+code+')');
+    }
     return result;
   };
   const patient = sessions.paciente;
@@ -104,12 +109,15 @@ async function verifyReportHistory(root, sessions, credentials, fixtures, newPat
   const {order} = await (await ask(sofia,base+'/orders',201,'POST',JSON.stringify({
     patientId:patients[0].id,siteId:sites[0].id,examCodes:['glicemia'],
   }),json)).json();
+  const clinical = (await (await ask(sofia,base+'/orders/'+order.id+'/clinical',200)).json());
+  assert.equal(clinical.status,'registered','La orden nueva se mantiene registrable');
+  assert.equal(clinical.results,null,'La orden nueva no contiene resultados previos');
   const path = base+'/orders/'+order.id+'/report';
   const {report} = await (await ask(sofia,path,201,'POST',
     Buffer.from(fixtures['informe-evaluacion.pdf'],'base64'),{
       'Content-Type':'application/pdf','x-report-filename':'informe-bahia-qa.pdf',
       'x-report-authorized-professional':'Profesional Ficticia',
-      'x-report-authorization-ref':'AUT-EVAL-BAHIA','x-report-authorized-at':new Date().toISOString(),
+      'x-report-authorization-ref':'AUT-EVAL-BAHIA','x-report-authorized-at':new Date(Date.now()-60_000).toISOString(),
       'x-report-patient-confirmed':'true',
     })).json();
   // La búsqueda operativa usa folio, paciente y correo. La bandeja se
