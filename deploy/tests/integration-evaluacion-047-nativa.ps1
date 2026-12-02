@@ -104,14 +104,36 @@ try {
     foreach ($name in @('solicitud-evaluacion.pdf','informe-evaluacion.pdf')) {
         $fixtures[$name] = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $documentFolder $name)))
     }
+    $registrationEmail = 'paciente-ci-' + [guid]::NewGuid().ToString('N') + '@example.invalid'
     @{ credentials=$credentials; fixtures=$fixtures; nativeRoot="http://127.0.0.1:$webPort";
-        registrationEmail=('paciente-ci-' + [guid]::NewGuid().ToString('N') + '@example.invalid') } |
+        registrationEmail=$registrationEmail } |
         ConvertTo-Json -Depth 6 -Compress | node backend/test/evaluation-047-edge.cjs
     if ($LASTEXITCODE -ne 0) { throw 'Falló el recorrido completo de Edge.' }
     & $installer -Accion Detener
     if ((Query-Isolated vitalia_dev 'SELECT value FROM sentinel') -cne '034-intacta') {
         throw 'Detener afectó al servidor PostgreSQL o a la base anterior.'
     }
+    $beforeReset = Query-Isolated vitalia_evaluacion_047 (
+        "SELECT count(*) FROM public.vitalia_accounts WHERE email='$registrationEmail'")
+    if ($beforeReset -ne '1') { throw 'El escenario no tiene la cuenta adicional esperada antes de reconstruir.' }
+    $denied = $false
+    try { & $installer -Accion ReemplazarEscenario @opts } catch { $denied = $true }
+    if (!$denied) { throw 'El instalador nativo permitió reemplazar 047 sin confirmación.' }
+    & $installer -Accion ReemplazarEscenario -Confirmacion 'REEMPLAZAR SOLO 047' @opts
+    if ((Query-Isolated vitalia_evaluacion_047 $counts) -cne $first) {
+        throw 'La reconstrucción nativa no dejó el inventario autorizado.'
+    }
+    $afterReset = Query-Isolated vitalia_evaluacion_047 (
+        "SELECT count(*) FROM public.vitalia_accounts WHERE email='$registrationEmail'")
+    if ($afterReset -ne '0') { throw 'La cuenta anterior persistió después de reconstruir 047.' }
+    if ((Query-Isolated vitalia_dev 'SELECT value FROM sentinel') -cne '034-intacta' -or
+        (Query-Isolated otra_base 'SELECT value FROM sentinel') -cne 'otro-destino') {
+        throw 'La reconstrucción 047 cambió una base PostgreSQL ajena.'
+    }
+    & $installer -Accion Iniciar -NoAbrir
+    & $installer -Accion Verificar
+    & $installer -Accion Detener
+    Write-Host 'Windows nativo: reemplazo transaccional 047, cuentas anteriores retiradas, bases ajenas intactas.'
     Write-Host 'Windows nativo: PostgreSQL 16, carga reproducible, bases protegidas y recorrido Edge verificados.'
 } finally {
     try {
