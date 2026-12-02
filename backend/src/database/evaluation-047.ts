@@ -13,6 +13,15 @@ import { evaluationDatabase as database, evaluationSecrets, grantNativeAppAccess
 const owner = 'vitalia_eval047';
 const administratorId = 'e4047000-0000-4000-8000-000000000047';
 const administratorEmail = 'administracion@evaluacion.example.invalid';
+// Credenciales determinísticas exclusivamente para las identidades de evaluación.
+export function evaluationAccessCredentials(derive:(purpose:string)=>string){
+  return {
+    administrador:{email:administratorEmail,password:derive('administrator'),mode:'administrador'},
+    operador:{email:evaluationEmails.reviewer,password:derive('operator'),mode:'operador_laboratorio'},
+    operadorBahia:{email:evaluationEmails.secondaryReviewer,password:derive('operator'),mode:'operador_laboratorio'},
+    paciente:{email:evaluationEmails.longitudinalPatient,password:derive('patient'),mode:'paciente'},
+  };
+}
 const table = 'public.vitalia_evaluation_047';
 const migrationPath = resolve(__dirname, '../../database/migrations');
 
@@ -276,12 +285,7 @@ export async function runEvaluation(command: string, env: NodeJS.ProcessEnv, inp
         };
       }
       return command === '--custom-credentials' ? {personalized:true,accounts:3} : command === '--credentials' 
-        ? {
-            administrador:{email:administratorEmail,password:passwords.administrator,mode:'administrador'},
-            operador:{email:evaluationEmails.reviewer,password:passwords.operator,mode:'operador_laboratorio'},
-            operadorBahia:{email:evaluationEmails.secondaryReviewer,password:passwords.operator,mode:'operador_laboratorio'},
-            paciente:{email:evaluationEmails.longitudinalPatient,password:passwords.patient,mode:'paciente'},
-          }
+        ? evaluationAccessCredentials(derive)
         : {schema:47, migrations:plan.length, ...inventory};
     } catch (error) {
       await tx.query('ROLLBACK');
