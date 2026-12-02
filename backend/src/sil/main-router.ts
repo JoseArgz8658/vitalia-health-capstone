@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {verifySiteAddress} from './site-address-validation';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -386,6 +387,17 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
       limit,offset,filters));
   });
 
+  router.get('/labs/:labId/patient-invitations/status',staff,labPath,async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    if(res.locals.account.role!=='operador_laboratorio'){
+      res.status(403).json({error:{code:'FORBIDDEN'}});return;
+    }
+    const data=z.object({email:z.string().trim().toLowerCase().pipe(z.email().max(254))}).strict().safeParse(req.query);
+    if(!data.success){res.status(400).json({error:{code:'INVALID_INVITATION'}});return;}
+    res.json(await main.patientInvitationStatus(req.params.labId as string,
+      res.locals.account.id,data.data.email));
+  });
+
   const allowPatientInvite=createLoginAttemptLimiter();
   router.post('/labs/:labId/patient-invitations',staff,labPath,async(req,res)=>{
     if(res.locals.account.role!=='operador_laboratorio'){
@@ -394,14 +406,26 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
     if(!allowPatientInvite(res.locals.account.id)){
       res.status(429).json({error:{code:'RATE_LIMITED'}});return;
     }
-    const data=z.object({
-      email:z.string().trim().toLowerCase().pipe(z.email().max(254)),
-      identityReference:z.string().trim().min(6).max(150),
-      identityConfirmed:z.literal(true),
-    }).strict().safeParse(req.body);
+    const data=z.union([
+      z.object({
+        email:z.string().trim().toLowerCase().pipe(z.email().max(254)),
+        identityReference:z.string().trim().min(6).max(150),
+        identityConfirmed:z.literal(true),
+      }).strict(),
+      z.object({
+        email:z.string().trim().toLowerCase().pipe(z.email().max(254)),
+        identityMethod:z.literal('in_person_document'),
+        identityConfirmed:z.literal(true),
+      }).strict(),
+    ]).safeParse(req.body);
     if(!data.success){res.status(400).json({error:{code:'INVALID_INVITATION'}});return;}
-    res.status(201).json(await main.invitePatient(req.params.labId as string,res.locals.account.id,
-      data.data.email,data.data.identityReference));
+    // Referencia nueva al acto de verificación presencial confirmado por el operador.
+    // No afirma que exista un folio externo ni almacena el documento de identidad.
+    const reference='identityReference' in data.data?data.data.identityReference:
+      'ADM-PRESENCIAL-'+randomUUID();
+    const result=await main.invitePatient(req.params.labId as string,res.locals.account.id,
+      data.data.email,reference);
+    res.status(201).json({...result,identityReference:reference});
   });
 
   const allowPatientLinkAttempt=createLoginAttemptLimiter();
