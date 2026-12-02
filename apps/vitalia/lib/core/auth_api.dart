@@ -156,7 +156,7 @@ class AuthApi {
     }
     final candidate=Uri.tryParse(path);
     final allowed=RegExp(
-      r'^/(?:administration-overview|site-territories|labs(?:/[a-f0-9-]{36}(?:/(?:orders(?:/[a-f0-9-]{36}/(?:report/publish|clinical(?:/(?:samples|results|review|audit))?))?|summary|sites(?:/state)?|staff(?:/(?:review-permission|membership))?|patients|patient-invitations|patient-link-code|operator-invitations(?:/revoke)?|administrative-audit))?)?|patient/(?:profile|sites|link-code|reports(?:/overview|/[a-f0-9-]{36}/chat)?))$',
+      r'^/(?:administration-overview|site-territories|labs(?:/[a-f0-9-]{36}(?:/(?:orders(?:/[a-f0-9-]{36}/(?:report/publish|clinical(?:/(?:samples|results|review|audit))?))?|summary|sites(?:/(?:state|verify-address))?|staff(?:/(?:review-permission|membership|sites))?|patients|patient-invitations(?:/status)?|patient-link-code|operator-invitations(?:/revoke)?|administrative-audit))?)?|patient/(?:profile|sites|link-code|reports(?:/overview|/[a-f0-9-]{36}/chat)?))$',
     );
     final pendingPath=RegExp(
       r'^/labs/[a-f0-9-]{36}/medical-requests/pending(?:/[a-f0-9-]{36}/(?:complete|cancel))?$',
@@ -168,8 +168,12 @@ class AuthApi {
     final isAdminHistory=candidate?.path.endsWith('/operator-invitations') == true ||
         candidate?.path.endsWith('/administrative-audit') == true;
     final isPatientReports = candidate?.path == '/patient/reports';
+    final isAudit = candidate?.path.endsWith('/administrative-audit') == true;
+    final isInviteStatus = candidate?.path.endsWith('/patient-invitations/status') == true;
     final allowedQuery = {
-      'limit', 'offset',
+      if (!isInviteStatus) ...{'limit', 'offset'},
+      if (isAudit) ...{'action', 'actor', 'days'},
+      if (isInviteStatus) 'email',
       if (isPatients || isOrders || isPatientReports) 'search',
       if (isPatientReports) ...{'laboratory', 'exam', 'period', 'facets', 'site'},
       if (isOrders) ...{'status', 'patientId', 'siteId'},
@@ -177,9 +181,10 @@ class AuthApi {
     if(candidate==null||candidate.hasScheme||candidate.hasAuthority||
        candidate.hasFragment||
        (!allowed.hasMatch(candidate.path)&&!pendingPath.hasMatch(candidate.path))||
-       (queries.isNotEmpty&&(body!=null||(!isOrders&&!isPatients&&!isPending&&!isAdminHistory&&!isPatientReports)))||
+       (queries.isNotEmpty&&(body!=null||(!isOrders&&!isPatients&&!isPending&&!isAdminHistory&&!isPatientReports&&!isInviteStatus)))||
        queries.keys.any((key)=>!allowedQuery.contains(key))||
-       queries.values.any((values)=>values.length!=1)){
+       queries.values.any((values)=>values.length!=1)||
+       (isInviteStatus&&(body!=null||!queries.containsKey('email')))){
       throw const AuthFailure('Ruta del SIL principal inválida.');
     }
     final token=_token;
@@ -200,6 +205,15 @@ class AuthApi {
         throw const AuthFailure('La sesión terminó. Ingresa nuevamente.',401);
       }
       if(response.statusCode>=400){
+        String? code;
+        try { code = (jsonDecode(response.body) as Map)['error']?['code'] as String?; }
+        catch (_) { /* conservar respuesta genérica */ }
+        if (code == 'SITE_ADDRESS_NEEDS_REVIEW') {
+          throw AuthFailure('Google Maps no confirmó la dirección. Revisa la calle, número y comuna.', response.statusCode);
+        }
+        if (code == 'SITE_ADDRESS_UNAVAILABLE') {
+          throw AuthFailure('No se pudo verificar la dirección. Intenta nuevamente antes de guardar.', response.statusCode);
+        }
         throw AuthFailure(switch(response.statusCode){
           400=>'Revisa los datos del formulario.',
           403=>'No tienes permiso para acceder a este laboratorio.',

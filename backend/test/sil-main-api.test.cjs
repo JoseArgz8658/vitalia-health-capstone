@@ -17,6 +17,7 @@ function demo(role='operador_laboratorio',authenticated=true){
     createLaboratory:jest.fn().mockResolvedValue({laboratory:{id:lab}}),
     listStaff:jest.fn().mockResolvedValue({staff:[]}),
     saveSite:jest.fn().mockResolvedValue({site:{id:lab}}),
+    listSites:jest.fn().mockResolvedValue({sites:[]}),
     setStaffSites:jest.fn().mockResolvedValue({membership:{siteAccessMode:'selected'}}),
     inviteOperator:jest.fn().mockResolvedValue({invitation:{code:'x'.repeat(43)}}),
     setReviewPermission:jest.fn().mockResolvedValue({membership:{canReviewReports:true}}),
@@ -506,6 +507,40 @@ test('guardar sede valida calle, numeración y territorio también desde la API'
   await request(application).post(path).set(bearer)
     .send({...body,address:'Camino El Molino s/n'}).expect(201);
   expect(service.saveSite).toHaveBeenCalledTimes(2);
+});
+
+test('con Google configurado no se persiste una dirección no confirmada',async()=>{
+  const path='/api/sil/main/labs/'+lab+'/sites';
+  const {application,service}=demo('administrador');
+  const body={name:'Sede Norte',address:'Los Aromos 123',commune:'Conchalí',
+    region:'Metropolitana de Santiago'};
+  const previousKey=process.env.GOOGLE_MAPS_ADDRESS_VALIDATION_KEY;
+  const fetchMock=jest.spyOn(global,'fetch');
+  process.env.GOOGLE_MAPS_ADDRESS_VALIDATION_KEY='clave-de-prueba-no-real';
+  const component=(componentType,text)=>({componentType,componentName:{text},
+    confirmationLevel:'CONFIRMED'});
+  const payload=(commune)=>({result:{
+    verdict:{validationGranularity:'PREMISE',addressComplete:true},
+    address:{addressComponents:[
+      component('route','Los Aromos'),component('street_number','123'),
+      component('locality',commune),component('administrative_area_level_1','Metropolitana de Santiago'),
+    ]},
+  }});
+  try {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(payload('Providencia')),{status:200}));
+    const wrong=await request(application).post(path).set(bearer).send(body).expect(422);
+    expect(wrong.body.error.code).toBe('SITE_ADDRESS_NEEDS_REVIEW');
+    fetchMock.mockRejectedValueOnce(new Error('network'));
+    await request(application).post(path).set(bearer).send(body).expect(503);
+    expect(service.saveSite).not.toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(payload('Conchalí')),{status:200}));
+    await request(application).post(path).set(bearer).send(body).expect(201);
+    expect(service.saveSite).toHaveBeenCalledTimes(1);
+  } finally {
+    fetchMock.mockRestore();
+    if(previousKey===undefined)delete process.env.GOOGLE_MAPS_ADDRESS_VALIDATION_KEY;
+    else process.env.GOOGLE_MAPS_ADDRESS_VALIDATION_KEY=previousKey;
+  }
 });
 
 test('administración valida y asigna sedes; otros roles no pueden hacerlo',async()=>{
