@@ -39,6 +39,7 @@ import {readEmailRecoveryConfig} from './sil/patient-email-recovery';
 import { access } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { verifyEvaluationSchema } from './database/evaluation-047';
+import { verifyEvaluation048History } from './database/evaluation-048-upgrade';
 import { evaluationDatabase, isEvaluationInstance, nativeApp, nativeRuntime,
   verifyNativeIdentity } from './database/evaluation-047-native';
 
@@ -209,6 +210,21 @@ async function main(): Promise<void> {
       );
       if (marker.rows[0]?.ok !== true) {
         throw new Error('La API y la base corresponden a instalaciones diferentes.');
+      }
+      // Verificar todas las huellas antes de servir tráfico. No permitir iniciar
+      // una base 048 como 047 con el propietario ni activar un candidato incompleto.
+      if (!isEvaluationInstance(instance)) throw new Error('Identidad Docker inválida.');
+      const tx = await database.connect();
+      try {
+        await tx.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        if (publicationOutbox || preadmissionEnabled) await verifyEvaluation048History(tx, instance);
+        else await verifyEvaluationSchema(tx, instance);
+        await tx.query('COMMIT');
+      } catch (error) {
+        await tx.query('ROLLBACK');
+        throw error;
+      } finally {
+        tx.release();
       }
     }
     if (evaluation) {
