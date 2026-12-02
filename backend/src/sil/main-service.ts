@@ -949,6 +949,28 @@ export function createSilMainService(db:Pool, {allowLocalModel=true} = {}) {
       });
     },
 
+    async patientInvitationStatus(labId:string,operatorId:string,email:string){
+      return transaction(async tx=>{
+        await operator(labId,operatorId,tx);
+        // Estado limitado al laboratorio; no consulta ni revela cuentas de otros laboratorios.
+        const linked=await tx.query(
+          `SELECT 1 FROM public.vitalia_sil_main_patients p
+           JOIN public.vitalia_accounts a ON a.id=p.patient_id
+           JOIN public.vitalia_account_roles r ON r.account_id=a.id AND r.role_code='paciente' AND r.active
+           WHERE p.lab_id=$1 AND p.active AND a.email=$2`,[labId,email]);
+        if(linked.rows.length)return {status:'active'};
+        const recent=await tx.query<{status:string;expiresAt:Date}>(
+          `SELECT CASE WHEN used_at IS NOT NULL THEN 'used'
+             WHEN expires_at>CURRENT_TIMESTAMP THEN 'pending' ELSE 'expired' END AS status,
+             expires_at AS "expiresAt"
+           FROM public.vitalia_sil_main_patient_invites
+           WHERE lab_id=$1 AND email=$2
+           ORDER BY expires_at DESC,id DESC LIMIT 1`,[labId,email]);
+        const item=recent.rows[0];
+        return item?{status:item.status,expiresAt:item.expiresAt}:{status:'not_found'};
+      });
+    },
+
     async invitePatient(labId:string,operatorId:string,email:string,identityReference:string){
       return transaction(async tx=>{
         await operator(labId,operatorId,tx);
