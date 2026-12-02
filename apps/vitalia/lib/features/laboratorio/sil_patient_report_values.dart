@@ -1,0 +1,126 @@
+import 'package:flutter/material.dart';
+
+/// Presenta exclusivamente valores leídos del PDF autorizado por el backend.
+/// No clasifica resultados ni infiere valores faltantes.
+class SilPatientReportValues extends StatelessWidget {
+  const SilPatientReportValues({super.key, required this.overview});
+
+  final Future<Map<String, dynamic>> overview;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return FutureBuilder<Map<String, dynamic>>(
+      future: overview,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Semantics(
+            liveRegion: true,
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                children: [
+                  SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                  SizedBox(width: 12),
+                  Flexible(child: Text('Leyendo los valores del informe publicado…')),
+                ],
+              ),
+            ),
+          );
+        }
+
+        final reports = snapshot.data?['reports'];
+        final report = reports is List && reports.length == 1 && reports.single is Map
+            ? reports.single as Map
+            : null;
+        final raw = report?['measurements'];
+        final measurements = raw is List
+            ? raw.whereType<Map>().where((item) =>
+                item['analyte'] is String &&
+                (item['analyte'] as String).trim().isNotEmpty &&
+                item['unit'] is String &&
+                (item['unit'] as String).trim().isNotEmpty &&
+                item['value'] is num &&
+                (item['value'] as num).isFinite).toList()
+            : <Map>[];
+
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: colors.primaryContainer.withValues(alpha: 0.45),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: colors.primary.withValues(alpha: 0.25)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.biotech_outlined, color: colors.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text('Resultados detectados en tu informe',
+                        style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (snapshot.hasError || report == null)
+                const Text('No fue posible consultar los datos de este informe. Puedes revisar el PDF publicado.')
+              else if (measurements.isEmpty)
+                const Text('No se pudieron identificar cifras y unidades con suficiente certeza en el PDF. Revisa el documento original.')
+              else
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final width = constraints.maxWidth >= 570
+                        ? (constraints.maxWidth - 12) / 2
+                        : constraints.maxWidth;
+                    return Wrap(
+                      spacing: 12,
+                      runSpacing: 10,
+                      children: [
+                        for (final item in measurements)
+                          SizedBox(
+                            width: width,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: colors.surface,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: colors.outlineVariant),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(item['analyte'] as String,
+                                        style: theme.textTheme.bodyMedium),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      (item['value'] as num).toString().replaceAll('.', ',') +
+                                          ' ' + (item['unit'] as String),
+                                      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              const SizedBox(height: 10),
+              Text(
+                'Valores extraídos del PDF publicado. Confirma las cifras con el informe original; esta vista no entrega diagnósticos ni clasifica resultados.',
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
