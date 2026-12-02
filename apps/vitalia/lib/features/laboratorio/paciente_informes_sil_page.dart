@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/auth_api.dart';
 import '../../core/tema_vitalia.dart';
@@ -1337,8 +1338,24 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
         builder: (dialogContext) => AlertDialog(
           title: const Text('Código de vinculación'),
           scrollable: true,
-          content: SelectableText(response['code'] as String),
+          content: Column(mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Entrega este código únicamente al operador del laboratorio que está verificando tu identidad. Vence en 15 minutos y solo sirve una vez.'),
+              const SizedBox(height: 12),
+              SelectableText(response['code'] as String),
+            ]),
           actions: [
+            TextButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: response['code'] as String));
+                if (dialogContext.mounted) {
+                  ScaffoldMessenger.of(dialogContext).showSnackBar(
+                    const SnackBar(content: Text('Código copiado.')));
+                }
+              },
+              icon: const Icon(Icons.copy_outlined),
+              label: const Text('Copiar código'),
+            ),
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
               child: const Text('Cerrar'),
