@@ -1575,11 +1575,7 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
                     ],
                   ),
                   Text(
-                    _mainSil
-                        ? 'Vitalia Health · Integración en revisión · '
-                            'No utilizar datos clínicos reales antes de la validación.'
-                        : 'Vitalia Health · Proyecto académico · '
-                            'Entorno con datos ficticios.',
+                    'Vitalia Health · Tus informes protegidos.',
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodySmall,
                   ),
