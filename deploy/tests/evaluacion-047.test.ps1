@@ -114,3 +114,24 @@ if ($block048 -notmatch 'evaluation-048-upgrade\.js' -or
     throw 'Falta una protección del arranque restringido 048.'
 }
 Write-Host '048: consulta separada y arranque condicionado al historial verificado.'
+
+# La configuración candidata separa el proceso SMTP y las credenciales.
+$modelConfig.services.ollama.volumes[0].source='ollama_evaluacion_047'
+$modelConfig.services.api.environment.PGUSER='vitalia_eval048_api'
+$modelConfig.services.api.environment.PGPASSWORD='api-synthetic'
+$modelConfig.services | Add-Member -NotePropertyName 'publication-worker' -NotePropertyValue ([pscustomobject]@{
+    image='vitalia-backend-evaluacion-047:local'
+    labels=@{'com.vitalia.evaluation.instance'=$instance}
+    environment=@{PGHOST='postgres';PGDATABASE='vitalia_evaluacion_047';PGUSER='vitalia_eval048_worker';PGPASSWORD='worker-synthetic'}
+    ports=$null
+})
+Assert-VitaliaEvaluationConfiguration $modelConfig $instance
+$modelConfig.services.'publication-worker'.ports=@([pscustomobject]@{published='3001'})
+Expect-Rejected { Assert-VitaliaEvaluationConfiguration $modelConfig $instance }
+$modelConfig.services.'publication-worker'.ports=$null
+$modelConfig.services.'publication-worker'.environment.PGPASSWORD='api-synthetic'
+Expect-Rejected { Assert-VitaliaEvaluationConfiguration $modelConfig $instance }
+$modelConfig.services.'publication-worker'.environment.PGPASSWORD='worker-synthetic'
+$modelConfig.services.api.environment.VITALIA_048_WORKER_PASSWORD='worker-synthetic'
+Expect-Rejected { Assert-VitaliaEvaluationConfiguration $modelConfig $instance }
+Write-Host '048: rechaza puertos del worker y credenciales compartidas.'
