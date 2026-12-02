@@ -16,6 +16,7 @@ function demo(role='operador_laboratorio',authenticated=true){
     laboratoriesFor:jest.fn().mockResolvedValue({laboratories:[]}),
     createLaboratory:jest.fn().mockResolvedValue({laboratory:{id:lab}}),
     listStaff:jest.fn().mockResolvedValue({staff:[]}),
+    saveSite:jest.fn().mockResolvedValue({site:{id:lab}}),
     setStaffSites:jest.fn().mockResolvedValue({membership:{siteAccessMode:'selected'}}),
     inviteOperator:jest.fn().mockResolvedValue({invitation:{code:'x'.repeat(43)}}),
     setReviewPermission:jest.fn().mockResolvedValue({membership:{canReviewReports:true}}),
@@ -485,6 +486,26 @@ test('la verificación de dirección se restringe a administradores y al territo
   expect((await request(operatorSession.application).post(path).set(bearer).send(body)).status).toBe(403);
   expect((await request(admin.application).post(path).set(bearer)
     .send({...body,region:'Ñuble'})).status).toBe(400);
+});
+
+test('guardar sede valida calle, numeración y territorio también desde la API',async()=>{
+  const path='/api/sil/main/labs/'+lab+'/sites';
+  const {application,service}=demo('administrador');
+  const body={name:'Sede Norte',address:'Los Aromos 123',commune:'Conchalí',
+    region:'Metropolitana de Santiago'};
+  for(const address of ['Los Aromos','123456','   ']){
+    const response=await request(application).post(path).set(bearer)
+      .send({...body,address}).expect(400);
+    expect(response.body.error.code).toBe('INVALID_SITE');
+  }
+  const wrongTerritory=await request(application).post(path).set(bearer)
+    .send({...body,region:'Ñuble'}).expect(400);
+  expect(wrongTerritory.body.error.code).toBe('INVALID_SITE_TERRITORY');
+  expect(service.saveSite).not.toHaveBeenCalled();
+  await request(application).post(path).set(bearer).send(body).expect(201);
+  await request(application).post(path).set(bearer)
+    .send({...body,address:'Camino El Molino s/n'}).expect(201);
+  expect(service.saveSite).toHaveBeenCalledTimes(2);
 });
 
 test('administración valida y asigna sedes; otros roles no pueden hacerlo',async()=>{
