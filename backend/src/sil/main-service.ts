@@ -89,7 +89,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
   }
   // Reutilizar la lógica educativa validada, pero con consultas SQL propias
   // del SIL principal. No se lee ninguna tabla *_demo.
-  const mainOverview=createSilPatientReportOverview(db,undefined,'main');
+  const mainOverview=createSilPatientReportOverview(db,undefined,'main',allowRequestOcr);
   const mainEducation=createSilPatientEducation(db,createExamAssistant({allowLocalModel}),mainOverview,'main');
   async function audit(tx:Pick<PoolClient,'query'>,labId:string,actorId:string,
     action:'laboratory_created'|'operator_invited'|'operator_activated'|

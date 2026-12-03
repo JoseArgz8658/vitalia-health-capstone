@@ -142,7 +142,7 @@ export function createSilPatientEducation(
             '• Exámenes solicitados: '+labels.join(', ')+'.',
             ...(referral.prescriberName?['• Profesional de la solicitud: '+referral.prescriberName+'.']:[]),
             ...(referral.documentReference?['• Referencia: '+referral.documentReference+'.']:[]),
-          ]:['Valores detectados en el PDF del informe '+document.orderNumber+':']),
+          ]:[(document.measurementSource==='ocr'?'Posibles valores detectados mediante OCR en el informe ':'Valores detectados en el PDF del informe ')+document.orderNumber+':']),
         ];
         if(!document.measurements.length){
           lines.push('No pude identificar valores numéricos con su unidad de manera confiable en este PDF. Abre el informe original para revisar las cifras.');
@@ -151,7 +151,9 @@ export function createSilPatientEducation(
             '• '+item.analyte+': '+String(item.value).replace('.',',')+' '+item.unit+
             (item.explanation?'. '+item.explanation:'.')));
         }
-        lines.push('Son datos extraídos del PDF publicado, no una interpretación clínica. Comprueba las cifras en el documento original.');
+        lines.push(document.measurementSource==='ocr'
+          ? 'Son sugerencias de OCR que pueden contener errores de lectura. Confirma cada cifra en el PDF original. No se utilizan para comparaciones automáticas.'
+          : 'Son datos extraídos del PDF publicado, no una interpretación clínica. Comprueba las cifras en el documento original.');
         return result(lines.join('\n'),'informe');
       }
       if(/\bquien\b.{0,42}\b(?:pidio|solicito|derivo|indico|ordeno|mando)\b|\b(?:medico|profesional) (?:solicitante|derivador)\b/.test(normalized)){

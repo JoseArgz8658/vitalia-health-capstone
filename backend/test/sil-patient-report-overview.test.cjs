@@ -88,3 +88,64 @@ test('procesa un PDF con texto usando el lector real',async()=>{
   const overview=await createSilPatientReportOverview({query:async()=>({rows:[row]})})(patient,[ids[0]]);
   expect(overview.reports[0].measurements).toMatchObject([{value:101.5,unit:'mg/dL'}]);
 });
+
+test('reutiliza lecturas autorizadas sin agotar el cupo y vuelve a comprobar acceso',async()=>{
+  const row=report(0,'Glucosa (mg/dL): 95,5');
+  const parser=jest.fn(async pdf=>({status:'text_ready',text:pdf.toString()}));
+  const db={query:jest.fn(async()=>({rows:[row]}))};
+  const overview=createSilPatientReportOverview(db,parser);
+  for(let i=0;i<25;i++){
+    const data=await overview(patient,[row.id]);
+    expect(data.reports[0].measurements[0].value).toBe(95.5);
+  }
+  expect(parser).toHaveBeenCalledTimes(2);
+  expect(db.query).toHaveBeenCalledTimes(25);
+  db.query.mockResolvedValueOnce({rows:[]});
+  await expect(overview(patient,[row.id])).rejects.toBeInstanceOf(SilEducationNotFound);
+});
+test('agrupa dos consultas simultáneas del mismo documento',async()=>{
+  const row=report(0,'Glucosa 90mg/dL');
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const parser=jest.fn(async pdf=>{await gate;return {status:'text_ready',text:pdf.toString()};});
+  const overview=createSilPatientReportOverview({query:async()=>({rows:[row]})},parser);
+  const a=overview(patient,[row.id]),b=overview(patient,[row.id]);
+  release();
+  const [first,second]=await Promise.all([a,b]);
+  expect(first).toEqual(second);
+  expect(first.reports[0].measurements[0].value).toBe(90);
+  expect(parser).toHaveBeenCalledTimes(2);
+});
+test('no reutiliza cifras si se altera el PDF aunque conserve una huella antigua',async()=>{
+  let row=report(0,'Glucosa 95 mg/dL');
+  const overview=createSilPatientReportOverview({query:async()=>({rows:[row]})},read);
+  expect((await overview(patient,[row.id])).reports[0].measurements).toHaveLength(1);
+  row={...row,pdf:Buffer.from('Glucosa 999 mg/dL')};
+  expect((await overview(patient,[row.id])).reports[0].measurements).toEqual([]);
+});
+test('lee unidades explícitas y no inventa cifras ambiguas',async()=>{
+  const rows=[
+    report(0,'Glucosa\u00a095,5\u00a0mg/dL'),
+    report(1,'Glucosa (mg/dL): 101.5'),
+    report(2,'Glucosa 1.234 mg/dL'),
+    report(3,'Glucosa 95'),
+  ];
+  const result=await createSilPatientReportOverview({query:async()=>({rows})},read)(patient,ids);
+  expect(result.reports.map(r=>r.measurements.map(m=>m.value))).toEqual([[95.5],[101.5],[],[]]);
+  expect(result.statistics[0].count).toBe(2);
+});
+test('OCR de alta confianza entrega sugerencias, no estadísticas automáticas',async()=>{
+  const ocr=require('../dist/ocr/reader');
+  const spy=jest.spyOn(ocr,'readOcr').mockResolvedValue({
+    status:'requires_review',text:'Glucosa 110 mg/dL',pages:[{confidence:95}],incidents:[],
+  });
+  try{
+    const rows=[report(0,'Glucosa 95 mg/dL'),report(1,'imagen')];
+    const parser=jest.fn(async pdf=>pdf.toString()==='imagen'?{status:'needs_ocr',text:null}:{status:'text_ready',text:pdf.toString()});
+    const overview=createSilPatientReportOverview({query:async()=>({rows})},parser,'main',true);
+    const data=await overview(patient,ids.slice(0,2));
+    expect(data.reports[1]).toMatchObject({measurementSource:'ocr',measurements:[{value:110}]});
+    expect(data.statistics).toEqual([]);
+    expect(spy).toHaveBeenCalledTimes(1);
+  }finally{spy.mockRestore();}
+});
