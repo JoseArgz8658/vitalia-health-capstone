@@ -99,7 +99,10 @@ void main() {
     final generate = find.text('Generar informe PDF');
     await tester.ensureVisible(generate);
     await tester.tap(generate);
-    await tester.pumpAndSettle();
+    // The focused text field may animate its cursor indefinitely. Advance
+    // the dialog entrance animation explicitly, like the existing test.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     final fields = find.byType(TextFormField);
     expect(tester.widget<TextFormField>(fields.at(0)).controller!.text, 'Luis Pérez');
     expect(tester.widget<TextFormField>(fields.at(1)).controller!.text, 'AUT-SINT-2024');
