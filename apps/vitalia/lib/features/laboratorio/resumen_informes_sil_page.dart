@@ -95,7 +95,6 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
     if (_loading || _selected.isEmpty) return;
     setState(() {
       _loading = true;
-      _overview = null;
       _error = null;
     });
     try {
@@ -126,8 +125,12 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
         Navigator.pop(context);
         widget.onExpired();
       } else {
-        setState(() => _error = error.message);
+        setState(() => _error = error.status == 429
+            ? 'La lectura está ocupada. Espera un momento antes de reintentar.'
+            : error.message);
       }
+    } catch (_) {
+      if (mounted) setState(() => _error = 'No se pudo completar la lectura. Reintenta o abre el PDF original.');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -208,7 +211,9 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
         if (groups.isEmpty)
           _panel('Aún no hay mediciones para comparar', [
             const Text(
-                'Selecciona informes con dos o más valores legibles para el mismo examen.'),
+                'Se necesitan al menos dos mediciones del mismo examen, unidad y laboratorio, leídas del texto del PDF. Las sugerencias de OCR no se comparan automáticamente.'),
+            for (final report in reports)
+              Text('${report['orderNumber']}: ${_items(report, 'measurements').length} cifras ${report['measurementSource'] == 'ocr' ? 'sugeridas por OCR' : 'detectadas'}.'),
           ]),
         for (final group in groups) ...[
           _panel('${group['analyte']} · ${group['unit']}', [
@@ -293,6 +298,8 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
               const Text(
                   'No se detectó una observación claramente rotulada en la solicitud.'),
           ] else ...[
+            if (report['measurementSource'] == 'ocr')
+              const Text('Sugerencias de OCR. Coteja cada cifra con el PDF original; no se incluyen en comparaciones automáticas.'),
             if (_items(report, 'measurements').isEmpty)
               const Text(
                   'No se reconocieron cifras con su unidad. Consulta el PDF original.'),
