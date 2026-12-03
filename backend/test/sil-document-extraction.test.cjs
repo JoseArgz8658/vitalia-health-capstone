@@ -1,10 +1,10 @@
 const {createHash}=require('node:crypto');
 const {performance}=require('node:perf_hooks');
 const {readReferral}=require('../dist/sil/main-referral-identity');
-const {readDocumentMeasurements,suggestMainResults}=require('../dist/sil/main-results-preview');
+const {readDocumentMeasurements,suggestMainResults,readResultsMetadata}=require('../dist/sil/main-results-preview');
 const {createSilPatientReportOverview}=require('../dist/sil/patient-report-overview');
 const {approvedResultDigest,renderGeneratedReport}=require('../dist/sil/main-generated-report');
-const {createSilMainService}=require('../dist/sil/main-service');
+const {createSilMainService,documentIdentityIssues}=require('../dist/sil/main-service');
 const reader=require('../dist/pdf/reader');
 
 const catalog=[{code:'glicemia',name:'Glicemia'},{code:'hba1c',name:'Hemoglobina glicosilada'}];
@@ -135,3 +135,21 @@ test('OCR real de un informe escaneado conserva las cifras y admite el alias HbA
   expect(readDocumentMeasurements('HbAlc S,4 %',analytes,true)[1].suggestedValue).toBeNull();
   console.log('OCR rasterizado: 2/2 cifras sugeridas, ambas pendientes de cotejo; '+(performance.now()-start).toFixed(1)+' ms');
 },30000);
+
+test('separa el folio del PDF y la referencia de autorización',()=>{
+  const metadata=readResultsMetadata('Folio: INF-0123\nReferencia de autorización: AUT-2024-01\nAutorizado por: Laura Soto\nFecha de autorización: 01/02/2024');
+  expect(metadata).toMatchObject({reportFolio:'INF-0123',authorizationReference:'AUT-2024-01',
+    authorizedBy:'Laura Soto',authorizationDate:'2024-02-01'});
+  expect(readResultsMetadata('Folio: INF-0123').authorizationReference).toBeNull();
+  expect(readResultsMetadata('Folio de autorización: AUT-201\nReferencia de autorización: AUT-202').authorizationReference).toBeNull();
+});
+test('el RUT distinto es bloqueante en texto directo y exige cotejo en OCR',()=>{
+  const text='Paciente: María Soto\nRUT: 12.345.678-5\nFecha de nacimiento: 01/01/1990';
+  const profile={rut:'7654321-6',rutVerified:true,name:'Ana Valdés',birthDate:'1990-01-02'};
+  const direct=documentIdentityIssues(text,profile,'pdf');
+  expect(direct).toContainEqual({code:'DOCUMENT_PATIENT_MISMATCH',severity:'blocking',field:'identifier'});
+  expect(direct).toContainEqual({code:'DOCUMENT_NAME_MISMATCH',severity:'warning',field:'fullName'});
+  expect(direct).toContainEqual({code:'DOCUMENT_BIRTH_DATE_MISMATCH',severity:'warning',field:'birthDate'});
+  expect(documentIdentityIssues(text,profile,'ocr').every(issue=>issue.severity==='warning')).toBe(true);
+  expect(documentIdentityIssues(text,{...profile,rutVerified:false},'pdf').some(issue=>issue.severity==='blocking')).toBe(false);
+});

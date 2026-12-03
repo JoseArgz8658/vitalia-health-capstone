@@ -71,6 +71,9 @@ export function readResultsMetadata(text:string){
     authorizationDate:uniqueField(get(['Fecha de autorización','Fecha autorización','Fecha de autorización declarada','Fecha de validación'],30),reportedDate),
     examDate:uniqueField(get(['Fecha de examen','Fecha del examen','Fecha de toma','Fecha de muestra'],25),documentDate),
     issuingLaboratory:uniqueField(get(['Laboratorio emisor','Laboratorio','Emitido por'],150)),
+    authorizationReference:uniqueField(get(['Referencia de autorización','Referencia de autorización externa',
+      'Folio de autorización','Código de autorización','Número de autorización'],150),value=>
+      value.length>=6?value:null),
     authorizedBy:uniqueField(get(['Profesional autorizante','Autorizado por','Profesional que autorizó los resultados','Validado por','Firma profesional'],120),documentPerson),
     reportFolio:uniqueField(get(['Folio informe','Folio de informe','Folio del informe','Folio','Número de informe','N° informe'],100),documentFolio),
     method,methodAmbiguous:methods.length>0&&!method,

@@ -12,6 +12,21 @@ class AuthFailure implements Exception {
   final int? status;
 }
 
+String? _silReportFailure(String responseBody) {
+  try {
+    final code = (jsonDecode(responseBody) as Map)['error']?['code'];
+    return switch (code) {
+      'REPORT_EXISTS' => 'Esta orden ya tiene un informe.',
+      'RESULTS_NOT_APPROVED' => 'Aprueba los resultados antes de continuar.',
+      'PATIENT_PROFILE_INCOMPLETE' => 'Completa el nombre, apellido y fecha de nacimiento en la ficha del paciente.',
+      'DOCUMENT_PATIENT_MISMATCH' => 'El RUT del documento no corresponde al paciente de esta orden.',
+      _ => null,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
 class RegistrationVerificationRequired extends AuthFailure {
   const RegistrationVerificationRequired() : super('Revisa tu correo e ingresa el código de verificación.');
 }
@@ -213,6 +228,8 @@ class AuthApi {
         String? code;
         try { code = (jsonDecode(response.body) as Map)['error']?['code'] as String?; }
         catch (_) { /* conservar respuesta genérica */ }
+        final reportFailure = _silReportFailure(response.body);
+        if (reportFailure != null) throw AuthFailure(reportFailure, response.statusCode);
         if (code == 'INVALID_CODE') {
           throw AuthFailure('Código incorrecto, vencido o asociado a otra sesión.', response.statusCode);
         }
@@ -584,6 +601,8 @@ class AuthApi {
         throw const AuthFailure('La sesión terminó. Ingresa nuevamente.',401);
       }
       if(response.statusCode>=400){
+        final reportFailure = _silReportFailure(response.body);
+        if (reportFailure != null) throw AuthFailure(reportFailure, response.statusCode);
         throw AuthFailure(switch(response.statusCode){
           400=>'PDF inválido o falta información de autorización.',
           403=>'No tienes permiso para adjuntar en este laboratorio.',

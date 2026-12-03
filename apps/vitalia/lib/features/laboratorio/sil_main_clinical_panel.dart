@@ -6,6 +6,7 @@ import '../../core/tema_vitalia.dart';
 
 import '../../core/auth_api.dart';
 import 'sil_record_picker.dart';
+import 'sil_civil_date.dart';
 
 class SilMainClinicalPanel extends StatefulWidget {
   const SilMainClinicalPanel({
@@ -38,6 +39,9 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
   Map<String, dynamic>? _details;
   final _values = <String, String>{};
   final _reason = TextEditingController();
+  final _resultStep = GlobalKey();
+  final _reviewStep = GlobalKey();
+  final _generateStep = GlobalKey();
   String? _error;
   String? _previewMessage;
   final _suggestions = <String, num>{};
@@ -120,11 +124,29 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
     if (!mounted) return;
     final containers = (_details?['containers'] as List? ?? []).whereType<Map>();
     final remaining = containers.where((row) => row['barcode'] == null).length;
+    final next = switch (action) {
+      'samples' when remaining == 0 => _resultStep,
+      'results' when widget.canReview => _reviewStep,
+      'review' when body['decision'] == 'approved' => _generateStep,
+      'review' => _resultStep,
+      _ => null,
+    };
+    if (next != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final target = next.currentContext;
+        if (mounted && target != null) {
+          Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 220),
+            alignment: 0.15);
+        }
+      });
+    }
     final message = switch (action) {
       'samples' => remaining > 0
         ? 'Muestra recibida. Quedan $remaining contenedores por registrar.'
         : 'Muestras recibidas. Ahora ingresa los resultados o lee el PDF de resultados.',
-      'results' => 'Resultados guardados. Quedaron pendientes de revisión.',
+      'results' => widget.canReview
+        ? 'Resultados guardados. Continúa con la revisión.'
+        : 'Resultados guardados. Quedaron pendientes de revisión por personal habilitado.',
       'review' => body['decision'] == 'approved'
         ? 'Resultados aprobados. Ya puedes generar el informe PDF.'
         : 'Resultados devueltos. Corrige los valores y vuelve a guardarlos.',
@@ -139,23 +161,23 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
 
   Future<void> _generateReport() async {
     final orderId = _orderId!;
+    final order = widget.orders.where((row) => row['id'] == orderId).firstOrNull;
+    final approved = _details?['results'] as Map?;
+    final patient = _details?['reportPatient'] as Map?;
+    if (patient?['complete'] == false) {
+      throw const AuthFailure('Completa el nombre, apellido y fecha de nacimiento en la ficha del paciente.');
+    }
     final input = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (_) => _GenerateReportDialog(
         issuer: Map<String, dynamic>.from(_details?['reportIssuer'] as Map? ?? {}),
-        orderNumber: widget.orders.where((row) => row['id'] == orderId).firstOrNull?['orderNumber'],
+        orderNumber: order?['orderNumber'],
+        patientName: (patient?['name'] ?? order?['patientName']) as String?,
+        resultCount: (approved?['values'] as List? ?? []).length,
       ),
     );
     if (!mounted || input == null) return;
-    try {
-      await widget.api.silMainRequest('$_path/report', body: input);
-    } on AuthFailure catch (failure) {
-      if (failure.status == 409) {
-        throw const AuthFailure(
-          'No se pudo generar el informe. Comprueba que la ficha del paciente tenga nombre, apellido y fecha de nacimiento, que los resultados estén aprobados y que la orden no tenga ya un informe. Consulta el historial antes de reintentar.', 409);
-      }
-      rethrow;
-    }
+    await widget.api.silMainRequest('$_path/report', body: input);
     if (!mounted) return;
     final next = widget.onReportGenerated;
     if (next != null) {
@@ -399,8 +421,8 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
                 _details = null;
                 _previewMessage = null;
                 _suggestions.clear();
-      _documentRows.clear();
-      _documentMetadata = null;
+                _documentRows.clear();
+                _documentMetadata = null;
               });
               _run(_load);
             },
@@ -539,12 +561,13 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
                   : null,
             ),
           if (sampled || result != null) ...[
+            const SizedBox(height: 12),
             Text(switch (status) {
               'pending' => 'Resultados pendientes de revisión',
               'approved' => 'Resultados aprobados',
               'returned' => 'Resultados devueltos para corrección',
               _ => 'Ingresar resultados por analito',
-            }),
+            }, key: _resultStep, style: Theme.of(context).textTheme.titleMedium),
             if (editable && analytes.isNotEmpty) ...[
               const SizedBox(height: 8),
               OutlinedButton.icon(
@@ -562,22 +585,36 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
                 ('method', 'Método'),
               ])
                 if (metadata[key] case final String value) Text('$label · $value'),
-            for (final row in analytes)
-              TextFormField(
-                key: ValueKey('$_revision-${_key(row)}'),
-                initialValue: _values[_key(row)],
-                enabled: editable && !_busy,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                  signed: true,
+            if (editable)
+              for (final row in analytes)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10, bottom: 4),
+                  child: TextFormField(
+                    key: ValueKey('$_revision-${_key(row)}'),
+                    initialValue: _values[_key(row)],
+                    enabled: editable && !_busy,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                      signed: true,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: '${row['analyte']} (${row['unit']})',
+                      helperText: _documentRows[_key(row)],
+                      helperMaxLines: 3,
+                    ),
+                    onChanged: (value) => _values[_key(row)] = value,
+                  ),
+                )
+            else
+              for (final row in analytes)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(row['analyte'].toString()),
+                  subtitle: Text(status == 'approved' ? 'Aprobado' : 'Registrado'),
+                  trailing: Text('${(_values[_key(row)] ?? 'Sin valor').replaceAll('.', ',')} ${row['unit']}',
+                    style: Theme.of(context).textTheme.titleSmall),
                 ),
-                decoration: InputDecoration(
-                  labelText: '${row['analyte']} (${row['unit']})',
-                  helperText: _documentRows[_key(row)],
-                  helperMaxLines: 3,
-                ),
-                onChanged: (value) => _values[_key(row)] = value,
-              ),
             if (_suggestions.isNotEmpty)
               TextButton(
                 onPressed: _busy ? null : _applySuggestions,
@@ -594,6 +631,7 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
               const SizedBox(height: 12),
               if (widget.canReview)
                 FilledButton.icon(
+                  key: _generateStep,
                   onPressed: _busy ? null : () => _run(_generateReport),
                   icon: const Icon(Icons.picture_as_pdf_outlined),
                   label: const Text('Generar informe PDF'),
@@ -604,11 +642,13 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
             ],
             if (open && status == 'pending' && widget.canReview) ...[
               TextField(
+                key: _reviewStep,
                 controller: _reason,
                 enabled: !_busy,
                 maxLength: 300,
                 decoration: const InputDecoration(
                   labelText: 'Motivo de devolución',
+                  counterText: '',
                 ),
               ),
               Wrap(
@@ -644,9 +684,14 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
 }
 
 class _GenerateReportDialog extends StatefulWidget {
-  const _GenerateReportDialog({required this.issuer, required this.orderNumber});
+  const _GenerateReportDialog({
+    required this.issuer, required this.orderNumber, required this.patientName,
+    required this.resultCount,
+  });
   final Map<String, dynamic> issuer;
   final Object? orderNumber;
+  final String? patientName;
+  final int resultCount;
 
   @override
   State<_GenerateReportDialog> createState() => _GenerateReportDialogState();
@@ -662,9 +707,7 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
       '${_issuerFirstName.text.trim()} ${_issuerSurname.text.trim()}'.trim();
   final _professional = TextEditingController();
   final _reference = TextEditingController();
-  final _date = TextEditingController(
-    text: DateTime.now().toIso8601String().split('T').first,
-  );
+  final _date = TextEditingController();
   bool _authorized = false;
   bool _matched = false;
 
@@ -678,15 +721,11 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
     super.dispose();
   }
 
-  String? _validateDate(String? value) {
-    final text = value?.trim() ?? '';
-    final date = DateTime.tryParse(text);
-    if (date == null ||
-        date.toIso8601String().split('T').first != text ||
-        date.isAfter(DateTime.now())) {
-      return 'Indica una fecha válida (AAAA-MM-DD).';
-    }
-    return null;
+  String? _validateDate(String? value) =>
+      silPastCivilDate(value ?? '') == null ? 'Indica una fecha válida.' : null;
+
+  void _clearAuthorization() {
+    if (_authorized) setState(() => _authorized = false);
   }
 
   void _submit() {
@@ -696,7 +735,7 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
     Navigator.of(context).pop(<String, dynamic>{
       'authorizedProfessionalName': _professional.text.trim(),
       'authorizationReference': _reference.text.trim(),
-      'externallyAuthorizedAt': DateTime.parse(_date.text.trim()).toUtc().toIso8601String(),
+      'externallyAuthorizedAt': silPastCivilDate(_date.text)!.toIso8601String(),
       'patientMatchConfirmed': true,
       'resultsAuthorized': true,
       if (_storedIssuer == null) 'issuerIdentity': {
@@ -717,9 +756,10 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
           key: _form,
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('El PDF se construye con los valores aprobados de esta orden. La aprobación interna no sustituye la autorización profesional.'),
-              const SizedBox(height: 12),
+              if (widget.patientName case final String name) Text('Paciente: $name'),
+              Text('Resultados aprobados: ${widget.resultCount}'),
               if (widget.orderNumber != null)
                 Text('Folio automático: INF-VH-${widget.orderNumber.toString().padLeft(6, '0')}'),
               if (_storedIssuer != null)
@@ -729,14 +769,14 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
                 TextFormField(
                   controller: _issuerFirstName,
                   maxLength: 75,
-                  decoration: const InputDecoration(labelText: 'Tus nombres'),
+                  decoration: const InputDecoration(labelText: 'Tus nombres', counterText: ''),
                   onChanged: (_) => setState(() => _issuerConfirmed = false),
                   validator: (v) => (v?.trim().isEmpty ?? true) ? 'Indica tus nombres.' : null,
                 ),
                 TextFormField(
                   controller: _issuerSurname,
                   maxLength: 75,
-                  decoration: const InputDecoration(labelText: 'Tus apellidos'),
+                  decoration: const InputDecoration(labelText: 'Tus apellidos', counterText: ''),
                   onChanged: (_) => setState(() => _issuerConfirmed = false),
                   validator: (v) => (v?.trim().isEmpty ?? true) ? 'Indica tus apellidos.' : null,
                 ),
@@ -756,43 +796,48 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
                   }),
                   child: const Text('Usar mi nombre si yo autoricé los resultados'),
                 ),
-              const Text('La referencia profesional acredita la autorización clínica; es distinta del folio automático del informe.'),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _professional,
                 maxLength: 150,
-                decoration: const InputDecoration(labelText: 'Profesional que autorizó los resultados', hintText: 'Nombre que consta en la autorización'),
+                decoration: const InputDecoration(labelText: 'Profesional que autorizó los resultados', hintText: 'Nombre que consta en la autorización', counterText: ''),
+                onChanged: (_) => _clearAuthorization(),
                 validator: (v) => (v?.trim().length ?? 0) < 3 ? 'Indica el nombre del profesional.' : null,
               ),
               TextFormField(
                 controller: _reference,
                 maxLength: 150,
-                decoration: const InputDecoration(labelText: 'Referencia de autorización profesional', hintText: 'Folio del registro que acredita la autorización'),
+                decoration: const InputDecoration(labelText: 'Referencia de autorización profesional', hintText: 'Folio del registro que acredita la autorización', counterText: ''),
+                onChanged: (_) => _clearAuthorization(),
                 validator: (v) => (v?.trim().length ?? 0) < 6 ? 'Indica la referencia de autorización (mínimo 6 caracteres).' : null,
               ),
               TextFormField(
                 controller: _date,
-                decoration: const InputDecoration(labelText: 'Fecha de autorización (AAAA-MM-DD)'),
+                decoration: InputDecoration(
+                  labelText: 'Fecha de autorización (DD/MM/AAAA)',
+                  suffixIcon: IconButton(
+                    tooltip: 'Elegir fecha de autorización',
+                    onPressed: () => silPickCivilDate(
+                      context, _date, onChanged: _clearAuthorization,
+                    ),
+                    icon: const Icon(Icons.calendar_today_outlined),
+                  ),
+                ),
+                onChanged: (_) => _clearAuthorization(),
                 validator: _validateDate,
               ),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Confirmo la autorización profesional de estos resultados fuera de Vitalia.'),
+                title: const Text('Confirmo la autorización profesional.'),
                 value: _authorized,
                 onChanged: (v) => setState(() => _authorized = v ?? false),
               ),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Cotejé la identidad del paciente y los resultados de esta orden.'),
+                title: const Text('Confirmo identidad y resultados.'),
                 value: _matched,
                 onChanged: (v) => setState(() => _matched = v ?? false),
               ),
-              const Text('Si falta la ficha o autorización, completa esos datos antes de generar. La publicación exige revisar el PDF generado.'),
-              if (!_authorized || !_matched)
-                const Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: Text('Para continuar, confirma la autorización y el cotejo de identidad.'),
-                ),
             ],
           ),
         ),

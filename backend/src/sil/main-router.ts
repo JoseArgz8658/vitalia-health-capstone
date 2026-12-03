@@ -1025,7 +1025,7 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
       res.status(404).json({error:{code:'NOT_FOUND'}});return;
     }
     if(error instanceof SilMainConflict){
-      res.status(409).json({error:{code:'INVALID_STATE'}});return;
+      res.status(409).json({error:{code:error.code}});return;
     }
     if(error instanceof DocumentInputError){
       res.status(400).json({error:{code:'INVALID_REPORT'}});return;

@@ -110,6 +110,12 @@ try {
     $hmac.Dispose()
 }
 $runtime = @{ VITALIA_047_INSTANCE = $instance; VITALIA_047_PASSWORD = $password; VITALIA_047_WEB = $web; VITALIA_047_OLLAMA = $(if (Test-Path -LiteralPath $localModelMarker -PathType Leaf) { "YES" } else { "NO" }) }
+# Keep native Docker output readable in Windows PowerShell and never remove
+# services from the 048 overlay while inspecting the base Compose file.
+$runtime.COMPOSE_ANSI = 'never'
+$runtime.COMPOSE_PROGRESS = 'plain'
+$runtime.BUILDKIT_PROGRESS = 'plain'
+$runtime.COMPOSE_REMOVE_ORPHANS = '0'
 $saved = @{}
 try {
     foreach ($name in $runtime.Keys) {

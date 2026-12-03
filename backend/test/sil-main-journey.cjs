@@ -23,7 +23,10 @@ const tlsDirectory = process.env.VITALIA_JOURNEY_TLS;
 const webOrigin = tlsDirectory ? 'https://127.0.0.1:5173' : 'http://localhost:5173';
 const origin = tlsDirectory ? webOrigin : backendOrigin;
 const password = 'SoloPrueba-2026!';
-const pdf = syntheticPdf();
+const pdf = syntheticPdf([
+  'Vitalia - informe ficticio','Profesional autorizante: Profesional Ficticio',
+  'Referencia de autorizacion: AUT-OPERADOR-EDGE','Fecha de autorizacion: 2024-01-01',
+]);
 const browserRequestPdf = syntheticPdf([
   'Referencia: SOL-1004','Profesional solicitante: Persona Ficticia',
   'Fecha de solicitud: 2024-01-01','Glicemia',
@@ -396,8 +399,11 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
     await select('sil-upload-order');
     const pickReport=async ()=>{
       const choose=page.waitForEvent('filechooser');
+      const extracted=page.waitForResponse(response=>
+        response.url().endsWith('/report/preview')&&response.request().method()==='POST');
       await click(button('Elegir archivo PDF (máx. 2 MiB)'),'Elegir archivo PDF');
       await (await choose).setFiles({name:'informe-operador.pdf',mimeType:'application/pdf',buffer:pdf});
+      assert.equal((await extracted).status(),200,'La vista previa se inicia al seleccionar el PDF.');
       await button('informe-operador.pdf').waitFor({timeout:10000});
     };
     await pickReport();
@@ -450,16 +456,12 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
       await input.focus();
       const focused=input.and(page.locator(':focus'));
       await focused.waitFor({timeout:7000});
-      // Flutter activa el editor web al finalizar el cambio de foco.
+      // Leer el valor precargado cuando Flutter habilita el editor real.
       await focused.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
-      await focused.pressSequentially(value,{delay:18});
-      if(await focused.inputValue()!==value){
-        await focused.press('Control+a');
-        await focused.pressSequentially(value,{delay:18});
-      }
       assert.equal(await focused.inputValue(),value,key);
     }
     await click(button('Elegir fecha de autorización'),'Elegir fecha de autorización');
+    await page.getByText(/enero de 2024/i).first().waitFor();
     await button('Usar fecha').click();
     await confirm('El informe ya fue autorizado fuera de Vitalia');
     await confirm('Confirmé que el PDF corresponde al paciente de la orden');
@@ -474,8 +476,7 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
     const reportId=(await uploaded.json()).report.id;
     console.log('Microsoft Edge: se adjuntó el PDF desde la estación del operador.');
 
-    await page.getByRole('button',{name:/^Revisión y publicación/}).click();
-    await click(id('sil-review-order-'+order.id), 'Elegir informe pendiente '+name);
+    await page.getByText('Informe '+name+' pendiente de revisión. Descarga y revisa el PDF antes de publicarlo.',{exact:true}).waitFor();
     const publication=button('Publicar informe');
     assert.equal(await publication.count(),0,'Se exige revisar antes de publicar');
     const download=page.waitForEvent('download');
@@ -1251,12 +1252,13 @@ async function main() {
     console.log('API: muestras, resultados por analito, devolución, corrección y aprobación verificados.');
     const path=base+'/orders/'+orderId+'/report';
     const externalPDF={bytes:syntheticPdf(['Profesional autorizante: Persona Ficticia',
-      'Fecha de autorización: 2024-01-01','Folio: INF-SINT-101']),headers:{'Content-Type':'application/pdf'}};
+      'Fecha de autorización: 2024-01-01','Folio: INF-SINT-101','Referencia de autorizacion: AUT-SINT-2024']),headers:{'Content-Type':'application/pdf'}};
     await call('patient','POST',path+'/preview',403,externalPDF);
     await call('uploader','POST',otherLab+'/orders/'+orderId+'/report/preview',403,externalPDF);
     const extracted=(await (await call('uploader','POST',path+'/preview',200,externalPDF)).json()).metadata;
     assert.equal(extracted.authorizedBy,'Persona Ficticia');
     assert.equal(extracted.reportFolio,'INF-SINT-101');
+    assert.equal(extracted.authorizationReference,'AUT-SINT-2024');
     const attached=await call('uploader','POST',path,201,{bytes:pdf,headers:{
       'Content-Type':'application/pdf','X-Report-Filename':'informe-sintetico.pdf',
       'X-Report-Authorized-Professional':'Profesional Ficticio',
