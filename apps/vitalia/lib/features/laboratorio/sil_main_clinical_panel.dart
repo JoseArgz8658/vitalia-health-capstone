@@ -17,6 +17,7 @@ class SilMainClinicalPanel extends StatefulWidget {
     required this.onExpired,
     required this.onOrderChanged,
     this.initialOrderId,
+    this.onReportGenerated,
   });
 
   final AuthApi api;
@@ -26,6 +27,7 @@ class SilMainClinicalPanel extends StatefulWidget {
   final VoidCallback onExpired;
   final ValueChanged<String> onOrderChanged;
   final String? initialOrderId;
+  final ValueChanged<String>? onReportGenerated;
 
   @override
   State<SilMainClinicalPanel> createState() => _SilMainClinicalPanelState();
@@ -105,6 +107,23 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
   Future<void> _write(String action, Map<String, dynamic> body) async {
     await widget.api.silMainRequest('$_path/$action', body: body);
     await _load();
+  }
+
+  Future<void> _generateReport() async {
+    final orderId = _orderId!;
+    final input = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => const _GenerateReportDialog(),
+    );
+    if (!mounted || input == null) return;
+    await widget.api.silMainRequest('$_path/report', body: input);
+    if (!mounted) return;
+    final next = widget.onReportGenerated;
+    if (next != null) {
+      next(orderId);
+    } else {
+      await _load();
+    }
   }
 
   Future<void> _previewPdf() async {
@@ -362,6 +381,8 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
                   children: [
                     Text(
                       readOnlyWithoutRecords ? 'Consulta histórica de la orden'
+                        : open && status == 'approved' ? 'Resultados aprobados · Informe por generar'
+                        : open && sampled ? 'Orden activa · Resultados'
                         : open ? 'Orden activa · Muestras por registrar'
                         : 'Seguimiento de la orden',
                       style: const TextStyle(
@@ -372,6 +393,10 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
                       ? 'Esta orden ya tiene un informe adjunto y no registra '
                         'recepción de muestras ni resultados por analito en '
                         'Vitalia. Puedes consultar el PDF y el historial.'
+                      : open && status == 'approved'
+                        ? 'Genera el informe a partir de los resultados aprobados o adjunta un PDF autorizado externo desde Órdenes.'
+                      : open && sampled
+                        ? 'Registra y revisa los resultados de la orden.'
                       : open
                         ? 'Revisa los contenedores requeridos, registra su '
                           'recepción y continúa con los resultados.'
@@ -493,6 +518,18 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
                     : () => _run(() => _save(analytes)),
                 child: const Text('Guardar resultados para revisión'),
               ),
+            if (open && status == 'approved') ...[
+              const SizedBox(height: 12),
+              if (widget.canReview)
+                FilledButton.icon(
+                  onPressed: _busy ? null : () => _run(_generateReport),
+                  icon: const Icon(Icons.picture_as_pdf_outlined),
+                  label: const Text('Generar informe PDF'),
+                )
+              else
+                const Text('La generación requiere permiso de revisión.'),
+              const Text('Se requieren ficha del paciente y autorización profesional de los resultados. El PDF quedará pendiente de revisión, no publicado.'),
+            ],
             if (open && status == 'pending' && widget.canReview) ...[
               TextField(
                 controller: _reason,
@@ -532,4 +569,109 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
       ],
     );
   }
+}
+
+class _GenerateReportDialog extends StatefulWidget {
+  const _GenerateReportDialog();
+
+  @override
+  State<_GenerateReportDialog> createState() => _GenerateReportDialogState();
+}
+
+class _GenerateReportDialogState extends State<_GenerateReportDialog> {
+  final _form = GlobalKey<FormState>();
+  final _professional = TextEditingController();
+  final _reference = TextEditingController();
+  final _date = TextEditingController(
+    text: DateTime.now().toIso8601String().split('T').first,
+  );
+  bool _authorized = false;
+  bool _matched = false;
+
+  @override
+  void dispose() {
+    _professional.dispose();
+    _reference.dispose();
+    _date.dispose();
+    super.dispose();
+  }
+
+  String? _validateDate(String? value) {
+    final text = value?.trim() ?? '';
+    final date = DateTime.tryParse(text);
+    if (date == null ||
+        date.toIso8601String().split('T').first != text ||
+        date.isAfter(DateTime.now())) {
+      return 'Indica una fecha válida (AAAA-MM-DD).';
+    }
+    return null;
+  }
+
+  void _submit() {
+    if (!_authorized || !_matched || !_form.currentState!.validate()) return;
+    Navigator.of(context).pop(<String, dynamic>{
+      'authorizedProfessionalName': _professional.text.trim(),
+      'authorizationReference': _reference.text.trim(),
+      'externallyAuthorizedAt': DateTime.parse(_date.text.trim()).toUtc().toIso8601String(),
+      'patientMatchConfirmed': true,
+      'resultsAuthorized': true,
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Generar informe de resultados'),
+    content: SizedBox(
+      width: 500,
+      child: SingleChildScrollView(
+        child: Form(
+          key: _form,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('El PDF se construye con los valores aprobados de esta orden. La aprobación interna no sustituye la autorización profesional.'),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _professional,
+                maxLength: 150,
+                decoration: const InputDecoration(labelText: 'Profesional que autorizó los resultados'),
+                validator: (v) => (v?.trim().length ?? 0) < 3 ? 'Indica el nombre del profesional.' : null,
+              ),
+              TextFormField(
+                controller: _reference,
+                maxLength: 150,
+                decoration: const InputDecoration(labelText: 'Referencia de autorización profesional'),
+                validator: (v) => (v?.trim().length ?? 0) < 6 ? 'Indica la referencia de autorización (mínimo 6 caracteres).' : null,
+              ),
+              TextFormField(
+                controller: _date,
+                decoration: const InputDecoration(labelText: 'Fecha de autorización (AAAA-MM-DD)'),
+                validator: _validateDate,
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Confirmo la autorización profesional de estos resultados fuera de Vitalia.'),
+                value: _authorized,
+                onChanged: (v) => setState(() => _authorized = v ?? false),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Cotejé la identidad del paciente y los resultados de esta orden.'),
+                value: _matched,
+                onChanged: (v) => setState(() => _matched = v ?? false),
+              ),
+              const Text('Si falta la ficha o autorización, completa esos datos antes de generar. La publicación exige revisar el PDF generado.'),
+            ],
+          ),
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancelar')),
+      FilledButton(
+        onPressed: _authorized && _matched ? _submit : null,
+        child: const Text('Generar y enviar a revisión'),
+      ),
+    ],
+  );
 }
