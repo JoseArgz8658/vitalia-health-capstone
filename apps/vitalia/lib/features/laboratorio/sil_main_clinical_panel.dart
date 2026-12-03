@@ -200,7 +200,7 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
         final sourceValue = row['documentValue'] ?? row['qualitativeValue'];
         if (sourceValue is String) {
           _documentRows[_key(row)] = [
-            'PDF: $sourceValue',
+            'Sugerencia del PDF: $sourceValue',
             if (row['referenceInterval'] is String) "Referencia: ${row['referenceInterval']}",
           ].join(' · ');
         }

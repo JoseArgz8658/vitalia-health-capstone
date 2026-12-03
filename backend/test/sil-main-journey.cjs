@@ -364,7 +364,7 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
       name:'resultados-ficticios.pdf',mimeType:'application/pdf',buffer:samplePdf,
     });
     assert.equal((await preview).status(),200);
-    await page.getByText('Sugerencia del PDF: 91.2',{exact:true}).waitFor();
+    await page.getByText('Sugerencia del PDF: 91,2',{exact:true}).waitFor();
     await click(button('Cotejé el PDF. Completar campos vacíos'),'Completar sugerencias');
     const saved=page.waitForResponse(r=>r.url().endsWith(clinical) && r.request().method()==='POST');
     await click(button('Guardar resultados para revisión'),'Guardar resultados');
