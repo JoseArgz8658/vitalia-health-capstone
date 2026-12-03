@@ -135,8 +135,8 @@ if ($webUpdate -match "('--apply'|'--prepare'|'--replace-scenario'|'up'|'build',
     $webUpdate -notmatch 'Assert-VitaliaEvaluationResume' -or
     $webUpdate -notmatch 'versionar-web\.ps1' -or
     $webUpdate -notmatch 'sha256sum' -or
-    $webUpdate -notmatch "'stop', \$webContainer\.Id" -or
-    $webUpdate -notmatch "'start', \$webContainer\.Id") {
+    !$webUpdate.Contains('Invoke-VitaliaDocker @(''stop'', $webContainer.Id)') -or
+    !$webUpdate.Contains('Invoke-VitaliaDocker @(''start'', $webContainer.Id)')) {
     throw 'La actualización web 048 debe limitarse al contenedor web verificado.'
 }
 Write-Host '048: actualización web con versionado, sin reconstrucción del volumen.'
