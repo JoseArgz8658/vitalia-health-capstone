@@ -1208,9 +1208,12 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
           const preview=suggestMainResults(reading.text,barcodes,analytes);
           let evidenceToken:string|null=null;
           let issues:ReturnType<typeof documentIdentityIssues>=[];
-          if(preview.state==='text_ready'&&preview.metadata?.authorizedBy&&
-            preview.metadata.authorizationReference&&preview.metadata.authorizationDate&&
-            preview.items.every(item=>item.suggestedValue!==null)){
+          const identity=readReferral(reading.text,[]);
+          const patient=identity.suggestedPatient;
+          const completeMetadata=!!(preview.metadata?.authorizedBy&&preview.metadata.authorizationReference&&
+            preview.metadata.authorizationDate&&preview.items.every(item=>item.suggestedValue!==null));
+          if(preview.state==='text_ready'&&(completeMetadata||patient.identifier||patient.fullName||
+            patient.birthDate||identity.identityNeedsReview)){
             const profile=await transaction(async tx=>{
               await operator(labId,operatorId,tx);
               await requireOrderSite(tx,labId,orderId,operatorId);
@@ -1221,8 +1224,10 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
               return reportPatient(await admissionProfile(tx,order.patientId));
             });
             issues=documentIdentityIssues(reading.text,profile,'pdf');
-            if(profile?.complete&&!issues.length)evidenceToken=authorizationEvidence.issue(scope,preview,bytes);
+            if(profile?.complete&&!issues.length&&completeMetadata)evidenceToken=authorizationEvidence.issue(scope,preview,bytes);
           }
+          if(issues.some(issue=>issue.severity==='blocking'))
+            return {state:'identity_mismatch',items:[],method:'pdf',requiresReview:true,issues};
           return {...preview,method:'pdf',requiresReview:true,issues,...(evidenceToken?{evidenceToken}:{})};
         }
         if(reading.status!=='needs_ocr'||!allowRequestOcr){
