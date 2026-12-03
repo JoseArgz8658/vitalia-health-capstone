@@ -101,7 +101,7 @@ $hmac = [Security.Cryptography.HMACSHA256]::new($keyBytes)
 try {
     $instance = (Get-VitaliaHex ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($key)))).Substring(0,32)
     $password = Get-VitaliaHex ($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes('vitalia-evaluacion-047:postgres')))
-    if ($Accion -in @('Iniciar048','PrepararIA048')) {
+    if ($Accion -in @('Iniciar048','PrepararIA048','ActualizarAplicacion048')) {
         $apiPassword048 = Get-VitaliaHex ($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes('vitalia-evaluacion-047:048-api')))
         $workerPassword048 = Get-VitaliaHex ($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes('vitalia-evaluacion-047:048-worker')))
     }

@@ -100,6 +100,33 @@ $modelConfig.services.ollama.volumes[0].source='postgres_evaluacion_047'
 Expect-Rejected { Assert-VitaliaEvaluationConfiguration $modelConfig $instance }
 Write-Host 'Ollama: rechaza publicación de puertos y montaje del volumen PostgreSQL.'
 
+# Ejecuta la derivación real con una clave sintética, sin invocar Docker.
+$syntax = [System.Management.Automation.Language.Parser]::ParseInput($installer, [ref]$null, [ref]$null)
+$credentialBranch = $syntax.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.IfStatementAst] -and
+        $node.Extent.Text.Contains('vitalia-evaluacion-047:048-api') -and
+        $node.Extent.Text.Contains('vitalia-evaluacion-047:048-worker')
+}, $true)
+if (!$credentialBranch) { throw 'Falta la derivación de credenciales 048.' }
+& {
+    function Get-VitaliaHex([byte[]]$Bytes) { [BitConverter]::ToString($Bytes).Replace('-', '').ToLowerInvariant() }
+    $derive048 = [scriptblock]::Create($credentialBranch.Extent.Text)
+    $hmac = [Security.Cryptography.HMACSHA256]::new([byte[]]::new(32))
+    try {
+        foreach ($Accion in @('ActualizarAplicacion048','Iniciar048','PrepararIA048')) {
+            $apiPassword048 = $workerPassword048 = $null
+            . $derive048
+            if ($apiPassword048 -cnotmatch '^[a-f0-9]{64}$' -or
+                $workerPassword048 -cnotmatch '^[a-f0-9]{64}$' -or
+                $apiPassword048 -ceq $workerPassword048) {
+                throw "La acción $Accion requiere dos credenciales derivadas distintas."
+            }
+        }
+    } finally { $hmac.Dispose() }
+}
+Write-Host '048: actualización, inicio y preparación de IA derivan sus credenciales de API y worker.'
+
 # Las acciones candidatas nunca aplican la migración ni reconstruyen la base.
 $start048 = $installer.IndexOf("if (" + '$Accion' + " -in @('Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048','ActualizarWeb048','ActualizarAplicacion048'))")
 if ($start048 -lt 0 -or $updateStart -le $start048) { throw 'Faltan acciones de estado y arranque 048.' }
