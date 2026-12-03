@@ -3,6 +3,7 @@ export type ReportValue={examCode:string;examName:string;analyte:string;unit:str
 export type GeneratedReport={
   laboratory:string;site:string|null;address:string|null;folio:string;reportId:string;
   patientName:string;birthDate:string;rut:string|null;
+  reportFolio:string;generatedBy:string;
   authorizedProfessionalName:string;authorizationReference:string;authorizedAt:Date;
   approvedBy:string;approvedAt:Date;generatedAt:Date;values:ReportValue[];
 };
@@ -47,7 +48,8 @@ export function renderGeneratedReport(input:GeneratedReport):Buffer{
   add('Laboratorio: '+input.laboratory,true);
   if(input.site)add('Sede: '+input.site);
   if(input.address)add('Dirección: '+input.address);
-  add('Folio: '+input.folio,true);
+  add('Folio de orden: '+input.folio,true);
+  add('Folio de informe: '+input.reportFolio,true);
   add('Identificador de informe: '+input.reportId);
   add('Paciente: '+input.patientName,true);
   add('Fecha de nacimiento: '+input.birthDate);
@@ -70,6 +72,7 @@ export function renderGeneratedReport(input:GeneratedReport):Buffer{
   add('Profesional que autorizó los resultados: '+input.authorizedProfessionalName);
   add('Referencia de autorización: '+input.authorizationReference);
   add('Fecha de autorización declarada: '+date(input.authorizedAt));
+  add('Operador responsable de emisión: '+input.generatedBy);
   add('Generado: '+date(input.generatedAt));
   add('Documento generado desde registros del laboratorio. No es una firma electrónica.');
   const chunks=Array.from({length:Math.ceil(lines.length/34)},(_,i)=>lines.slice(i*34,(i+1)*34));

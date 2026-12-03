@@ -137,7 +137,10 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
     final orderId = _orderId!;
     final input = await showDialog<Map<String, dynamic>>(
       context: context,
-      builder: (_) => const _GenerateReportDialog(),
+      builder: (_) => _GenerateReportDialog(
+        issuer: Map<String, dynamic>.from(_details?['reportIssuer'] as Map? ?? {}),
+        orderNumber: widget.orders.where((row) => row['id'] == orderId).firstOrNull?['orderNumber'],
+      ),
     );
     if (!mounted || input == null) return;
     try {
@@ -617,7 +620,9 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
 }
 
 class _GenerateReportDialog extends StatefulWidget {
-  const _GenerateReportDialog();
+  const _GenerateReportDialog({required this.issuer, required this.orderNumber});
+  final Map<String, dynamic> issuer;
+  final Object? orderNumber;
 
   @override
   State<_GenerateReportDialog> createState() => _GenerateReportDialogState();
@@ -625,6 +630,12 @@ class _GenerateReportDialog extends StatefulWidget {
 
 class _GenerateReportDialogState extends State<_GenerateReportDialog> {
   final _form = GlobalKey<FormState>();
+  final _issuerFirstName = TextEditingController();
+  final _issuerSurname = TextEditingController();
+  bool _issuerConfirmed = false;
+  String? get _storedIssuer => widget.issuer['name'] as String?;
+  String get _issuerName => _storedIssuer ??
+      '${_issuerFirstName.text.trim()} ${_issuerSurname.text.trim()}'.trim();
   final _professional = TextEditingController();
   final _reference = TextEditingController();
   final _date = TextEditingController(
@@ -635,6 +646,8 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
 
   @override
   void dispose() {
+    _issuerFirstName.dispose();
+    _issuerSurname.dispose();
     _professional.dispose();
     _reference.dispose();
     _date.dispose();
@@ -653,13 +666,20 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
   }
 
   void _submit() {
-    if (!_authorized || !_matched || !_form.currentState!.validate()) return;
+    if (!_authorized || !_matched ||
+        (_storedIssuer == null && !_issuerConfirmed) ||
+        !_form.currentState!.validate()) return;
     Navigator.of(context).pop(<String, dynamic>{
       'authorizedProfessionalName': _professional.text.trim(),
       'authorizationReference': _reference.text.trim(),
       'externallyAuthorizedAt': DateTime.parse(_date.text.trim()).toUtc().toIso8601String(),
       'patientMatchConfirmed': true,
       'resultsAuthorized': true,
+      if (_storedIssuer == null) 'issuerIdentity': {
+        'firstName': _issuerFirstName.text.trim(),
+        'firstSurname': _issuerSurname.text.trim(),
+        'confirmed': true,
+      },
     });
   }
 
@@ -675,6 +695,44 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text('El PDF se construye con los valores aprobados de esta orden. La aprobación interna no sustituye la autorización profesional.'),
+              const SizedBox(height: 12),
+              if (widget.orderNumber != null)
+                Text('Folio automático: INF-VH-${widget.orderNumber.toString().padLeft(6, '0')}'),
+              if (_storedIssuer != null)
+                Text('Operador responsable de emisión: ${_storedIssuer!}')
+              else ...[
+                const Text('Registra tu nombre en esta cuenta por única vez. Se utilizará automáticamente en los próximos informes.'),
+                TextFormField(
+                  controller: _issuerFirstName,
+                  maxLength: 75,
+                  decoration: const InputDecoration(labelText: 'Tus nombres'),
+                  onChanged: (_) => setState(() => _issuerConfirmed = false),
+                  validator: (v) => (v?.trim().isEmpty ?? true) ? 'Indica tus nombres.' : null,
+                ),
+                TextFormField(
+                  controller: _issuerSurname,
+                  maxLength: 75,
+                  decoration: const InputDecoration(labelText: 'Tus apellidos'),
+                  onChanged: (_) => setState(() => _issuerConfirmed = false),
+                  validator: (v) => (v?.trim().isEmpty ?? true) ? 'Indica tus apellidos.' : null,
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Confirmo que este es mi nombre. Se guardará en mi cuenta.'),
+                  value: _issuerConfirmed,
+                  onChanged: (v) => setState(() => _issuerConfirmed = v ?? false),
+                ),
+              ],
+              const SizedBox(height: 8),
+              if (_issuerName.isNotEmpty)
+                TextButton(
+                  onPressed: () => setState(() {
+                    _professional.text = _issuerName;
+                    _authorized = false;
+                  }),
+                  child: const Text('Usar mi nombre si yo autoricé los resultados'),
+                ),
+              const Text('La referencia profesional acredita la autorización clínica; es distinta del folio automático del informe.'),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _professional,
@@ -719,7 +777,8 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
     actions: [
       TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancelar')),
       FilledButton(
-        onPressed: _authorized && _matched ? _submit : null,
+        onPressed: _authorized && _matched &&
+            (_storedIssuer != null || _issuerConfirmed) ? _submit : null,
         child: const Text('Generar y enviar a revisión'),
       ),
     ],

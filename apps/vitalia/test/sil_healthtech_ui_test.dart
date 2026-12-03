@@ -37,6 +37,7 @@ class _ApprovedClinicalApi extends AuthApi {
     }
     return {
       'status': 'registered',
+      'reportIssuer': {'name':'Operador de Prueba','email':'operador@example.invalid'},
       'containers': [{'code': 'edta', 'label': 'Tubo EDTA', 'barcode': 'LAB-1'}],
       'analytes': [{'examCode':'hba1c','analyte':'HbA1c','unit':'%'}],
       'results': {'status':resultStatus,'values': [
@@ -96,7 +97,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     final submit=find.widgetWithText(FilledButton,'Generar y enviar a revisión');
     expect(tester.widget<FilledButton>(submit).onPressed, isNull);
-    await tester.enterText(find.widgetWithText(TextFormField,'Profesional que autorizó los resultados'),'Profesional de Prueba');
+    expect(find.text('Folio automático: INF-VH-000104'), findsOneWidget);
+    expect(find.text('Operador responsable de emisión: Operador de Prueba'), findsOneWidget);
+    final useOwnName=find.text('Usar mi nombre si yo autoricé los resultados');
+    await tester.ensureVisible(useOwnName);
+    await tester.tap(useOwnName);
+    await tester.pump();
+    final professional=find.widgetWithText(TextFormField,'Profesional que autorizó los resultados');
+    expect(tester.widget<TextFormField>(professional).controller!.text,'Operador de Prueba');
     await tester.enterText(find.widgetWithText(TextFormField,'Referencia de autorización profesional'),'AUT-12345');
     for (final title in [
       'Confirmo la autorización profesional de estos resultados fuera de Vitalia.',
@@ -113,6 +121,8 @@ void main() {
     expect(api.sent.single['resultsAuthorized'], true);
     expect(api.sent.single['patientMatchConfirmed'], true);
     expect(api.sent.single['authorizationReference'], 'AUT-12345');
+    expect(api.sent.single['authorizedProfessionalName'], 'Operador de Prueba');
+    expect(api.sent.single.containsKey('issuerIdentity'), false);
     expect(api.sent.single.containsKey('values'), false);
     expect(generated,'order');
     expect(tester.takeException(),isNull);

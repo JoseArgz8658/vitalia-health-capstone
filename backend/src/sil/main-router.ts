@@ -723,6 +723,11 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
       externallyAuthorizedAt:z.iso.datetime({offset:true}),
       patientMatchConfirmed:z.literal(true),
       resultsAuthorized:z.literal(true),
+      issuerIdentity:z.object({
+        firstName:z.string().trim().min(1).max(75),
+        firstSurname:z.string().trim().min(1).max(75),
+        confirmed:z.literal(true),
+      }).strict().optional(),
     }).strict().safeParse(req.body);
     if(!data.success){res.status(400).json({error:{code:'INVALID_REPORT'}});return;}
     res.status(201).json(await main.generateReport(req.params.labId as string,
