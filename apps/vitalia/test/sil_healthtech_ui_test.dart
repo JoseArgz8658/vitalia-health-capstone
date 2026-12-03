@@ -20,7 +20,73 @@ class _ClinicalApi extends AuthApi {
   };
 }
 
+class _ApprovedClinicalApi extends AuthApi {
+  final List<Map<String, dynamic>> sent = [];
+  @override
+  Future<Map<String, dynamic>> silMainRequest(String path,
+      {Map<String, dynamic>? body}) async {
+    if (path.endsWith('/report')) {
+      sent.add(body!);
+      return {'report': {'status': 'report_attached'}};
+    }
+    return {
+      'status': 'registered',
+      'containers': [{'code': 'edta', 'label': 'Tubo EDTA', 'barcode': 'LAB-1'}],
+      'analytes': [{'examCode':'hba1c','analyte':'HbA1c','unit':'%'}],
+      'results': {'status':'approved','values': [
+        {'examCode':'hba1c','analyte':'HbA1c','numericValue':5.4},
+      ]},
+    };
+  }
+}
+
 void main() {
+  testWidgets('informe de resultados aprobados requiere confirmaciones y envía a revisión',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _ApprovedClinicalApi();
+    addTearDown(api.close);
+    String? generated;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: SingleChildScrollView(child: SilMainClinicalPanel(
+        api: api, labId: 'lab', initialOrderId: 'order',
+        orders: const [{'id':'order','orderNumber':104}],
+        canReview: true, onExpired: () {}, onOrderChanged: (_) {},
+        onReportGenerated: (id) => generated = id,
+      )),
+    )));
+    await tester.pumpAndSettle();
+    final action=find.text('Generar informe PDF');
+    await tester.ensureVisible(action);
+    await tester.tap(action);
+    // El indicador de progreso del panel permanece activo durante el diálogo.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final submit=find.widgetWithText(FilledButton,'Generar y enviar a revisión');
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    await tester.enterText(find.widgetWithText(TextFormField,'Profesional que autorizó los resultados'),'Profesional de Prueba');
+    await tester.enterText(find.widgetWithText(TextFormField,'Referencia de autorización profesional'),'AUT-12345');
+    for (final title in [
+      'Confirmo la autorización profesional de estos resultados fuera de Vitalia.',
+      'Cotejé la identidad del paciente y los resultados de esta orden.',
+    ]) {
+      final check=find.text(title);
+      await tester.ensureVisible(check);
+      await tester.tap(check);
+      await tester.pump();
+    }
+    expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(api.sent.single['resultsAuthorized'], true);
+    expect(api.sent.single['patientMatchConfirmed'], true);
+    expect(api.sent.single['authorizationReference'], 'AUT-12345');
+    expect(api.sent.single.containsKey('values'), false);
+    expect(generated,'order');
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('símbolo y foco utilizan la identidad verde y turquesa de Vitalia',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
