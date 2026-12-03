@@ -1746,9 +1746,20 @@ async function main() {
         patientId:ids.patient,examCodes:['glicemia'],siteId:northSite.id,
       }})).json()).order;
       const generatedPath=base+'/orders/'+generatedOrder.id;
-      await call('uploader','POST',generatedPath+'/clinical/samples',201,sample('fluoride'));
-      await call('uploader','POST',generatedPath+'/clinical/results',201,values);
+      const generatedSample=(await (await call('uploader','POST',generatedPath+'/clinical/samples',201,sample('fluoride'))).json()).barcode;
+      const preview=(await (await call('uploader','POST',generatedPath+'/clinical/results/preview',200,
+        resultsPdf(generatedSample,'Glucosa 91,2 mg/dL','Profesional autorizante: Profesional Sintético',
+          'Referencia de autorización: AUT-EVAL-123','Fecha de autorización: 01/01/2024'))).json());
+      assert.ok(preview.evidenceToken,'Vista previa con autorización y todas las cifras coincidentes');
+      const saved=(await (await call('uploader','POST',generatedPath+'/clinical/results',201,{json:{
+        ...values.json,evidenceToken:preview.evidenceToken,
+      }})).json());
+      assert.equal(saved.authorizationEvidenceStored,true);
       await call('uploader','POST',generatedPath+'/clinical/review',200,{json:{decision:'approved'}});
+      const detail=(await (await call('uploader','GET',generatedPath+'/clinical',200)).json());
+      assert.equal(detail.reportAuthorization.authorizedBy,'Profesional Sintético');
+      assert.equal(detail.reportAuthorization.authorizationReference,'AUT-EVAL-123');
+      assert.equal(detail.reportAuthorization.authorizationDate,'2024-01-01');
       const existingIssuer=(await db.query('SELECT 1 FROM public.vitalia_people WHERE account_id=$1',[ids.uploader])).rows.length;
       const createdReport=(await (await call('uploader','POST',generatedPath+'/clinical/report',201,{json:{
         authorizedProfessionalName:'Profesional Sintético',authorizationReference:'AUT-EVAL-123',
