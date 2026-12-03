@@ -22,6 +22,7 @@ try {
     --dart-define=VITALIA_SIL_MAIN_MODE=true `
     --dart-define=VITALIA_API_SAME_ORIGIN=true
   if ($LASTEXITCODE -ne 0) { throw 'No se pudo compilar la web del SIL principal.' }
+  & (Join-Path $PSScriptRoot 'versionar-web.ps1') -WebPath (Join-Path $raiz 'apps/vitalia/build/web')
 } finally {
   Pop-Location
 }

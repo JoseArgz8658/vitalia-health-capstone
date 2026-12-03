@@ -14,6 +14,46 @@ $env:VITALIA_047_KEY = & node -e "process.stdout.write(require('crypto').randomB
 $env:VITALIA_047_INSTANCE = & node -e "process.stdout.write(require('crypto').createHash('sha256').update(process.env.VITALIA_047_KEY).digest('hex').slice(0,32))"
 $env:VITALIA_047_PASSWORD = & node -e "process.stdout.write(require('crypto').createHmac('sha256',Buffer.from(process.env.VITALIA_047_KEY,'hex')).update('vitalia-evaluacion-047:postgres').digest('hex'))"
 $env:VITALIA_047_WEB = Join-Path $PWD 'apps/vitalia/build/web'
+$versioner = Join-Path $PSScriptRoot '../versionar-web.ps1'
+# Isolated fixtures prove that a changed build gets a different URL and that
+# repeated runs do not modify an already versioned build.
+$fixtureWeb = Join-Path $env:RUNNER_TEMP ('vitalia-version-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $fixtureWeb
+try {
+    $fixtureMain = Join-Path $fixtureWeb 'main.dart.js'
+    $fixtureBoot = Join-Path $fixtureWeb 'flutter_bootstrap.js'
+    $fixtureIndex = Join-Path $fixtureWeb 'index.html'
+    [IO.File]::WriteAllText($fixtureMain, 'first-build')
+    [IO.File]::WriteAllText($fixtureBoot, '{"mainJsPath":"main.dart.js"}')
+    [IO.File]::WriteAllText($fixtureIndex, '<script src="flutter_bootstrap.js" async></script>')
+    & $versioner -WebPath $fixtureWeb
+    $firstBoot = [IO.File]::ReadAllText($fixtureBoot)
+    $firstIndex = [IO.File]::ReadAllText($fixtureIndex)
+    if ($firstBoot -cnotmatch 'main\.dart\.js\?v=[a-f0-9]{64}' -or
+        $firstIndex -cnotmatch 'flutter_bootstrap\.js\?v=[a-f0-9]{64}') {
+        throw 'Versioned entrypoints missing.'
+    }
+    & $versioner -WebPath $fixtureWeb
+    if ([IO.File]::ReadAllText($fixtureBoot) -cne $firstBoot -or
+        [IO.File]::ReadAllText($fixtureIndex) -cne $firstIndex) {
+        throw 'Versioning is not idempotent.'
+    }
+    [IO.File]::WriteAllText($fixtureMain, 'second-build')
+    & $versioner -WebPath $fixtureWeb
+    if ([IO.File]::ReadAllText($fixtureBoot) -ceq $firstBoot -or
+        [IO.File]::ReadAllText($fixtureIndex) -ceq $firstIndex) {
+        throw 'Changed compilation reused the old entrypoint URLs.'
+    }
+} finally { Remove-Item -LiteralPath $fixtureWeb -Recurse -Force }
+& $versioner -WebPath $env:VITALIA_047_WEB
+$bootContent = [IO.File]::ReadAllText((Join-Path $env:VITALIA_047_WEB 'flutter_bootstrap.js'))
+$indexContent = [IO.File]::ReadAllText((Join-Path $env:VITALIA_047_WEB 'index.html'))
+$entryVersion = [regex]::Match($bootContent, 'main\.dart\.js\?v=([a-f0-9]{64})')
+if (!$entryVersion.Success -or !$indexContent.Contains('flutter_bootstrap.js?v=' + $entryVersion.Groups[1].Value)) {
+    throw 'Compiled web entrypoints are not consistently versioned.'
+}
+$webVersion = $entryVersion.Groups[1].Value
+
 $env:VITALIA_JOURNEY_PLAYWRIGHT = Join-Path $env:RUNNER_TEMP 'vitalia-browser/node_modules/playwright'
 $compose = @('compose','--project-name','vitalia-evaluacion-047','--env-file','deploy/evaluacion-047.env','-f','compose.evaluacion-047.yaml')
 $null = Invoke-CheckDocker @('volume','create','--label','com.docker.compose.project=vitalia','vitalia_postgres_data')
@@ -43,7 +83,7 @@ foreach ($entry in $first.inventory) {
 if (@($first.dependencies).Count -ne 0) { throw 'El escenario inicial contiene referencias externas.' }
 Invoke-CheckDocker ($compose + @('up','-d','--wait','--wait-timeout','120','api','web'))
 # Los nombres de entrada son estables aunque cambie la compilación Flutter.
-foreach ($resource in @('/', '/index.html', '/flutter_bootstrap.js', '/main.dart.js', '/favicon.png')) {
+foreach ($resource in @('/', '/index.html', "/flutter_bootstrap.js?v=$webVersion", "/main.dart.js?v=$webVersion", '/favicon.png')) {
     $headers = & curl --fail --silent --show-error --head "http://127.0.0.1:5173$resource"
     if ($LASTEXITCODE -ne 0) { throw "No se pudo consultar $resource." }
     $policy = if ($resource -eq '/favicon.png') { 'no-cache, must-revalidate' } else { 'no-store' }
