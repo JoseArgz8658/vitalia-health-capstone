@@ -1,6 +1,7 @@
 const {createHash}=require('node:crypto');
 const {renderGeneratedReport}=require('../dist/sil/main-generated-report');
 const {readPdfText}=require('../dist/pdf/reader');
+const {readDocumentMeasurements,readResultsMetadata}=require('../dist/sil/main-results-preview');
 const {createSilMainService,SilMainConflict,SilMainAccessDenied,SilMainNotFound}=require('../dist/sil/main-service');
 const date=new Date('2026-12-01T13:00:00.000Z');
 const values=[
@@ -28,6 +29,10 @@ test('PDF válido con texto extraíble, identidad, valores exactos y sin rangos 
   expect(result.text).toContain('AUT-12345');
   expect(result.text).toContain('INF-VH-000104');
   expect(result.text).toContain('Operador responsable de emisión: Operador de Prueba');
+  expect(readDocumentMeasurements(result.text,values).map(row=>row.suggestedValue)).toEqual([91.25,5.4]);
+  expect(readResultsMetadata(result.text)).toMatchObject({
+    reportFolio:'INF-VH-000104',authorizedBy:'Profesional de Prueba',authorizationDate:'2026-12-01',
+  });
 },25000);
 test('PDF multipágina conserva todos los valores',async()=>{
   const many=Array.from({length:60},(_,i)=>({...values[0],analyte:'Analito '+i,numericValue:i+0.25}));

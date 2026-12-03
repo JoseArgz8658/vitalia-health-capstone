@@ -53,6 +53,13 @@ recepción hasta publicación, así como el acceso a cifras aprobadas enlazadas 
 PDF interno. Las muestras representan casos seleccionados, por lo que no
 constituyen una estimación de precisión para otros laboratorios.
 
+En la matriz local se recuperaron 12/12 campos previstos de la derivación
+completa. El informe rasterizado recuperó 2/2 cifras, pendientes de cotejo.
+El analizador de texto omitió los seis casos de cifra ambigua o inválida. En
+el ensayo local, el OCR del informe tardó 1,56 s. La derivación escaneada tardó
+1,57 s en su primera consulta y 0,13 ms en una repetición con caché y consultas
+de base simuladas. Se trata de mediciones de una sola ejecución, no de un SLA.
+
 ## Actualizar un entorno Docker 048 existente
 
 Con Docker Desktop abierto, PostgreSQL 048 en ejecución y desde el commit

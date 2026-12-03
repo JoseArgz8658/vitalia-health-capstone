@@ -31,7 +31,12 @@ export function readDocumentMeasurements(text:string,analytes:DocumentAnalyte[],
     const unitInLabel=new RegExp(label+'[ \\t]*\\(('+unit+')\\)'+separator+'+('+decimal+')'+boundary+
       '(?:'+separator+'+('+interval+'))?'+separator+'*$','i');
     const categorical=new RegExp(label+separator+'+('+qualitative+')'+separator+'*$','i');
-    const matches=lines.filter(line=>sameName.test(line));
+    const matches=lines.filter(line=>{
+      const nameMatch=sameName.exec(line);
+      // El PDF propio y algunos informes externos imprimen un encabezado
+      // independiente con el nombre de la prestación antes de las filas.
+      return nameMatch&&line.slice(nameMatch[0].length).replace(/[\s:|;]/g,'').length>0;
+    });
     const quantities=matches.map(line=>{
       const after=withUnit.exec(line);
       const before=unitInLabel.exec(line);
@@ -61,12 +66,13 @@ export function readResultsMetadata(text:string){
   const get=documentFields(text);
   const methods=get(['Método','Método analítico','Metodología','Técnica'],120);
   const method=uniqueField(methods);
+  const reportedDate=(value:string)=>documentDate(value.replace(/^(\d{4}-\d{2}-\d{2}) (?:[01]\d|2[0-3]):[0-5]\d UTC$/,'$1'));
   return {
-    authorizationDate:uniqueField(get(['Fecha de autorización','Fecha autorización','Fecha de validación'],25),documentDate),
+    authorizationDate:uniqueField(get(['Fecha de autorización','Fecha autorización','Fecha de autorización declarada','Fecha de validación'],30),reportedDate),
     examDate:uniqueField(get(['Fecha de examen','Fecha del examen','Fecha de toma','Fecha de muestra'],25),documentDate),
     issuingLaboratory:uniqueField(get(['Laboratorio emisor','Laboratorio','Emitido por'],150)),
-    authorizedBy:uniqueField(get(['Profesional autorizante','Autorizado por','Validado por','Firma profesional'],120),documentPerson),
-    reportFolio:uniqueField(get(['Folio informe','Folio del informe','Folio','Número de informe','N° informe'],100),documentFolio),
+    authorizedBy:uniqueField(get(['Profesional autorizante','Autorizado por','Profesional que autorizó los resultados','Validado por','Firma profesional'],120),documentPerson),
+    reportFolio:uniqueField(get(['Folio informe','Folio de informe','Folio del informe','Folio','Número de informe','N° informe'],100),documentFolio),
     method,methodAmbiguous:methods.length>0&&!method,
   };
 }
