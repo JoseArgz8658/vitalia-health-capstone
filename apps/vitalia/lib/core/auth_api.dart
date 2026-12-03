@@ -17,6 +17,7 @@ String? _silReportFailure(String responseBody) {
     final code = (jsonDecode(responseBody) as Map)['error']?['code'];
     return switch (code) {
       'REPORT_EXISTS' => 'Esta orden ya tiene un informe.',
+      'ISSUER_NAME_CONFLICT' => 'No se pudo corregir el nombre de emisión. Si la identidad está verificada o tienes otros roles, solicita apoyo a administración. Si cambió recientemente, vuelve a abrir la orden.',
       'RESULTS_NOT_APPROVED' => 'Aprueba los resultados antes de continuar.',
       'PATIENT_PROFILE_INCOMPLETE' => 'Completa el nombre, apellido y fecha de nacimiento en la ficha del paciente.',
       'DOCUMENT_PATIENT_MISMATCH' => 'El RUT del documento no corresponde al paciente de esta orden.',
