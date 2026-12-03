@@ -9,6 +9,7 @@ import '../features/laboratorio/administracion_laboratorio_page.dart';
 import '../features/perfil/perfil_page.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import '../core/tema_vitalia.dart';
 import '../core/auth_api.dart';
 import '../features/acceso/acceso_page.dart';
@@ -159,6 +160,13 @@ class _VitaliaMvpAppState extends State<VitaliaMvpApp>
     title: 'Vitalia Health',
     debugShowCheckedModeBanner: false,
     theme: temaVitalia(),
+    locale: const Locale('es', 'CL'),
+    supportedLocales: const [Locale('es', 'CL')],
+    localizationsDelegates: const [
+      GlobalMaterialLocalizations.delegate,
+      GlobalWidgetsLocalizations.delegate,
+      GlobalCupertinoLocalizations.delegate,
+    ],
     initialRoute: widget.initialRoute,
     onGenerateRoute: (settings) {
       if (settings.name == '/activar-operador' && _mainSil) {

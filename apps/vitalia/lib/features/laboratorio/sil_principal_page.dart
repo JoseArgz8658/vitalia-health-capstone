@@ -4,6 +4,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../../core/auth_api.dart';
 import '../../core/tema_vitalia.dart';
+import 'sil_civil_date.dart';
 import 'sil_record_picker.dart';
 import 'sil_workspace.dart';
 import 'sil_activation_links.dart';
@@ -72,6 +73,11 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   final _requestPrescriber = TextEditingController();
   final _requestDate = TextEditingController();
   final _reportProfessional = TextEditingController();
+  Map? _externalReportMetadata;
+  List<Map> _externalReportIssues = [];
+  bool get _externalReportBlocked =>
+      _externalReportIssues.any((issue) => issue['severity'] == 'blocking');
+  String? _externalReportReading;
   final _reportReference = TextEditingController();
   final _reportDate = TextEditingController();
   _StationSection _activeSection = _StationSection.dashboard;
@@ -484,6 +490,9 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
 
   void _clearUploadDocument() {
     _pdf = null;
+    _externalReportMetadata = null;
+    _externalReportIssues = [];
+    _externalReportReading = null;
     _externallyAuthorized = false;
     _confirmedMatch = false;
     _reportReference.clear();
@@ -1194,22 +1203,31 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     });
   }
 
-  void _openReportReview(String folio) {
+  void _openReportReview(String folio, {String? orderId}) {
     if (_busy || !_canReview) return;
+    _execute(() => _loadReportReview(folio, orderId: orderId), showNotice: false);
+  }
+
+  Future<void> _loadReportReview(String folio, {String? orderId}) async {
+    final lab = _labId;
+    if (!_canReview) return;
     setState(() {
       _activeSection = _StationSection.review;
       _reviewSearch = folio;
       _reviewSearchInput.text = folio;
       _reviewSite = '';
       _setReviewSelection(null);
+      _noticeAction = null;
     });
-    _execute(() async {
-      await _loadOrders();
-      await _loadReviewPage(offset: 0);
-      if (mounted) setState(() {
-        _notice = 'Informe $folio pendiente de revisión. Descarga y revisa el PDF antes de publicarlo.';
-      });
-    }, showNotice: false);
+    await _loadOrders();
+    await _loadReviewPage(offset: 0);
+    if (!mounted || _labId != lab || !_canReview) return;
+    final review = _reviewOrders.where((order) => order['id'] == orderId).firstOrNull;
+    setState(() {
+      if (review != null) _setReviewSelection(review);
+      _notice = 'Informe $folio pendiente de revisión. Descarga y revisa el PDF antes de publicarlo.';
+    });
+    if (review != null) _focusReviewDetail();
   }
 
   Future<void> _createOrder() async {
@@ -1244,6 +1262,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _clearUploadDocument();
       _pdf = selection;
     });
+    await _execute(_previewExternalReport, showNotice: false);
   }
 
   Future<void> _pickMedicalRequest() async {
@@ -1277,8 +1296,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   void _useMedicalSuggestions(Map<String,dynamic> preview){
     _requestPrescriber.text=preview['suggestedPrescriberName'] as String? ?? '';
     final suggestedDate=preview['suggestedRequestDate'] as String?;
-    _requestDate.text=suggestedDate != null && suggestedDate.isNotEmpty
-      ? suggestedDate : _todayLocalDate();
+    _requestDate.text = silSuggestedCivilLabel(suggestedDate ?? _todayLocalDate());
     _requestExams
       ..clear()
       ..addAll((preview['suggestedExams'] as List? ?? [])
@@ -1289,7 +1307,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       ?Map<String,dynamic>.from(preview['suggestedPatient'] as Map)
       :{};
     final suggestedEmail=_requestIdentitySuggestions['email'];
-    if(_requestInviteEmail.text.trim().isEmpty&&suggestedEmail is String){
+    if(_requestInviteEmail.text.trim().isEmpty&&suggestedEmail is String&&
+       preview['identityNeedsReview']!=true&&(preview['patientMatch'] as Map?)?['status']!='conflict'){
       _requestInviteEmail.text=suggestedEmail;
     }
     _requestPreview = Map<String, dynamic>.from(preview);
@@ -1481,32 +1500,33 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     }
   }
 
-  bool _validPastDate(String raw) {
-    final value = raw.trim();
-    final date = DateTime.tryParse(value);
-    return date != null &&
-        RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value) &&
-        date.toIso8601String().substring(0, 10) == value &&
-        !date.isAfter(DateTime.now());
-  }
-
   List<String> get _requestMissingFields => [
     if (!_hasRequestDocument) 'Selecciona la derivación PDF.',
     if (!_hasRequestPatient) 'Selecciona al paciente o la orden correspondiente.',
     if (!_attachToExistingOrder && _requestExams.isEmpty) 'Selecciona al menos un examen.',
     if (_requestPrescriber.text.trim().length < 3 ||
         _requestPrescriber.text.trim().length > 150) 'Indica el nombre del profesional solicitante (3 a 150 caracteres).',
-    if (!_validPastDate(_requestDate.text)) 'Indica una fecha real de solicitud, no futura (AAAA-MM-DD).',
+    if (silPastCivilDate(_requestDate.text) == null) 'Indica una fecha válida de solicitud (DD/MM/AAAA).',
     if (!_requestIdentityChecked) 'Confirma la identidad del paciente.',
     if (!_requestHumanChecked) 'Confirma el cotejo del PDF original.',
   ];
 
+  String _reportIssueText(Map issue) => switch (issue['code']) {
+    'DOCUMENT_PATIENT_MISMATCH' => issue['severity'] == 'blocking'
+        ? 'El RUT del PDF es distinto del RUT verificado. Elige el documento correcto.'
+        : 'El OCR detectó un RUT distinto. Comprueba la identidad en el PDF original.',
+    'DOCUMENT_NAME_MISMATCH' => 'El nombre del PDF difiere de la ficha. Comprueba la identidad.',
+    'DOCUMENT_BIRTH_DATE_MISMATCH' => 'La fecha de nacimiento difiere de la ficha. Comprueba la identidad.',
+    _ => 'La identificación del PDF es ambigua. Coteja la identidad manualmente.',
+  };
+
   List<String> get _reportMissingFields => [
+    if (_externalReportBlocked) 'Selecciona un PDF con el RUT del paciente de esta orden.',
     if (_reportProfessional.text.trim().length < 3 ||
         _reportProfessional.text.trim().length > 150) 'Indica el profesional que autorizó el informe.',
     if (_reportReference.text.trim().length < 6 ||
         _reportReference.text.trim().length > 150) 'Indica el folio de autorización (6 a 150 caracteres).',
-    if (!_validPastDate(_reportDate.text)) 'Indica una fecha de autorización válida y no futura.',
+    if (silPastCivilDate(_reportDate.text) == null) 'Indica una fecha de autorización válida y no futura.',
     if (!_externallyAuthorized) 'Confirma la autorización profesional.',
     if (!_confirmedMatch) 'Confirma que el PDF corresponde al paciente.',
   ];
@@ -1541,7 +1561,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         'examCodes':_requestExams.toList(),
         if (site.siteId != null) 'siteId': site.siteId,
         'prescriberName':_requestPrescriber.text.trim(),
-        'requestDate':_requestDate.text.trim(),
+        'requestDate':silCivilIso(silPastCivilDate(_requestDate.text)!),
         'patientIdentityConfirmed':true,'humanReviewConfirmed':true,
       });
     if(!mounted)return;
@@ -1592,7 +1612,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       labId: lab, orderId: orderId, patientId: patientId, siteId: site.siteId, examCodes: _requestExams.toList(),
       fileName: file.name, bytes: await file.readAsBytes(),
       prescriberName: _requestPrescriber.text,
-      requestDate: _requestDate.text.trim(),
+      requestDate: silCivilIso(silPastCivilDate(_requestDate.text)!),
     );
     if (!mounted) return;
     final reference=(attached['request'] as Map?)?['documentReference'] as String?;
@@ -1624,21 +1644,46 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     await _loadOrders();
   }
 
-  Future<void> _selectReportDate() async {
-    final today = DateUtils.dateOnly(DateTime.now());
-    final first = DateTime(1900);
-    final entered = DateTime.tryParse(_reportDate.text.trim());
-    final date = await showDatePicker(
-      context: context,
-      initialDate: entered != null && !entered.isBefore(first) && !entered.isAfter(today)
-          ? entered : today,
-      firstDate: first,
-      lastDate: today,
-      confirmText: 'Usar fecha',
-      cancelText: 'Cancelar',
-    );
-    if (date != null && mounted) {
-      _reportDate.text = date.toIso8601String().split('T').first;
+  Future<void> _selectReportDate() => silPickCivilDate(
+    context, _reportDate,
+    onChanged: () => setState(() => _externallyAuthorized = false),
+  );
+
+  Future<void> _previewExternalReport() async {
+    final lab = _labId, order = _uploadOrderId, file = _pdf;
+    if (lab == null || order == null || file == null) return;
+    setState(() => _externalReportReading = 'Leyendo y extrayendo datos del informe…');
+    try {
+      final preview = await widget.api.silMainPreviewExternalReport(
+        labId: lab, orderId: order, fileName: file.name, bytes: await file.readAsBytes(),
+      );
+      if (!mounted || _labId != lab || _uploadOrderId != order || _pdf != file) return;
+      setState(() {
+        final metadata = preview['metadata'] as Map?;
+        _externalReportMetadata = metadata;
+        _externalReportIssues = (preview['issues'] as List? ?? []).whereType<Map>().toList();
+        _externalReportReading = metadata?.values.any((value) => value is String) == true
+            ? preview['method'] == 'ocr'
+              ? 'Sugerencias de OCR. Coteja cada dato con el PDF.'
+              : 'Datos leídos del PDF. Coteja los campos antes de confirmar.'
+            : 'No se detectaron campos inequívocos. Completa los datos desde el original.';
+        if (metadata?['authorizedBy'] case final String name when _reportProfessional.text.trim().isEmpty) {
+          _reportProfessional.text = name;
+        }
+        if (metadata?['authorizationReference'] case final String reference when _reportReference.text.trim().isEmpty) {
+          _reportReference.text = reference;
+        }
+        if (metadata?['authorizationDate'] case final String date when _reportDate.text.trim().isEmpty) {
+          _reportDate.text = silSuggestedCivilLabel(date);
+        }
+        _externallyAuthorized = false;
+        _confirmedMatch = false;
+      });
+    } catch (_) {
+      if (mounted && _labId == lab && _uploadOrderId == order && _pdf == file) {
+        setState(() => _externalReportReading = 'No se completó la lectura. Revisa el original o reintenta.');
+      }
+      rethrow;
     }
   }
 
@@ -1653,8 +1698,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     }
     final order = _uploadChoices.where((row) => row['id'] == orderId).firstOrNull;
     final folio = order == null ? null : _folio(order);
-    final date=DateTime.tryParse(_reportDate.text.trim());
-    if(date==null||date.isAfter(DateTime.now())){
+    final date = silPastCivilDate(_reportDate.text);
+    if (date == null) {
       throw const AuthFailure('Indica una fecha válida de autorización externa.');
     }
     await widget.api.silMainAttachReport(
@@ -1671,20 +1716,17 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _selectUploadOrder(null);
       _uploadOrderResults.removeWhere((order) => order['id'] == orderId);
       _notice = 'Informe adjuntado correctamente. Quedó pendiente de revisión; aún no está publicado.';
-      if (_canReview && folio != null) {
-        _noticeAction = (label: 'Continuar a revisión y publicación', run: () {
-          if (mounted && _labId == lab) _openReportReview(folio);
-        });
-      } else if (!_canReview) {
+      if (!_canReview) {
         _notice = 'Informe adjuntado correctamente. Un operador con permiso de revisión debe continuar.';
       }
     });
-    await _loadOrders();
-    if (mounted && lab == _labId && _uploadSearchLoaded) {
-      await _searchUploadOrders(offset: _uploadOffset);
-    }
-    if (mounted && lab == _labId && _activeSection == _StationSection.review && _canReview) {
-      await _loadReviewPage(offset: 0);
+    if (_canReview && folio != null) {
+      await _loadReportReview(folio, orderId: orderId);
+    } else {
+      await _loadOrders();
+      if (mounted && lab == _labId && _uploadSearchLoaded) {
+        await _searchUploadOrders(offset: _uploadOffset);
+      }
     }
   }
 
@@ -1708,6 +1750,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
        !_reviewPdfDownloaded||!_reviewConfirmed){
       throw const AuthFailure('Selecciona el informe y confirma la revisión del informe.');
     }
+    final selected = _reviewSelectedOrder;
+    final title = selected == null ? 'Informe publicado.' : 'Informe ${_folio(selected)} publicado.';
     final response=await widget.api.silMainRequest(
       '/labs/$lab/orders/$orderId/report/publish',
       body:{'operatorReviewConfirmed':true},
@@ -1719,10 +1763,10 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _reviewPdfDownloaded=false;
     });
     final message = switch (response['notification']) {
-      'pending' => 'Informe publicado. Aviso de correo en cola; consulta el estado en el historial de la orden.',
-      'accepted' => 'Informe publicado. El servidor de correo aceptó el aviso.',
-      'failed' => 'Informe publicado. No se pudo confirmar el envío del aviso.',
-      _ => 'Informe publicado en el portal del paciente.',
+      'pending' => '$title Aviso de correo en cola.',
+      'accepted' => '$title El servidor de correo aceptó el aviso.',
+      'failed' => '$title No se pudo confirmar el envío del aviso.',
+      _ => '$title Disponible en el portal del paciente.',
     };
     if (mounted && _labId == lab) {
       setState(() => _notice = message);
@@ -3081,6 +3125,10 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       ('Sexo (opcional)', _requestIdentitySuggestions['sex']),
       ('Profesional solicitante', preview?['suggestedPrescriberName']),
       ('Fecha de solicitud', preview?['suggestedRequestDate']),
+      ('Folio del documento', preview?['suggestedDocumentReference']),
+      ('Institución de origen', preview?['suggestedOrigin']),
+      ('Motivo', preview?['suggestedReason']),
+      ('Observaciones', preview?['suggestedObservations']),
     ];
     bool present(Object? value) => value is String && value.trim().isNotEmpty;
     final missing = fields.where((field) => !present(field.$2))
@@ -3117,6 +3165,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
             ]),
             const SizedBox(height: 6),
             if (readable) ...[
+              Text(missing.isEmpty && exams.isNotEmpty
+                  ? 'Datos identificados' : 'Documento procesado parcialmente'),
               Text(exams.length == 1 ? '1 examen identificado.' :
                 '${exams.length} exámenes identificados.'),
               if (exams.isNotEmpty) Text(exams.join(' · ')),
@@ -3130,6 +3180,10 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                 if (!present(preview?['suggestedRequestDate']))
                   const Text('La fecha de hoy es una sugerencia, no un dato del PDF.'),
               ],
+              if (preview?['method'] == 'ocr')
+                const Text('Texto obtenido por OCR. Verifica cifras y datos de identidad.'),
+              if (preview?['identityNeedsReview'] == true)
+                const Text('Hay identificadores inválidos o contradictorios. Comprueba el original.'),
               if (exams.isEmpty)
                 const Text('Selecciona las prestaciones manualmente.'),
               const SizedBox(height: 6),
@@ -3138,6 +3192,44 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
               Text(_requestPreviewNotice!),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _referralPatientCandidate() {
+    final match = _requestPreview?['patientMatch'];
+    if (match is! Map) return const SizedBox.shrink();
+    if (match['status'] == 'conflict') {
+      return const Text(
+        'Los identificadores del PDF no concuerdan. Verifica la identidad y busca al paciente manualmente.',
+      );
+    }
+    final patient = match['patient'];
+    if (patient is! Map || patient['id'] is! String || patient['email'] is! String) {
+      return const SizedBox.shrink();
+    }
+    final via = switch (match['via']) {
+      'verified_rut' => 'RUT verificado',
+      'verified_email' => 'correo verificado',
+      _ => 'correo de la cuenta',
+    };
+    return Card(
+      child: ListTile(
+        leading: const Icon(Icons.person_search_outlined),
+        title: Text('Paciente sugerido · ${patient['name']}'),
+        subtitle: Text('Coincidencia por $via. Comprueba la identidad contra el PDF.'),
+        onTap: _busy || _requestPatient.text == patient['id'] ? null : () {
+          setState(() {
+            _requestPatient.text = patient['id'] as String;
+            _requestInviteEmail.text = patient['email'] as String;
+            _requestIdentityChecked = false;
+            _requestHumanChecked = false;
+            _requestPatientStatus = 'Paciente seleccionado. Falta confirmar el cotejo.';
+          });
+        },
+        trailing: _requestPatient.text == patient['id']
+            ? const Icon(Icons.check)
+            : const Icon(Icons.chevron_right),
       ),
     );
   }
@@ -3472,6 +3564,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           'Comprueba a quién pertenece la solicitud.',
           Icons.badge_outlined,
           [
+            if (!_attachToExistingOrder) _referralPatientCandidate(),
             if (_attachToExistingOrder)
               DropdownButtonFormField<String>(
                 initialValue: _requestOrderId,
@@ -3579,7 +3672,10 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                 OutlinedButton.icon(
                   onPressed: _busy ? null : () => _openAdmissionProfile(
                     {'id': _requestPatient.text},
-                    referral: Map<String, dynamic>.from(_requestIdentitySuggestions),
+                    referral: _requestPreview?['identityNeedsReview'] == true ||
+                            (_requestPreview?['patientMatch'] as Map?)?['status'] == 'conflict'
+                        ? null
+                        : Map<String, dynamic>.from(_requestIdentitySuggestions),
                   ),
                   icon: const Icon(Icons.badge_outlined),
                   label: const Text('Completar ficha del paciente'),
@@ -3629,12 +3725,29 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
               const Text(
                 'Identificador administrativo: Vitalia lo asigna automáticamente al registrar la solicitud.',
               ),
+              for (final (label, key) in const [
+                ('Folio en PDF', 'suggestedDocumentReference'),
+                ('Otro documento de identidad', 'suggestedOtherIdentifier'),
+                ('Institución de origen', 'suggestedOrigin'),
+                ('Motivo de derivación', 'suggestedReason'),
+                ('Observaciones', 'suggestedObservations'),
+              ])
+                if (_requestPreview?[key] case final String value)
+                  ListTile(dense: true, title: Text(label), subtitle: SelectableText(value)),
               const SizedBox(height: 8),
               _field(_requestPrescriber, 'Profesional solicitante',
                 hint: 'Nombre indicado en la derivación',
                 onChanged: (_) => setState(() => _requestHumanChecked = false)),
-              _field(_requestDate, 'Fecha de solicitud médica (AAAA-MM-DD)',
+              _field(_requestDate, 'Fecha de solicitud médica (DD/MM/AAAA)',
                 onChanged: (_) => setState(() => _requestHumanChecked = false)),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : () => silPickCivilDate(
+                  context, _requestDate,
+                  onChanged: () => setState(() => _requestHumanChecked = false),
+                ),
+                icon: const Icon(Icons.calendar_today_outlined),
+                label: const Text('Elegir fecha de solicitud'),
+              ),
               const Text(
                 'Fecha sugerida desde el PDF o, si falta, la de hoy. Coteja siempre con la orden médica.',
                 style: TextStyle(
@@ -3824,6 +3937,29 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       ],
       if (_uploadOrderId != null && _pdf != null) ...[
         const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : () => _execute(_previewExternalReport, showNotice: false),
+          icon: const Icon(Icons.document_scanner_outlined),
+          label: const Text('Extraer datos del informe'),
+        ),
+        if (_externalReportReading case final String status)
+          Semantics(liveRegion: true, child: Text(status)),
+        for (final issue in _externalReportIssues)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              "${issue['severity'] == 'blocking' ? 'Bloqueante' : 'Verificar'} · ${_reportIssueText(issue)}",
+              style: TextStyle(color: issue['severity'] == 'blocking'
+                  ? Theme.of(context).colorScheme.error : null),
+            ),
+          ),
+        if (_externalReportMetadata case final Map metadata)
+          for (final (key, label) in const [
+            ('reportFolio', 'Folio del PDF'), ('issuingLaboratory', 'Laboratorio indicado'),
+            ('examDate', 'Fecha del examen'),
+          ])
+            if (metadata[key] case final String value) Text('$label · $value'),
+
         _field(
           _reportProfessional,
           'Profesional que autorizó el PDF',
@@ -3838,7 +3974,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           onChanged: (_) => setState(() => _externallyAuthorized = false),
           identifier: 'sil-report-reference',
         ),
-        _field(_reportDate, 'Fecha de autorización (AAAA-MM-DD)',
+        _field(_reportDate, 'Fecha de autorización (DD/MM/AAAA)',
           onChanged: (_) => setState(() => _externallyAuthorized = false)),
         OutlinedButton.icon(
           onPressed: _busy ? null : _selectReportDate,
@@ -3891,6 +4027,10 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _error = null;
       _notice = null;
     });
+    _focusReviewDetail();
+  }
+
+  void _focusReviewDetail() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final detail = _reviewDetailKey.currentContext;
@@ -4767,7 +4907,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
               canReview: _canReview,
               onReportGenerated: (id) {
                 final order = _workflowOrders.firstWhere((row) => row['id'] == id);
-                _openReportReview(_folio(order));
+                _openReportReview(_folio(order), orderId: id);
               },
               onExpired: widget.onExpired,
             ),
@@ -4988,19 +5128,21 @@ class _AdmissionProfileDialogState extends State<_AdmissionProfileDialog> {
     final accountEmail = (widget.initial['email'] as String?)?.trim().toLowerCase();
     _referralMismatch = suggestedEmail != null && suggestedEmail.isNotEmpty &&
         suggestedEmail != accountEmail;
-    // Sugerencias solo para una ficha nueva. Nunca sobrescribir una existente.
-    // El operador debe cotejar el documento y confirmar antes de guardar.
-    if (referral != null && _profile == null && !_referralMismatch) {
+    // Completar campos vacíos. El cotejo y la auditoría se mantienen en el servidor.
+    if (referral != null && !_referralMismatch) {
       for (final (key, source) in [
         ('birthDate', 'birthDate'), ('rut', 'identifier'), ('phone', 'phone'),
       ]) {
         final value = referral[source];
-        if (value is String) _fields[key]!.text = value;
+        if (value is String && _fields[key]!.text.isEmpty &&
+            (key == 'phone' || _profile?['rutVerified'] != true)) {
+          _fields[key]!.text = value;
+        }
       }
       final fullName = (referral['fullName'] as String?)?.trim() ?? '';
       final parts = fullName.split(RegExp(r'\s+'));
       // No adivinar la separación de nombres compuestos o apellidos.
-      if (parts.length == 2) {
+      if (_profile == null && parts.length == 2) {
         _fields['firstName']!.text = parts.first;
         _fields['firstSurname']!.text = parts.last;
       }

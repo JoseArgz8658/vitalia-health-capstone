@@ -308,6 +308,7 @@ void main() {
     expect(submit, findsNothing);
     await _selectSavedReferral(tester);
     expect(find.text('Documento procesado'), findsOneWidget);
+    expect(find.text('Documento procesado parcialmente'), findsOneWidget);
     expect(find.text('1 examen identificado.'), findsOneWidget);
     expect(find.text('3 de 6 datos identificatorios encontrados.'), findsOneWidget);
     expect(find.text('Datos identificatorios sugeridos por el PDF'), findsOneWidget);
@@ -327,8 +328,8 @@ void main() {
       reason: 'Antes de invitar debe cotejarse la identidad.');
     await _findSavedReferralPatient(tester);
     expect(find.text('Referencia de solicitud'), findsNothing);
-    final date = find.widgetWithText(TextField, 'Fecha de solicitud médica (AAAA-MM-DD)');
-    expect(tester.widget<TextField>(date).controller!.text, '2024-01-01');
+    final date = find.widgetWithText(TextField, 'Fecha de solicitud médica (DD/MM/AAAA)');
+    expect(tester.widget<TextField>(date).controller!.text, '01/01/2024');
     expect(tester.widget<FilledButton>(submit).onPressed, isNull,
       reason: 'La cuenta está activa, pero aún falta cotejar el PDF.');
     expect(api.pendingCompletions, isEmpty);
@@ -375,7 +376,7 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(tester.widget<FilledButton>(submit).onPressed, isNull);
-    expect(find.textContaining('Indica una fecha real de solicitud'), findsOneWidget);
+    expect(find.textContaining('Indica una fecha válida de solicitud'), findsOneWidget);
     expect(api.pendingCompletions, isEmpty);
     await tester.ensureVisible(date);
     await tester.enterText(date, '2024-01-01');
@@ -482,8 +483,8 @@ void main() {
     await _selectSavedReferral(tester);
     await _findSavedReferralPatient(tester);
     final date=find.byWidgetPredicate((widget)=>widget is TextField &&
-      widget.decoration?.labelText=='Fecha de solicitud médica (AAAA-MM-DD)');
-    final today=DateTime.now().toIso8601String().substring(0,10);
+      widget.decoration?.labelText=='Fecha de solicitud médica (DD/MM/AAAA)');
+    final today=DateTime.now().toIso8601String().substring(0,10).split('-').reversed.join('/');
     expect(tester.widget<TextField>(date).controller!.text,today);
     expect(find.text('Referencia de solicitud'),findsNothing);
     expect(find.textContaining('Vitalia lo asigna automáticamente'),findsOneWidget);

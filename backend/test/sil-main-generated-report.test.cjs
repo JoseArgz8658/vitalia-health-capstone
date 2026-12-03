@@ -1,6 +1,7 @@
 const {createHash}=require('node:crypto');
 const {renderGeneratedReport}=require('../dist/sil/main-generated-report');
 const {readPdfText}=require('../dist/pdf/reader');
+const {readDocumentMeasurements,readResultsMetadata}=require('../dist/sil/main-results-preview');
 const {createSilMainService,SilMainConflict,SilMainAccessDenied,SilMainNotFound}=require('../dist/sil/main-service');
 const date=new Date('2026-12-01T13:00:00.000Z');
 const values=[
@@ -28,6 +29,10 @@ test('PDF válido con texto extraíble, identidad, valores exactos y sin rangos 
   expect(result.text).toContain('AUT-12345');
   expect(result.text).toContain('INF-VH-000104');
   expect(result.text).toContain('Operador responsable de emisión: Operador de Prueba');
+  expect(readDocumentMeasurements(result.text,values).map(row=>row.suggestedValue)).toEqual([91.25,5.4]);
+  expect(readResultsMetadata(result.text)).toMatchObject({
+    reportFolio:'INF-VH-000104',authorizedBy:'Profesional de Prueba',authorizationDate:'2026-12-01',
+  });
 },25000);
 test('PDF multipágina conserva todos los valores',async()=>{
   const many=Array.from({length:60},(_,i)=>({...values[0],analyte:'Analito '+i,numericValue:i+0.25}));
@@ -57,6 +62,12 @@ function mockDb({approved=true,permission=true,site=true,profile=true,status='re
     if(sql.includes('SELECT a.email,NULLIF(concat_ws')) {
       expect(args).toEqual(['operator']);
       return {rows:[{email:'operator@example.invalid',name:storedIssuer}]};
+    }
+    if(sql.includes('UPDATE public.vitalia_people p')) {
+      expect(args[0]).toBe('operator');
+      if(args[1]!==storedIssuer)return {rows:[],rowCount:0};
+      storedIssuer=args[2]+' '+args[3];
+      return {rows:[{id:'issuer'}],rowCount:1};
     }
     if(sql.includes('INSERT INTO public.vitalia_people')) {
       expect(args[1]).toBe('operator');
@@ -129,4 +140,27 @@ test('no genera si falta identidad del emisor ni sobrescribe un nombre existente
     expect(tx.query.mock.calls.some(([sql])=>sql.includes('INSERT INTO public.vitalia_sil_main_reports'))).toBe(false);
     expect(tx.query.mock.calls.some(([sql])=>sql.includes('INSERT INTO public.vitalia_people'))).toBe(false);
   }
+});
+
+test('corrige explícitamente el nombre propio y conserva la autorización profesional separada',async()=>{
+  const {sil,tx}=mockDb();
+  await sil.generateReport('lab','order','operator',{...input,issuerIdentity:{
+    firstName:'Laura',firstSurname:'Soto',confirmed:true,previousName:metadata.generatedBy,
+  }});
+  const change=tx.query.mock.calls.find(([sql])=>sql.includes('UPDATE public.vitalia_people p'));
+  expect(change[0]).toContain("verification_status='verified'");
+  expect(change[0]).toContain("role_code<>'operador_laboratorio'");
+  const inserted=tx.query.mock.calls.find(([sql])=>sql.includes('INSERT INTO public.vitalia_sil_main_reports'));
+  const pdf=await readPdfText(inserted[1][5]);
+  expect(pdf.text).toContain('Operador responsable de emisión: Laura Soto');
+  expect(pdf.text).toContain('Profesional que autorizó los resultados: Profesional de Prueba');
+  const audit=tx.query.mock.calls.find(([sql])=>sql.includes('INSERT INTO public.vitalia_sil_main_audit'));
+  expect(JSON.parse(audit[1][5])).toMatchObject({issuerIdentityCorrected:true});
+},25000);
+test('rechaza corrección obsoleta del nombre',async()=>{
+  const {sil,tx}=mockDb();
+  await expect(sil.generateReport('lab','order','operator',{...input,issuerIdentity:{
+    firstName:'Laura',firstSurname:'Soto',confirmed:true,previousName:'Nombre anterior',
+  }})).rejects.toMatchObject({code:'ISSUER_NAME_CONFLICT'});
+  expect(tx.query.mock.calls.some(([sql])=>sql.includes('UPDATE public.vitalia_people p'))).toBe(false);
 });

@@ -701,10 +701,10 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
   router.post(clinicalPath+'/results',staff,labPath,clinicalOperator,async(req,res)=>{
     const data=z.object({values:z.array(z.object({
       examCode,analyte:z.string().trim().min(1).max(100),numericValue:z.number().min(-1e9).max(1e9),
-    }).strict()).min(1).max(100)}).strict().safeParse(req.body);
+    }).strict()).min(1).max(100),evidenceToken:z.uuid().optional()}).strict().safeParse(req.body);
     if(!data.success){res.status(400).json({error:{code:'INVALID_RESULTS'}});return;}
     res.status(201).json(await main.recordAnalytes(req.params.labId as string,
-      req.params.orderId as string,res.locals.account.id,data.data.values));
+      req.params.orderId as string,res.locals.account.id,data.data.values,data.data.evidenceToken));
   });
   router.post(clinicalPath+'/review',staff,labPath,clinicalOperator,async(req,res)=>{
     const data=z.discriminatedUnion('decision',[
@@ -727,6 +727,7 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
         firstName:z.string().trim().min(1).max(75),
         firstSurname:z.string().trim().min(1).max(75),
         confirmed:z.literal(true),
+        previousName:z.string().min(1).max(303).optional(),
       }).strict().optional(),
     }).strict().safeParse(req.body);
     if(!data.success){res.status(400).json({error:{code:'INVALID_REPORT'}});return;}
@@ -821,6 +822,18 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
         "attachment; filename*=UTF-8''"+encodeURIComponent(file.fileName));
       res.set('Content-Length',String(file.bytes.length));
       res.send(file.bytes);
+    });
+
+  router.post('/labs/:labId/orders/:orderId/report/preview',staff,labPath,
+    express.raw({type:'application/pdf',limit:'2mb'}),async(req,res)=>{
+      if(res.locals.account.role!=='operador_laboratorio'){
+        res.status(403).json({error:{code:'FORBIDDEN'}});return;
+      }
+      if(!uuid.safeParse(req.params.orderId).success||!Buffer.isBuffer(req.body)){
+        res.status(400).json({error:{code:'INVALID_REPORT'}});return;
+      }
+      res.json(await main.previewExternalReport(req.params.labId as string,
+        req.params.orderId as string,res.locals.account.id,req.body));
     });
 
   router.post('/labs/:labId/orders/:orderId/report',staff,labPath,
@@ -1013,7 +1026,7 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
       res.status(404).json({error:{code:'NOT_FOUND'}});return;
     }
     if(error instanceof SilMainConflict){
-      res.status(409).json({error:{code:'INVALID_STATE'}});return;
+      res.status(409).json({error:{code:error.code}});return;
     }
     if(error instanceof DocumentInputError){
       res.status(400).json({error:{code:'INVALID_REPORT'}});return;

@@ -5,49 +5,48 @@ import {readPdfText} from '../pdf/reader';
 import {readOcr} from '../ocr/reader';
 import {SilEducationBusy,SilEducationNotFound} from './patient-education';
 import {normalize} from '../exam-assistant/contract';
+import {approvedResultDigest,type ReportValue} from './main-generated-report';
+import {readDocumentMeasurements,readResultsMetadata} from './main-results-preview';
 import {educationalEvidence} from '../exam-assistant/knowledge';
 
 type Analyte={examCode:string;analyte:string;unit:string};
 type PublishedRow={
   id:string;orderNumber:string;laboratory:string;authorizedAt:Date;
   pdf:Buffer;sha:string;requestPdf:Buffer|null;requestSha:string|null;
-  reference:string|null;analytes:Analyte[];
+  reference:string|null;analytes:Analyte[];labId?:string;
+  generatedReportSha?:string|null;approvedResultSha?:string|null;approvedValues?:unknown;
 };
 
-const escape=(text:string)=>text.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 const printable=(text:string)=>text.replace(/[\u0000-\u001f\u007f\p{Cf}]/gu,' ').trim();
-const synonyms:Record<string,string[]>={
-  glucosa:['glicemia','glucemia','glucosa en sangre'],
-  hba1c:['hemoglobina glicosilada','hemoglobina glucosilada','hemoglobina glicosilada (hba1c)'],
-};
+function explanation(item:Analyte){
+  return educationalEvidence({examen:item.analyte,fecha:null,
+    resultados:[{nombre:item.analyte,valor:null,unidad:null,rango_referencia:null}],
+  })[0]?.purpose??null;
+}
+type Measurement=Analyte&{value:number;explanation:string|null;documentValue?:string|null;referenceInterval?:string|null};
+type QualitativeMeasurement=Analyte&{value:string};
+function readMeasurements(items:ReturnType<typeof readDocumentMeasurements>):Measurement[]{
+  return items.flatMap(item=>item.suggestedValue===null?[]:[{
+    examCode:item.examCode,analyte:item.analyte,unit:item.unit,value:item.suggestedValue,
+    documentValue:item.documentValue,referenceInterval:item.referenceInterval,explanation:explanation(item),
+  }]);
+}
 
-function readMeasurements(text:string,analytes:Analyte[]){
-  const lines=text.split(/\r?\n/).map(line=>normalize(line).replace(/[^\S\r\n]/g,' ').replace(/−/g,'-').trim());
-  return analytes.flatMap(item=>{
-    const analyte=normalize(item.analyte);
-    const labels=[analyte,...(synonyms[analyte]??[])].map(escape).join('|');
-    const unit=escape(normalize(item.unit)).replace(/\//g,'\\s*/\\s*');
-    // Requiere que analito, valor y unidad sean columnas contiguas de la misma fila.
-    const number='([+-]?\\d{1,9}(?:[.,]\\d{1,4})?)';
-    const boundary='(?=$|[ \\t|;])';
-    const patterns=[
-      new RegExp('^(?:'+labels+')[ \\t:|;]+'+number+'[ \\t|;]*'+unit+boundary),
-      // Algunas tablas imprimen la unidad junto al nombre del analito.
-      new RegExp('^(?:'+labels+')[ \\t]*\\('+unit+'\\)[ \\t:|;]+'+number+boundary),
-    ];
-    const values=new Set(lines.flatMap(line=>{
-      const match=patterns.map(pattern=>pattern.exec(line)).find(Boolean);
-      // No inferir si un separador de miles puede confundirse con decimales.
-      return match&&!/^[+-]?[1-9]\d{0,2}[.,]\d{3}$/.test(match[1])
-        ?[Number(match[1].replace(',','.'))]:[];
-    }));
-    if(values.size!==1)return [];
-    const evidence=educationalEvidence({
-      examen:item.analyte,fecha:null,
-      resultados:[{nombre:item.analyte,valor:null,unidad:null,rango_referencia:null}],
-    });
-    return [{...item,value:[...values][0],explanation:evidence[0]?.purpose??null}];
-  });
+function approvedMeasurements(row:PublishedRow):Measurement[]|null{
+  if(!row.generatedReportSha||row.generatedReportSha!==row.sha||!row.approvedResultSha||
+    !Array.isArray(row.approvedValues)||!row.approvedValues.length)return null;
+  const accepted:Pick<ReportValue,'examCode'|'analyte'|'unit'|'numericValue'>[]=[];
+  const seen=new Set<string>();
+  for(const value of row.approvedValues){
+    const expected=row.analytes.find(item=>value&&item.examCode===value.examCode&&item.analyte===value.analyte&&item.unit===value.unit);
+    if(!expected||typeof value.numericValue!=='number'||!Number.isFinite(value.numericValue))return null;
+    const key=JSON.stringify([expected.examCode,expected.analyte]);
+    if(seen.has(key))return null;
+    seen.add(key);
+    accepted.push({...expected,numericValue:value.numericValue});
+  }
+  if(accepted.length!==row.analytes.length||approvedResultDigest(accepted)!==row.approvedResultSha)return null;
+  return accepted.map(({numericValue,...item})=>({...item,value:numericValue,explanation:explanation(item)}));
 }
 
 export function readSilReferralObservation(text:string):string|null{
@@ -70,8 +69,10 @@ function explainReferralObservation(observation:string|null):string|null{
 }
 
 type ReadReport = {
-  measurements:ReturnType<typeof readMeasurements>;
-  measurementSource:'pdf'|'ocr'|'unavailable';
+  measurements:Measurement[];
+  qualitativeMeasurements:QualitativeMeasurement[];
+  measurementSource:'pdf'|'ocr'|'approved_results'|'unavailable';
+  metadata:ReturnType<typeof readResultsMetadata>;
   observation:string|null;
 };
 export function createSilPatientReportOverview(db:Pick<Pool,'query'>,read=readPdfText,
@@ -92,13 +93,17 @@ export function createSilPatientReportOverview(db:Pick<Pool,'query'>,read=readPd
     }catch{return '';}
   }
   const cacheKey=(patientId:string,row:PublishedRow)=>JSON.stringify([
-    patientId,row.id,row.sha,row.requestSha,row.analytes,
+    patientId,row.id,row.sha,row.requestSha,row.analytes,row.generatedReportSha,row.approvedResultSha,
+    row.approvedResultSha?row.approvedValues:null,
     // No reutilizar resultados si el documento actual no coincide con la huella.
     valid(row.pdf,row.sha),valid(row.requestPdf,row.requestSha),
   ]);
   async function readOne(row:PublishedRow):Promise<ReadReport>{
     let text='',measurementSource:ReadReport['measurementSource']='unavailable';
-    if(valid(row.pdf,row.sha)){
+    const documentVerified=valid(row.pdf,row.sha);
+    const structured=documentVerified?approvedMeasurements(row):null;
+    if(structured)measurementSource='approved_results';
+    else if(documentVerified&&!row.approvedResultSha){
       try{
         const result=await read(row.pdf);
         if(result.status==='text_ready'&&result.text){
@@ -113,13 +118,19 @@ export function createSilPatientReportOverview(db:Pick<Pool,'query'>,read=readPd
         }
       }catch{ /* no entregar cifras no comprobables */ }
     }
-    return {measurements:readMeasurements(text,row.analytes),measurementSource,
+    const parsed=structured?[]:readDocumentMeasurements(text,row.analytes,measurementSource==='ocr');
+    const qualitativeMeasurements=parsed.flatMap(item=>item.qualitativeValue===null?[]:[{
+      examCode:item.examCode,analyte:item.analyte,unit:item.unit,value:item.qualitativeValue,
+    }]);
+    return {measurements:structured??readMeasurements(parsed),qualitativeMeasurements,measurementSource,metadata:readResultsMetadata(text),
       observation:readSilReferralObservation(await textFrom(row.requestPdf,row.requestSha))};
   }
   return async(patientId:string,reportIds:string[])=>{
       const sql=source==='main'
         ? `SELECT r.id,'VH-' || lpad(o.order_number::text,6,'0') AS "orderNumber",
              r.issuing_laboratory AS laboratory,r.externally_authorized_at AS "authorizedAt",
+             r.lab_id AS "labId",origin.details->>'reportSha' AS "generatedReportSha",
+             origin.details->>'approvedResultSha' AS "approvedResultSha",approved.values_json AS "approvedValues",
              r.pdf_data AS pdf,r.pdf_sha256 AS sha,
              m.pdf_data AS "requestPdf",m.pdf_sha256 AS "requestSha",
              m.document_reference AS reference,
@@ -135,6 +146,15 @@ export function createSilPatientReportOverview(db:Pick<Pool,'query'>,read=readPd
            JOIN public.vitalia_sil_main_patients p
              ON p.lab_id=r.lab_id AND p.patient_id=r.patient_id AND p.active
            JOIN public.vitalia_sil_main_laboratories l ON l.id=r.lab_id AND l.active
+           LEFT JOIN LATERAL (
+             SELECT a.details FROM public.vitalia_sil_main_audit a
+             WHERE a.lab_id=r.lab_id AND a.order_id=r.order_id AND a.action='report_attached'
+               AND a.details->>'reportId'=r.id::text AND a.details->>'source'='generated_from_approved_results'
+             ORDER BY a.created_at DESC,a.id DESC LIMIT 1
+           ) origin ON true
+           LEFT JOIN public.vitalia_sil_main_result_sets approved
+             ON approved.order_id=o.id AND approved.lab_id=o.lab_id AND approved.status='approved'
+               AND origin.details ? 'approvedResultSha'
            LEFT JOIN public.vitalia_sil_main_medical_requests m
              ON m.order_id=o.id AND m.lab_id=r.lab_id
              AND m.patient_id=r.patient_id AND m.human_review_confirmed
@@ -193,25 +213,28 @@ export function createSilPatientReportOverview(db:Pick<Pool,'query'>,read=readPd
       }
       const reports=[];
       const groups=new Map<string,{
-        analyte:string;unit:string;laboratory:string;
+        analyte:string;unit:string;laboratory:string;issuingLaboratory:string|null;method:string|null;source:string;
         measurements:{orderNumber:string;authorizedAt:Date;value:number}[];
       }>();
       const seen=new Set<string>();
       for(let i=0;i<found.rows.length;i++){
         const row=found.rows[i];
-        const {measurements,observation,measurementSource}=documents[i];
+        const {measurements,qualitativeMeasurements,observation,measurementSource,metadata}=documents[i];
         reports.push({id:row.id,orderNumber:row.orderNumber,laboratory:row.laboratory,
-          authorizedAt:row.authorizedAt,measurements,measurementSource,observation,
+          authorizedAt:row.authorizedAt,measurements,qualitativeMeasurements,measurementSource,metadata,observation,
           observationExplanation:explainReferralObservation(observation),reference:row.reference});
         // Las sugerencias OCR no son cifras verificadas; no entran al cálculo.
-        if(measurementSource!=='pdf')continue;
+        if(!['pdf','approved_results'].includes(measurementSource)||metadata.methodAmbiguous)continue;
         for(const item of measurements){
-          const key=JSON.stringify([row.laboratory,item.examCode,item.analyte,item.unit]);
+          const key=JSON.stringify([row.labId??row.laboratory,row.laboratory,
+            normalize(metadata.issuingLaboratory??''),item.examCode,item.analyte,item.unit,
+            normalize(metadata.method??''),measurementSource]);
           const dedup=JSON.stringify([key,row.sha]);
           if(seen.has(dedup))continue;
           seen.add(dedup);
           const group=groups.get(key)??{analyte:item.analyte,unit:item.unit,
-            laboratory:row.laboratory,measurements:[]};
+            laboratory:row.laboratory,issuingLaboratory:metadata.issuingLaboratory,
+            method:metadata.method,source:measurementSource,measurements:[]};
           group.measurements.push({orderNumber:row.orderNumber,authorizedAt:row.authorizedAt,value:item.value});
           groups.set(key,group);
         }

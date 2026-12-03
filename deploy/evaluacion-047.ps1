@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Preflight','Preparar','ActualizarAplicacion','Iniciar','PrepararIA','Verificar','Credenciales','PersonalizarCredenciales','Documentos','Detener','ReemplazarEscenario','Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048','ActualizarWeb048')]
+    [ValidateSet('Preflight','Preparar','ActualizarAplicacion','Iniciar','PrepararIA','Verificar','Credenciales','PersonalizarCredenciales','Documentos','Detener','ReemplazarEscenario','Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048','ActualizarWeb048','ActualizarAplicacion048')]
     [string]$Accion = 'Preflight',
     [string]$FlutterCommand = 'flutter',
     [string]$CorreoAdministrador,
@@ -101,7 +101,7 @@ $hmac = [Security.Cryptography.HMACSHA256]::new($keyBytes)
 try {
     $instance = (Get-VitaliaHex ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($key)))).Substring(0,32)
     $password = Get-VitaliaHex ($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes('vitalia-evaluacion-047:postgres')))
-    if ($Accion -in @('Iniciar048','PrepararIA048')) {
+    if ($Accion -in @('Iniciar048','PrepararIA048','ActualizarAplicacion048')) {
         $apiPassword048 = Get-VitaliaHex ($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes('vitalia-evaluacion-047:048-api')))
         $workerPassword048 = Get-VitaliaHex ($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes('vitalia-evaluacion-047:048-worker')))
     }
@@ -110,6 +110,12 @@ try {
     $hmac.Dispose()
 }
 $runtime = @{ VITALIA_047_INSTANCE = $instance; VITALIA_047_PASSWORD = $password; VITALIA_047_WEB = $web; VITALIA_047_OLLAMA = $(if (Test-Path -LiteralPath $localModelMarker -PathType Leaf) { "YES" } else { "NO" }) }
+# Keep native Docker output readable in Windows PowerShell and never remove
+# services from the 048 overlay while inspecting the base Compose file.
+$runtime.COMPOSE_ANSI = 'never'
+$runtime.COMPOSE_PROGRESS = 'plain'
+$runtime.BUILDKIT_PROGRESS = 'plain'
+$runtime.COMPOSE_REMOVE_ORPHANS = '0'
 $saved = @{}
 try {
     foreach ($name in $runtime.Keys) {
@@ -155,7 +161,7 @@ try {
     $listening = @(Get-NetTCPConnection -State Listen -LocalPort 5173 -ErrorAction SilentlyContinue).Count -gt 0
     Assert-VitaliaEvaluationPort $listening $ownedWeb
 
-    if ($Accion -in @('Preflight','Preparar','ActualizarAplicacion','ReemplazarEscenario','ActualizarWeb048')) {
+    if ($Accion -in @('Preflight','Preparar','ActualizarAplicacion','ReemplazarEscenario','ActualizarWeb048','ActualizarAplicacion048')) {
         # En Windows, Get-Command flutter puede devolver flutter.bat y flutter
         # (script Unix). Seleccionar un único ejecutable, preferentemente .bat.
         $flutterCandidates = @(Get-Command $FlutterCommand -CommandType Application -ErrorAction SilentlyContinue)
@@ -209,7 +215,7 @@ try {
         Write-Host "PDF ficticios disponibles en: $directory"
     }
 
-    if ($Accion -in @('Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048','ActualizarWeb048')) {
+    if ($Accion -in @('Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048','ActualizarWeb048','ActualizarAplicacion048')) {
         if (!$hasVolume -or !$hasKey) { throw 'No existe una instalación identificada de Vitalia.' }
         if ($Accion -eq 'Iniciar048') {
             Assert-VitaliaEvaluationResume $hasVolume $web
@@ -240,7 +246,8 @@ try {
         if ($status048.schema -ne 48 -or !$status048.verified -or $status048.changed) {
             throw 'Esta acción requiere una migración 048 ya aplicada y verificada. No se migró la base.'
         }
-        if ($Accion -eq 'ActualizarWeb048') {
+        $updateWeb048 = {
+            param([scriptblock]$BeforeCopy)
             Assert-VitaliaEvaluationResume $hasVolume $web
             $webContainers = @($existing | Where-Object {
                 $_.Config.Labels.'com.docker.compose.service' -ceq 'web'
@@ -258,10 +265,11 @@ try {
                 if ($LASTEXITCODE -ne 0) { throw 'Flutter web build failed.' }
                 & (Join-Path $PSScriptRoot 'versionar-web.ps1') -WebPath $built
             } finally { Pop-Location }
+            if ($BeforeCopy) { & $BeforeCopy }
             if ($webContainer.State.Running) {
                 Invoke-VitaliaDocker @('stop', $webContainer.Id)
             }
-            # No rebuild of API, no Compose recreation, no changes to DB or SMTP.
+            # Copiar los recursos al contenedor verificado. PostgreSQL queda fuera de la acción.
             # If copying fails, leave web stopped; rerun this action after fixing it.
             Copy-Item -Path (Join-Path $built '*') -Destination $web -Recurse -Force
             Invoke-VitaliaDocker @('start', $webContainer.Id)
@@ -274,7 +282,10 @@ try {
                     throw "Web container does not serve the expected resource: $resource"
                 }
             }
-            Write-Host 'Vitalia 048 web updated with versioned resources.'
+            Write-Host 'Vitalia 048 actualizada. Ejecuta Verificar048 para comprobar los accesos.'
+        }
+        if ($Accion -eq 'ActualizarWeb048') {
+            & $updateWeb048
             return
         }
         if ($Accion -eq 'Documentos048') {
@@ -348,6 +359,14 @@ try {
             $config048.services.api.environment.VITALIA_SIL_PREADMISSION -cne 'YES' -or
             $config048.services.api.environment.VITALIA_SIL_PUBLICATION_OUTBOX -cne 'YES') {
             throw 'Configuración restringida 048 incorrecta.'
+        }
+        if ($Accion -eq 'ActualizarAplicacion048') {
+            & $updateWeb048 {
+                Invoke-VitaliaDocker ($runtime048 + @('build','api'))
+                Invoke-VitaliaDocker ($runtime048 + @('up','-d','--no-deps','--no-build','--pull','never',
+                    '--wait','--wait-timeout','120','api','publication-worker'))
+            }
+            return
         }
         if ($Accion -eq 'PrepararIA048') {
             Assert-VitaliaEvaluationResume $hasVolume $web

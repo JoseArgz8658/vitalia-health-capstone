@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Presenta exclusivamente valores leídos del PDF autorizado por el backend.
+/// Presenta los valores autorizados devueltos por el backend.
 /// No clasifica resultados ni infiere valores faltantes.
 class SilPatientReportValues extends StatelessWidget {
   const SilPatientReportValues({super.key, required this.overview});
@@ -45,6 +45,8 @@ class SilPatientReportValues extends StatelessWidget {
                 (item['value'] as num).isFinite).toList()
             : <Map>[];
 
+        final qualitative = (report?['qualitativeMeasurements'] as List? ?? []).whereType<Map>();
+
         return Container(
           width: double.infinity,
           padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 600 ? 12 : 16),
@@ -69,7 +71,7 @@ class SilPatientReportValues extends StatelessWidget {
               const SizedBox(height: 10),
               if (snapshot.hasError || report == null)
                 const Text('No fue posible consultar los datos de este informe. Puedes revisar el PDF publicado.')
-              else if (measurements.isEmpty)
+              else if (measurements.isEmpty && qualitative.isEmpty)
                 const Text('No se pudieron identificar cifras y unidades con suficiente certeza en el PDF. Revisa el documento original.')
               else
                 LayoutBuilder(
@@ -100,10 +102,13 @@ class SilPatientReportValues extends StatelessWidget {
                                         style: theme.textTheme.bodyMedium),
                                     const SizedBox(height: 2),
                                     Text(
-                                      (item['value'] as num).toString().replaceAll('.', ',') +
+                                      (item['documentValue'] as String? ??
+                                          (item['value'] as num).toString().replaceAll('.', ',')) +
                                           ' ' + (item['unit'] as String),
                                       style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
                                     ),
+                                    if (item['referenceInterval'] case final String reference)
+                                      Text('Referencia del documento: $reference'),
                                   ],
                                 ),
                               ),
@@ -113,11 +118,19 @@ class SilPatientReportValues extends StatelessWidget {
                     );
                   },
                 ),
+              for (final item in qualitative)
+                ListTile(
+                  dense: true,
+                  title: Text(item['analyte'].toString()),
+                  subtitle: Text(item['value'].toString()),
+                ),
               const SizedBox(height: 10),
               Text(
-                report?['measurementSource'] == 'ocr'
-                    ? 'Sugerencias de OCR: coteja cada cifra con el PDF original. No se incluyen en comparaciones automáticas.'
-                    : 'Datos extraídos del PDF. Confírmalos en el original. Esta vista no entrega diagnósticos ni clasifica resultados.',
+                switch (report?['measurementSource']) {
+                  'approved_results' => 'Resultados aprobados de Vitalia, verificados con el PDF publicado.',
+                  'ocr' => 'Sugerencias de OCR: coteja cada cifra con el PDF original. No se incluyen en comparaciones automáticas.',
+                  _ => 'Datos extraídos del PDF. Confírmalos en el original. Esta vista no entrega diagnósticos ni clasifica resultados.',
+                },
                 style: theme.textTheme.bodySmall,
               ),
             ],
