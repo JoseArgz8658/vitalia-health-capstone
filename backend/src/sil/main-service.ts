@@ -136,6 +136,19 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
     if(!result.rows.length)throw new SilMainNotFound();
     return result.rows[0].email;
   }
+  // Identidad de emisión derivada de la cuenta autenticada, nunca del correo
+  // interpretado como un nombre. No otorga credenciales clínicas.
+  async function reportIssuer(tx:PoolClient,accountId:string){
+    const row=(await tx.query<{email:string;name:string|null}>(`
+      SELECT a.email,NULLIF(concat_ws(' ',p.first_name,p.additional_names,
+        p.first_surname,p.second_surname),'') AS name
+      FROM public.vitalia_accounts a
+      LEFT JOIN public.vitalia_people p ON p.account_id=a.id
+      WHERE a.id=$1`,[accountId])).rows[0];
+    if(!row)throw new SilMainAccessDenied();
+    return row;
+  }
+
   async function admissionProfile(tx:PoolClient,patientId:string){
     const row=(await tx.query<{
       id:string;revision:string;firstName:string;additionalNames:string|null;
@@ -1035,7 +1048,10 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
               n.next_attempt_at AS "nextAttemptAt" FROM public.vitalia_sil_main_publication_notices n
               JOIN public.vitalia_sil_main_reports r ON r.id=n.report_id
               WHERE r.lab_id=$1 AND r.order_id=$2`,[labId,orderId])).rows[0]??null : null;
+        const issuer=status==='registered'&&result.rows[0]?.status==='approved'
+          ? await reportIssuer(tx,operatorId):null;
         return {status,containers,analytes,results:result.rows[0]??null,
+          ...(issuer?{reportIssuer:issuer}:{}),
           hasMedicalRequest:request.rows[0].present,
           ...(allowPublicationOutbox?{publicationNotice:notice}:{})};
       });
@@ -1697,6 +1713,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
     async generateReport(labId:string,orderId:string,operatorId:string,input:{
       authorizedProfessionalName:string;authorizationReference:string;
       externallyAuthorizedAt:string;patientMatchConfirmed:true;resultsAuthorized:true;
+      issuerIdentity?:{firstName:string;firstSurname:string;confirmed:true};
     }){
       const date=new Date(input.externallyAuthorizedAt);
       if(!input.patientMatchConfirmed||!input.resultsAuthorized||
@@ -1755,11 +1772,33 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
         if(!profile?.firstName||!profile.firstSurname||!profile.birthDate)throw new SilMainConflict();
         const patientName=[profile.firstName,profile.additionalNames,profile.firstSurname,profile.secondSurname]
           .filter(Boolean).join(' ');
+        let issuer=await reportIssuer(tx,operatorId);
+        let issuerIdentityRegistered=false;
+        if(!issuer.name){
+          const identity=input.issuerIdentity;
+          if(!identity?.confirmed||
+            !identity.firstName.trim()||identity.firstName.trim().length>75||
+            !identity.firstSurname.trim()||identity.firstSurname.trim().length>75)
+            throw new SilMainConflict();
+          // Únicamente crear una identidad personal ausente para la propia cuenta.
+          // No modificar una ficha existente, ni crear un perfil profesional.
+          const inserted=await tx.query(`INSERT INTO public.vitalia_people
+            (id,account_id,first_name,first_surname)
+            VALUES($1,$2,$3,$4) ON CONFLICT(account_id) DO NOTHING`,
+            [randomUUID(),operatorId,identity.firstName.trim(),identity.firstSurname.trim()]);
+          issuerIdentityRegistered=inserted.rowCount===1;
+          issuer=await reportIssuer(tx,operatorId);
+        }else if(input.issuerIdentity){
+          throw new SilMainConflict();
+        }
+        if(!issuer.name)throw new SilMainConflict();
         const id=randomUUID(),folio='VH-'+row.orderNumber.padStart(6,'0');
+        const reportFolio='INF-'+folio;
         let bytes:Buffer;
         try{
           bytes=renderGeneratedReport({
             laboratory:row.displayName,site:row.site,address:row.address,folio,reportId:id,
+            reportFolio,generatedBy:issuer.name,
             patientName,birthDate:profile.birthDate,rut:profile.rutVerified?profile.rut:null,
             authorizedProfessionalName:input.authorizedProfessionalName.trim(),
             authorizationReference:input.authorizationReference.trim(),authorizedAt:date,
@@ -1780,8 +1819,9 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
         await tx.query(`UPDATE public.vitalia_sil_main_orders
           SET status='report_attached' WHERE id=$1 AND lab_id=$2`,[orderId,labId]);
         await audit(tx,labId,operatorId,'report_attached',orderId,
-          {reportId:id,source:'generated_from_approved_results',resultCount:values.length});
-        return {report:{id,orderId,status:'report_attached'}};
+          {reportId:id,reportFolio,source:'generated_from_approved_results',
+            resultCount:values.length,issuerIdentityRegistered});
+        return {report:{id,orderId,folio:reportFolio,status:'report_attached'}};
       });
     },
 
