@@ -1787,6 +1787,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
             VALUES($1,$2,$3,$4) ON CONFLICT(account_id) DO NOTHING`,
             [randomUUID(),operatorId,identity.firstName.trim(),identity.firstSurname.trim()]);
           issuerIdentityRegistered=inserted.rowCount===1;
+          if(!issuerIdentityRegistered)throw new SilMainConflict();
           issuer=await reportIssuer(tx,operatorId);
         }else if(input.issuerIdentity){
           throw new SilMainConflict();
