@@ -12,6 +12,7 @@ export const preadmissionInput=admissionProfileInput.omit({revision:true});
 type Preadmission=z.infer<typeof preadmissionInput>;
 type AdmissionReason='initial_admission'|'document_review'|'identity_rectification';
 import {suggestMainResults} from './main-results-preview';
+import {renderGeneratedReport,type ReportValue} from './main-generated-report';
 import {suggestMedicalRequestFields} from './medical-request-intake';
 import {suggestReferralIdentity} from './main-referral-identity';
 import {identifyDocument} from '../documents/file-validation';
@@ -1686,6 +1687,100 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
            SET status='report_attached' WHERE id=$1 AND lab_id=$2`,
           [orderId,labId]);
         await audit(tx,labId,operatorId,'report_attached',orderId,{reportId:id});
+        return {report:{id,orderId,status:'report_attached'}};
+      });
+    },
+
+    // La aprobación interna del registro numérico no es una autorización clínica.
+    // Exigir una autorización profesional declarada, igual que para un PDF externo.
+    // El PDF y la transición a report_attached se persisten juntos; no se publica aquí.
+    async generateReport(labId:string,orderId:string,operatorId:string,input:{
+      authorizedProfessionalName:string;authorizationReference:string;
+      externallyAuthorizedAt:string;patientMatchConfirmed:true;resultsAuthorized:true;
+    }){
+      const date=new Date(input.externallyAuthorizedAt);
+      if(!input.patientMatchConfirmed||!input.resultsAuthorized||
+        !Number.isFinite(date.getTime())||date.getTime()>Date.now()||
+        input.authorizedProfessionalName.trim().length<3||
+        input.authorizationReference.trim().length<6)throw new SilMainConflict();
+      return transaction(async tx=>{
+        await operator(labId,operatorId,tx,true);
+        await requireOrderSite(tx,labId,orderId,operatorId);
+        const row=(await tx.query<{
+          patientId:string;status:string;displayName:string;orderNumber:string;
+          site:string|null;address:string|null;
+        }>(`SELECT o.patient_id AS "patientId",o.status,
+              l.display_name AS "displayName",o.order_number::text AS "orderNumber",
+              s.name AS site,s.address
+            FROM public.vitalia_sil_main_orders o
+            JOIN public.vitalia_sil_main_laboratories l ON l.id=o.lab_id
+            LEFT JOIN public.vitalia_sil_main_sites s ON s.lab_id=o.lab_id AND s.id=o.site_id
+            WHERE o.id=$1 AND o.lab_id=$2 FOR UPDATE OF o`,[orderId,labId])).rows[0];
+        if(!row)throw new SilMainNotFound();
+        if(row.status!=='registered')throw new SilMainConflict();
+        const stored=(await tx.query<{values:unknown}>(`
+          SELECT values_json AS values FROM public.vitalia_sil_main_result_sets
+          WHERE order_id=$1 AND lab_id=$2 AND status='approved'`,[orderId,labId])).rows[0];
+        if(!stored||!Array.isArray(stored.values)||!stored.values.length)throw new SilMainConflict();
+        const expected=await analytesFor(tx,orderId);
+        const catalog=(await tx.query<{code:string;name:string}>(`
+          SELECT c.code,c.name FROM public.vitalia_sil_main_order_exams e
+          JOIN public.vitalia_sil_exam_catalog c ON c.code=e.exam_code
+          WHERE e.order_id=$1`,[orderId])).rows;
+        const byExam=new Map(catalog.map(e=>[e.code,e.name]));
+        const keys=new Set<string>();
+        const values:ReportValue[]=[];
+        for(const v of stored.values){
+          if(!v||typeof v.examCode!=='string'||typeof v.analyte!=='string'||
+            typeof v.unit!=='string'||typeof v.numericValue!=='number'||
+            !Number.isFinite(v.numericValue))throw new SilMainConflict();
+          const key=v.examCode+'|'+v.analyte;
+          const examName=byExam.get(v.examCode);
+          if(!examName||keys.has(key)||!expected.some(e=>e.examCode===v.examCode&&
+            e.analyte===v.analyte&&e.unit===v.unit))throw new SilMainConflict();
+          keys.add(key);
+          values.push({examCode:v.examCode,examName,analyte:v.analyte,unit:v.unit,numericValue:v.numericValue});
+        }
+        if(expected.length!==values.length)throw new SilMainConflict();
+        const reviewed=(await tx.query<{actor:string;approvedAt:Date}>(`
+          SELECT a.created_at AS "approvedAt",u.email AS actor
+          FROM public.vitalia_sil_main_audit a JOIN public.vitalia_accounts u ON u.id=a.actor_id
+          WHERE a.lab_id=$1 AND a.order_id=$2 AND a.action='results_approved'
+          ORDER BY a.created_at DESC,a.id DESC LIMIT 1`,[labId,orderId])).rows[0];
+        if(!reviewed)throw new SilMainConflict();
+        await admissionPatient(tx,labId,operatorId,row.patientId);
+        await tx.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',
+          ['vitalia-profile',row.patientId]);
+        const profile=await admissionProfile(tx,row.patientId);
+        if(!profile?.firstName||!profile.firstSurname||!profile.birthDate)throw new SilMainConflict();
+        const patientName=[profile.firstName,profile.additionalNames,profile.firstSurname,profile.secondSurname]
+          .filter(Boolean).join(' ');
+        const id=randomUUID(),folio='VH-'+row.orderNumber.padStart(6,'0');
+        let bytes:Buffer;
+        try{
+          bytes=renderGeneratedReport({
+            laboratory:row.displayName,site:row.site,address:row.address,folio,reportId:id,
+            patientName,birthDate:profile.birthDate,rut:profile.rutVerified?profile.rut:null,
+            authorizedProfessionalName:input.authorizedProfessionalName.trim(),
+            authorizationReference:input.authorizationReference.trim(),authorizedAt:date,
+            approvedBy:reviewed.actor,approvedAt:reviewed.approvedAt,generatedAt:new Date(),values,
+          });
+          identifyDocument(bytes,'application/pdf','informe-'+folio+'.pdf');
+        }catch{throw new SilMainConflict();}
+        if(bytes.length<8||bytes.length>2*1024*1024)throw new SilMainConflict();
+        await tx.query(`
+          INSERT INTO public.vitalia_sil_main_reports
+           (id,order_id,lab_id,patient_id,file_name,pdf_data,pdf_sha256,
+            issuing_laboratory,external_authorization_ref,authorized_professional_name,
+            externally_authorized_at,patient_match_confirmed,attached_by)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true,$12)`,
+          [id,orderId,labId,row.patientId,'informe-'+folio+'.pdf',
+           bytes,createHash('sha256').update(bytes).digest('hex'),row.displayName,
+           input.authorizationReference.trim(),input.authorizedProfessionalName.trim(),date,operatorId]);
+        await tx.query(`UPDATE public.vitalia_sil_main_orders
+          SET status='report_attached' WHERE id=$1 AND lab_id=$2`,[orderId,labId]);
+        await audit(tx,labId,operatorId,'report_attached',orderId,
+          {reportId:id,source:'generated_from_approved_results',resultCount:values.length});
         return {report:{id,orderId,status:'report_attached'}};
       });
     },
