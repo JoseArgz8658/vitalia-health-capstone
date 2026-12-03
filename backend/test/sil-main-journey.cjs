@@ -389,6 +389,9 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
     console.log('Microsoft Edge: el operador consultó el evento real de la orden.');
     await click(button('Órdenes'),'Órdenes');
     assert.equal(await id('sil-upload-order').count(),0);
+    assert.equal(await page.getByText('Cargar informe para revisión',{exact:true}).count(),0);
+    await click(page.getByRole('button',{name:/^Revisión y publicación/}),'Revisión y publicación');
+    assert.equal(await id('sil-upload-order').count(),0);
     await click(page.getByText('Cargar informe para revisión',{exact:true}), 'Cargar informe para revisión');
     await select('sil-upload-order');
     const pickReport=async ()=>{
@@ -471,7 +474,7 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
     const reportId=(await uploaded.json()).report.id;
     console.log('Microsoft Edge: se adjuntó el PDF desde la estación del operador.');
 
-    await page.getByRole('button',{name:/^Revisión interna/}).click();
+    await page.getByRole('button',{name:/^Revisión y publicación/}).click();
     await click(id('sil-review-order-'+order.id), 'Elegir informe pendiente '+name);
     const publication=button('Publicar informe');
     assert.equal(await publication.count(),0,'Se exige revisar antes de publicar');
