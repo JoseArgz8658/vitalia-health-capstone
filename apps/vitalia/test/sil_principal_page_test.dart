@@ -667,7 +667,12 @@ void main() {
     await tester.ensureVisible(reports);
     await tester.tap(reports);
     await tester.pumpAndSettle();
-    expect(find.text('Cargar informe para revisión'), findsOneWidget);
+    final upload = find.text('Cargar informe para revisión');
+    expect(upload, findsOneWidget);
+    await tester.ensureVisible(upload);
+    await tester.tap(upload);
+    await tester.pumpAndSettle();
+    expect(find.text('Buscar órdenes disponibles'), findsOneWidget);
     expect(find.text('Informes pendientes'), findsNothing);
     expect(find.text('Publicar informe'), findsNothing);
     expect(tester.takeException(),isNull);
