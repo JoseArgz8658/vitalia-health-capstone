@@ -213,7 +213,7 @@ export function createSilPatientReportOverview(db:Pick<Pool,'query'>,read=readPd
       }
       const reports=[];
       const groups=new Map<string,{
-        analyte:string;unit:string;laboratory:string;method:string|null;source:string;
+        analyte:string;unit:string;laboratory:string;issuingLaboratory:string|null;method:string|null;source:string;
         measurements:{orderNumber:string;authorizedAt:Date;value:number}[];
       }>();
       const seen=new Set<string>();
@@ -226,12 +226,15 @@ export function createSilPatientReportOverview(db:Pick<Pool,'query'>,read=readPd
         // Las sugerencias OCR no son cifras verificadas; no entran al cálculo.
         if(!['pdf','approved_results'].includes(measurementSource)||metadata.methodAmbiguous)continue;
         for(const item of measurements){
-          const key=JSON.stringify([row.labId??row.laboratory,row.laboratory,item.examCode,item.analyte,item.unit,normalize(metadata.method??''),measurementSource]);
+          const key=JSON.stringify([row.labId??row.laboratory,row.laboratory,
+            normalize(metadata.issuingLaboratory??''),item.examCode,item.analyte,item.unit,
+            normalize(metadata.method??''),measurementSource]);
           const dedup=JSON.stringify([key,row.sha]);
           if(seen.has(dedup))continue;
           seen.add(dedup);
           const group=groups.get(key)??{analyte:item.analyte,unit:item.unit,
-            laboratory:row.laboratory,method:metadata.method,source:measurementSource,measurements:[]};
+            laboratory:row.laboratory,issuingLaboratory:metadata.issuingLaboratory,
+            method:metadata.method,source:measurementSource,measurements:[]};
           group.measurements.push({orderNumber:row.orderNumber,authorizedAt:row.authorizedAt,value:item.value});
           groups.set(key,group);
         }

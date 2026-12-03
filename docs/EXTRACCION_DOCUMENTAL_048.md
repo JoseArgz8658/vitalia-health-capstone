@@ -28,8 +28,8 @@ generada por Vitalia se volvía a leer como si proviniera de un tercero.
    del PDF y la huella canónica del conjunto aprobado. El portal comprueba la
    pertenencia, la publicación y ambas huellas antes de usar las cifras
    estructuradas. Un informe interno anterior a este cambio se lee desde el PDF.
-6. La comparación separa laboratorio, examen, analito, unidad, método declarado
-   y procedencia. Si ningún documento indica método, la interfaz explicita esa
+6. La comparación separa laboratorio de publicación, emisor declarado en el
+   PDF, examen, analito, unidad, método y procedencia. Si ningún documento indica método, la interfaz explicita esa
    limitación. Las cifras de OCR quedan fuera de la comparación automática.
 7. Las derivaciones reutilizan por dos minutos las sugerencias de la misma
    huella dentro del laboratorio, con un máximo de 32 entradas. Se vuelve a

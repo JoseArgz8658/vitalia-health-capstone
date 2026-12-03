@@ -219,6 +219,8 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
         for (final group in groups) ...[
           _panel('${group['analyte']} · ${group['unit']}', [
             Text('${group['laboratory']} · ${group['count']} mediciones'),
+            if (group['issuingLaboratory'] case final String issuer)
+              Text('Emisor según PDF: $issuer'),
             Text(group['method'] is String ? "Método: ${group['method']}" : 'Método sin informar'),
             if (group['source'] == 'approved_results') const Text('Resultados aprobados de Vitalia'),
             const SizedBox(height: 8),

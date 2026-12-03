@@ -109,9 +109,10 @@ test('informe interno usa valores aprobados con doble huella, sin releer el PDF'
   expect(parser).not.toHaveBeenCalled();
 });
 
-test('comparación separa métodos y laboratorios aunque tengan el mismo nombre',async()=>{
-  const rows=[['lab-a','Hexoquinasa'],['lab-a','Oxidasa'],['lab-b','Hexoquinasa']].map(([labId,method],i)=>{
-    const pdf=Buffer.from('Glucosa '+(90+i)+' mg/dL\nMétodo: '+method);
+test('comparación separa métodos, laboratorios de publicación y emisores externos',async()=>{
+  const rows=[['lab-a','Hexoquinasa','Emisor Uno'],['lab-a','Oxidasa','Emisor Uno'],
+    ['lab-b','Hexoquinasa','Emisor Uno'],['lab-a','Hexoquinasa','Emisor Dos']].map(([labId,method,issuer],i)=>{
+    const pdf=Buffer.from('Glucosa '+(90+i)+' mg/dL\nMétodo: '+method+'\nLaboratorio emisor: '+issuer);
     return {id:String(i),labId,pdf,sha:createHash('sha256').update(pdf).digest('hex'),
       laboratory:'Lab Sintético',analytes:analytes.slice(0,1)};
   });
