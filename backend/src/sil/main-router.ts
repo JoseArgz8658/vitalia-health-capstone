@@ -716,6 +716,19 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
       res.locals.account.id,data.data.decision,'reason' in data.data?data.data.reason:undefined));
   });
 
+  router.post(clinicalPath+'/report',staff,labPath,clinicalOperator,async(req,res)=>{
+    const data=z.object({
+      authorizedProfessionalName:z.string().trim().min(3).max(150),
+      authorizationReference:z.string().trim().min(6).max(150),
+      externallyAuthorizedAt:z.iso.datetime({offset:true}),
+      patientMatchConfirmed:z.literal(true),
+      resultsAuthorized:z.literal(true),
+    }).strict().safeParse(req.body);
+    if(!data.success){res.status(400).json({error:{code:'INVALID_REPORT'}});return;}
+    res.status(201).json(await main.generateReport(req.params.labId as string,
+      req.params.orderId as string,res.locals.account.id,data.data));
+  });
+
   router.post('/labs/:labId/orders',staff,labPath,async(req,res)=>{
     if(res.locals.account.role!=='operador_laboratorio'){
       res.status(403).json({error:{code:'FORBIDDEN'}});return;
