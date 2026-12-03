@@ -318,7 +318,10 @@ void main() {
     final profileButton = find.text('Completar ficha del paciente');
     await tester.ensureVisible(profileButton);
     await tester.tap(profileButton);
-    await tester.pumpAndSettle();
+    // The station remains busy while the admission dialog is open.
+    // Its indeterminate progress indicator schedules frames until save/cancel.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Ficha e identidad'), findsOneWidget);
     expect(find.text('Nombre en el PDF: Ana Prueba'), findsOneWidget);
     expect(find.widgetWithText(TextFormField, 'Ana'), findsOneWidget);
@@ -329,7 +332,9 @@ void main() {
     final confirm = find.text('Confirmo el cotejo presencial del documento y los datos de esta persona.');
     await tester.ensureVisible(confirm);
     await tester.tap(confirm);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
     await tester.tap(save);
     await tester.pumpAndSettle();
     expect(api.savedProfiles.single['identityConfirmed'], true);
