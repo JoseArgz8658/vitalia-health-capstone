@@ -701,10 +701,10 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
   router.post(clinicalPath+'/results',staff,labPath,clinicalOperator,async(req,res)=>{
     const data=z.object({values:z.array(z.object({
       examCode,analyte:z.string().trim().min(1).max(100),numericValue:z.number().min(-1e9).max(1e9),
-    }).strict()).min(1).max(100)}).strict().safeParse(req.body);
+    }).strict()).min(1).max(100),evidenceToken:z.uuid().optional()}).strict().safeParse(req.body);
     if(!data.success){res.status(400).json({error:{code:'INVALID_RESULTS'}});return;}
     res.status(201).json(await main.recordAnalytes(req.params.labId as string,
-      req.params.orderId as string,res.locals.account.id,data.data.values));
+      req.params.orderId as string,res.locals.account.id,data.data.values,data.data.evidenceToken));
   });
   router.post(clinicalPath+'/review',staff,labPath,clinicalOperator,async(req,res)=>{
     const data=z.discriminatedUnion('decision',[
