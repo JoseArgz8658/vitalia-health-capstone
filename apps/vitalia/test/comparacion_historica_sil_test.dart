@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vitalia_health/core/tema_vitalia.dart';
 import 'package:vitalia_health/features/laboratorio/comparacion_historica_sil.dart';
 import 'package:vitalia_health/core/auth_api.dart';
 import 'package:vitalia_health/features/laboratorio/resumen_informes_sil_page.dart';
@@ -59,6 +60,56 @@ class _HistoryOverviewApi extends AuthApi {
 }
 
 void main() {
+  for (final size in [const Size(1366, 900), const Size(390, 844)]) {
+    testWidgets('selector de informes compacto y buscable en $size', (tester) async {
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final api = _HistoryOverviewApi();
+      addTearDown(api.close);
+      await tester.pumpWidget(MaterialApp(
+        theme: temaVitalia(),
+        home: ResumenInformesSilPage(
+          api: api,
+          reports: [
+            {'id': _firstReportId, 'orderNumber': 'VH-000001',
+              'issuingLaboratory': 'Laboratorio Norte', 'examNames': ['Glicemia'],
+              'externallyAuthorizedAt': '2026-11-02'},
+            {'id': _secondReportId, 'orderNumber': 'VH-000002',
+              'issuingLaboratory': 'Laboratorio Norte', 'examNames': ['Glicemia'],
+              'externallyAuthorizedAt': '2026-11-08'},
+          ],
+          onExpired: () {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final toggle = find.byKey(const Key('patient-report-change-selection'));
+      final search = find.byKey(const Key('patient-report-search'));
+      expect(search, findsNothing);
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(search, findsOneWidget);
+      expect(tester.getSize(search).height, inInclusiveRange(48.0, 64.0));
+      await tester.ensureVisible(search);
+      await tester.enterText(search, 'VH-000002');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('select-report-$_firstReportId')), findsNothing);
+      final selected = find.byKey(const ValueKey('select-report-$_secondReportId'));
+      expect(selected, findsOneWidget);
+      expect(tester.widget<CheckboxListTile>(selected).value, true);
+      await tester.tap(find.byTooltip('Limpiar búsqueda'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('select-report-$_firstReportId')), findsOneWidget);
+      expect(find.text('2 de 4 seleccionados · 2 disponibles'), findsOneWidget);
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(search, findsNothing);
+      expect(find.text('2 informes listos'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('grafica cronológicamente mediciones compatibles en móvil',
       (tester) async {
     tester.view.devicePixelRatio = 1;

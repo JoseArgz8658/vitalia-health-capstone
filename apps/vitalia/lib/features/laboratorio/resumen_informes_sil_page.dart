@@ -34,6 +34,7 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
   late final Set<String> _selected = _recommendInitialReports();
   final TextEditingController _reportSearchController = TextEditingController();
   bool _showAllReports = false;
+  late bool _changingReports = _selected.isEmpty && widget.reports.length <= 4;
   Map<String, dynamic>? _overview;
 
   List<Map<String, dynamic>> _recentReports() {
@@ -468,81 +469,113 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
             const SizedBox(height: 14),
             Material(
               color: ColoresVitalia.blanco,
-              borderRadius: BorderRadius.circular(12),
-              clipBehavior: Clip.antiAlias,
-              child: ExpansionTile(
-                key: const PageStorageKey('patient-report-change-selection'),
-                initiallyExpanded: _selected.isEmpty && recent.length <= 4,
-                tilePadding: const EdgeInsets.symmetric(horizontal: 14),
-                leading: const Icon(Icons.tune,
-                  color: ColoresVitalia.azul),
-                title: const Text('Cambiar informes',
-                  style: TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: const Text('Busca por folio, examen o laboratorio'),
-                childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: const BorderSide(color: ColoresVitalia.borde),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  TextField(
-                    controller: _reportSearchController,
-                    onChanged: (_) => setState(() => _showAllReports = false),
-                    decoration: const InputDecoration(
-                      labelText: 'Buscar informe',
-                      prefixIcon: Icon(Icons.search),
-                    ),
+                  ListTile(
+                    key: const Key('patient-report-change-selection'),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                    leading: const Icon(Icons.tune, color: ColoresVitalia.azul, size: 21),
+                    title: const Text('Cambiar informes',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: const Text('Busca por folio, examen o laboratorio'),
+                    trailing: Icon(_changingReports ? Icons.expand_less : Icons.expand_more,
+                      size: 20),
+                    onTap: () => setState(() => _changingReports = !_changingReports),
                   ),
-                  const SizedBox(height: 8),
-                  if (filtered.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.all(14),
-                      child: Text('No encontramos informes para esa búsqueda.'),
-                    ),
-                  if (widget.reports.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.all(14),
-                      child: Text('Todavía no hay informes publicados.'),
-                    ),
-                  for (final report in visible)
-                    CheckboxListTile(
-                      key: ValueKey('select-report-${report['id']}'),
-                      controlAffinity: ListTileControlAffinity.leading,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 3),
-                      title: Text('${report['orderNumber'] ?? 'Informe'}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700, fontSize: 14)),
-                      subtitle: Text(
-                        '${(report['examNames'] as List? ?? const []).join(', ')}'
-                        '\n${report['issuingLaboratory'] ?? 'Laboratorio no indicado'}'
-                        ' · ${_date(report['publishedAt'] ?? report['externallyAuthorizedAt'])}',
-                        style: const TextStyle(fontSize: 12)),
-                      isThreeLine: true,
-                      value: _selected.contains(report['id']),
-                      onChanged: _loading || (_selected.length == 4 &&
-                          !_selected.contains(report['id']))
-                          ? null
-                          : (checked) => setState(() {
-                              final id = report['id'] as String;
-                              if (checked == true) {
-                                _selected.add(id);
-                              } else {
-                                _selected.remove(id);
-                              }
-                              _overview = null;
-                              _error = null;
-                            }),
-                    ),
-                  if (filtered.length > 8 && !_showAllReports)
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: TextButton.icon(
-                        onPressed: () => setState(() => _showAllReports = true),
-                        icon: const Icon(Icons.expand_more),
-                        label: Text('Mostrar los ${filtered.length} informes'),
+                  if (_changingReports)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextField(
+                            key: const Key('patient-report-search'),
+                            controller: _reportSearchController,
+                            maxLines: 1,
+                            minLines: 1,
+                            expands: false,
+                            textInputAction: TextInputAction.search,
+                            onChanged: (_) => setState(() => _showAllReports = false),
+                            decoration: InputDecoration(
+                              hintText: 'Buscar informe',
+                              semanticCounterText: '',
+                              isDense: true,
+                              constraints: const BoxConstraints(minHeight: 48, maxHeight: 64),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                              prefixIcon: const Icon(Icons.search, size: 20),
+                              prefixIconConstraints: const BoxConstraints.tightFor(width: 40, height: 44),
+                              suffixIcon: query.isEmpty ? null : IconButton(
+                                tooltip: 'Limpiar búsqueda',
+                                icon: const Icon(Icons.close, size: 18),
+                                onPressed: () => setState(() {
+                                  _reportSearchController.clear();
+                                  _showAllReports = false;
+                                }),
+                              ),
+                              suffixIconConstraints: const BoxConstraints.tightFor(width: 44, height: 44),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Text('${_selected.length} de 4 seleccionados · ${filtered.length} disponibles',
+                            style: theme.textTheme.bodySmall),
+                          if (filtered.isEmpty)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 16),
+                              child: Text(widget.reports.isEmpty
+                                ? 'Todavía no hay informes publicados.'
+                                : 'No encontramos informes para esa búsqueda.'),
+                            ),
+                          for (final report in visible) ...[
+                            const Divider(height: 12),
+                            CheckboxListTile(
+                              key: ValueKey('select-report-${report['id']}'),
+                              controlAffinity: ListTileControlAffinity.leading,
+                              dense: true,
+                              visualDensity: VisualDensity.compact,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text('${report['orderNumber'] ?? 'Informe'}',
+                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                              subtitle: Text(
+                                '${(report['examNames'] as List? ?? const []).join(', ')}'
+                                '\n${report['issuingLaboratory'] ?? 'Laboratorio no indicado'}'
+                                ' · ${_date(report['publishedAt'] ?? report['externallyAuthorizedAt'])}',
+                                style: const TextStyle(fontSize: 12)),
+                              isThreeLine: true,
+                              value: _selected.contains(report['id']),
+                              onChanged: _loading || (_selected.length == 4 &&
+                                  !_selected.contains(report['id']))
+                                  ? null
+                                  : (checked) => setState(() {
+                                      final id = report['id'] as String;
+                                      if (checked == true) {
+                                        _selected.add(id);
+                                      } else {
+                                        _selected.remove(id);
+                                      }
+                                      _overview = null;
+                                      _error = null;
+                                    }),
+                            ),
+                          ],
+                          if (filtered.length > 8 && !_showAllReports)
+                            TextButton.icon(
+                              onPressed: () => setState(() => _showAllReports = true),
+                              icon: const Icon(Icons.expand_more),
+                              label: Text('Mostrar los ${filtered.length} informes'),
+                            ),
+                          const SizedBox(height: 8),
+                          Text('Para comparar, elige pruebas equivalentes del mismo laboratorio.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: ColoresVitalia.textoSecundario)),
+                        ],
                       ),
                     ),
-                  const SizedBox(height: 6),
-                  Text('Máximo cuatro informes. Para compararlos, '
-                    'elige pruebas equivalentes del mismo laboratorio.',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: ColoresVitalia.textoSecundario)),
                 ],
               ),
             ),
