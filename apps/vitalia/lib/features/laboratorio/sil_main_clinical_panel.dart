@@ -240,7 +240,17 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
       _previewEvidenceToken = preview['evidenceToken'] as String?;
       final issues = (preview['issues'] as List? ?? []).whereType<Map>().toList();
       _previewMessage = issues.isNotEmpty
-          ? 'El PDF presenta diferencias de identidad. Revisa el documento original antes de continuar; no se reutilizará su autorización.'
+          ? [
+              for (final issue in issues) switch (issue['code']) {
+                'DOCUMENT_PATIENT_MISMATCH' => issue['severity'] == 'blocking'
+                  ? 'El RUT no corresponde al paciente. Selecciona el PDF correcto.'
+                  : 'El RUT leído requiere cotejo.',
+                'DOCUMENT_NAME_MISMATCH' => 'El nombre del PDF difiere de la ficha.',
+                'DOCUMENT_BIRTH_DATE_MISMATCH' => 'La fecha de nacimiento difiere de la ficha.',
+                _ => 'La identidad del PDF es ambigua.',
+              },
+              'No se reutilizará la autorización de este documento.',
+            ].join(' ')
           : switch (preview['state']) {
         'sample_mismatch' =>
           'Los códigos de muestra del PDF no coinciden con los de la orden.',
@@ -790,6 +800,7 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
       child: SingleChildScrollView(
         child: Form(
           key: _form,
+          autovalidateMode: AutovalidateMode.onUserInteraction,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -864,9 +875,9 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
               TextFormField(
                 controller: _reference,
                 maxLength: 150,
-                decoration: const InputDecoration(labelText: 'Referencia de autorización profesional', hintText: 'Folio del registro que acredita la autorización', counterText: ''),
+                decoration: const InputDecoration(labelText: 'Referencia de autorización profesional', hintText: 'Folio del registro que acredita la autorización', counterText: '', errorMaxLines: 2),
                 onChanged: (_) => _clearAuthorization(),
-                validator: (v) => (v?.trim().length ?? 0) < 6 ? 'Indica la referencia de autorización (mínimo 6 caracteres).' : null,
+                validator: (v) => (v?.trim().length ?? 0) < 6 ? 'Ingresa una referencia de al menos 6 caracteres.' : null,
               ),
               const SizedBox(height: 12),
               TextFormField(
