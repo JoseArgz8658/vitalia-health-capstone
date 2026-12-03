@@ -4670,6 +4670,24 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
               onOrderChanged: (id) => _clinicalOrder =
                 _workflowOrders.firstWhere((order) => order['id'] == id),
               canReview: _canReview,
+              onReportGenerated: (id) {
+                final order = _workflowOrders.firstWhere((row) => row['id'] == id);
+                final folio = _folio(order);
+                setState(() {
+                  _activeSection = _StationSection.review;
+                  _reviewSearch = folio;
+                  _reviewSearchInput.text = folio;
+                  _reviewSite = '';
+                  _setReviewSelection(null);
+                });
+                _execute(() async {
+                  await _loadOrders();
+                  await _loadReviewPage(offset: 0);
+                  if (mounted) setState(() {
+                    _notice = 'Informe $folio generado. Descarga y revisa el PDF antes de publicarlo.';
+                  });
+                }, showNotice: false);
+              },
               onExpired: widget.onExpired,
             ),
           ],
