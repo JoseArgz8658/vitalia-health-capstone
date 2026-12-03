@@ -266,6 +266,14 @@ try {
             Copy-Item -Path (Join-Path $built '*') -Destination $web -Recurse -Force
             Invoke-VitaliaDocker @('start', $webContainer.Id)
             Invoke-VitaliaDocker @('exec', $webContainer.Id, 'nginx', '-t')
+            foreach ($resource in @('index.html','flutter_bootstrap.js','main.dart.js')) {
+                $localHash = (Get-FileHash -LiteralPath (Join-Path $web $resource) -Algorithm SHA256).Hash.ToLowerInvariant()
+                $servedHash = ((Invoke-VitaliaDocker @('exec', $webContainer.Id, 'sha256sum',
+                    "/usr/share/nginx/html/$resource")) | Out-String).Trim().Split(' ')[0]
+                if ($localHash -cne $servedHash) {
+                    throw "Web container does not serve the expected resource: $resource"
+                }
+            }
             Write-Host 'Vitalia 048 web updated with versioned resources.'
             return
         }
