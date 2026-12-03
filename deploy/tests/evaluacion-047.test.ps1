@@ -101,7 +101,7 @@ Expect-Rejected { Assert-VitaliaEvaluationConfiguration $modelConfig $instance }
 Write-Host 'Ollama: rechaza publicación de puertos y montaje del volumen PostgreSQL.'
 
 # Las acciones candidatas nunca aplican la migración ni reconstruyen la base.
-$start048 = $installer.IndexOf("if (" + '$Accion' + " -in @('Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048'))")
+$start048 = $installer.IndexOf("if (" + '$Accion' + " -in @('Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048','ActualizarWeb048'))")
 if ($start048 -lt 0 -or $updateStart -le $start048) { throw 'Faltan acciones de estado y arranque 048.' }
 $block048 = $installer.Substring($start048,$updateStart-$start048)
 if ($block048 -match '--(?:apply|prepare|replace-scenario)\b') {
@@ -122,6 +122,25 @@ if ($block048 -notmatch '--fixtures' -or $block048 -notmatch 'Write-VitaliaFixtu
     throw 'Falta compatibilidad 048 de documentos o IA.'
 }
 Write-Host '048: consulta, accesos, documentos, IA y arranque condicionados al historial verificado.'
+
+# La actualización web 048 debe conservar la identidad y el estado de la
+# instalación. No puede reconstruir imágenes ni iniciar otros servicios.
+$webUpdateStart = $block048.IndexOf("if (" + '$Accion' + " -eq 'ActualizarWeb048')")
+$webUpdateEnd = $block048.IndexOf("if (" + '$Accion' + " -eq 'Documentos048')")
+if ($webUpdateStart -lt 0 -or $webUpdateEnd -le $webUpdateStart) {
+    throw 'Falta la actualización exclusiva de la web 048.'
+}
+$webUpdate = $block048.Substring($webUpdateStart,$webUpdateEnd-$webUpdateStart)
+if ($webUpdate -match "('--apply'|'--prepare'|'--replace-scenario'|'up'|'build','api'|'down'|'--remove-orphans')" -or
+    $webUpdate -notmatch 'Assert-VitaliaEvaluationResume' -or
+    $webUpdate -notmatch 'versionar-web\.ps1' -or
+    $webUpdate -notmatch 'sha256sum' -or
+    $webUpdate -notmatch "'stop', \$webContainer\.Id" -or
+    $webUpdate -notmatch "'start', \$webContainer\.Id") {
+    throw 'La actualización web 048 debe limitarse al contenedor web verificado.'
+}
+Write-Host '048: actualización web con versionado, sin reconstrucción del volumen.'
+
 
 # La configuración candidata separa el proceso SMTP y las credenciales.
 $modelConfig.services.ollama.volumes[0].source='ollama_evaluacion_047'
