@@ -53,7 +53,8 @@ void main() {
     final generate = find.text('Generar informe PDF');
     await tester.ensureVisible(generate);
     await tester.tap(generate);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Paciente: Ana Prueba'), findsOneWidget);
     expect(find.text('Resultados aprobados: 1'), findsOneWidget);
     expect(find.text('Operador responsable de emisión: Laura Soto'), findsOneWidget);
@@ -67,8 +68,9 @@ void main() {
       final flag = find.text(label);
       await tester.ensureVisible(flag);
       await tester.tap(flag);
-      await tester.pumpAndSettle();
+      await tester.pump();
     }
+    await tester.ensureVisible(submit);
     await tester.tap(submit);
     await tester.pumpAndSettle();
     expect(api.generated?['externallyAuthorizedAt'], '2024-01-10T00:00:00.000Z');

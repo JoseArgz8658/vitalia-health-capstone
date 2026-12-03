@@ -106,9 +106,10 @@ void main() {
     final professional=find.widgetWithText(TextFormField,'Profesional que autorizó los resultados');
     expect(tester.widget<TextFormField>(professional).controller!.text,'Operador de Prueba');
     await tester.enterText(find.widgetWithText(TextFormField,'Referencia de autorización profesional'),'AUT-12345');
+    await tester.enterText(find.widgetWithText(TextFormField,'Fecha de autorización (DD/MM/AAAA)'),'10/01/2024');
     for (final title in [
-      'Confirmo la autorización profesional de estos resultados fuera de Vitalia.',
-      'Cotejé la identidad del paciente y los resultados de esta orden.',
+      'Confirmo la autorización profesional.',
+      'Confirmo identidad y resultados.',
     ]) {
       final check=find.text(title);
       await tester.ensureVisible(check);
