@@ -1120,7 +1120,7 @@ async function main() {
     }});
     const requestPdf=syntheticPdf([
       'Referencia: SOL-1002','Profesional solicitante: Persona Ficticia',
-      'Fecha de solicitud: 2024-01-01','Glicemia',
+      'Fecha de solicitud: 2024-01-01','Correo: '+credentials.patient.email,'Glicemia',
     ]);
     const intake=base+'/medical-requests';
     const requestFile={bytes:requestPdf,headers:{
@@ -1130,6 +1130,13 @@ async function main() {
     const preview=await (await call('uploader','POST',intake+'/preview',200,requestFile)).json();
     assert.equal(preview.state,'text_ready');
     assert.equal(preview.suggestedDocumentReference,'SOL-1002');
+    assert.equal(preview.patientMatch.status,'candidate');
+    assert.equal(preview.patientMatch.patient.id,ids.patient);
+    const wrongIdentity=syntheticPdf(['Paciente: Persona Distinta','Correo: '+credentials.other.email]);
+    const notLinked=(await (await call('uploader','POST',intake+'/preview',200,
+      {...requestFile,bytes:wrongIdentity})).json()).patientMatch;
+    assert.equal(notLinked.status,'not_found');
+    assert.equal(notLinked.patient,undefined);
     assert.equal(preview.suggestedPrescriberName,'Persona Ficticia');
     assert.equal(preview.suggestedRequestDate,'2024-01-01');
     assert.ok(preview.suggestedExams.some(exam=>exam.code==='glicemia'));
@@ -1202,10 +1209,15 @@ async function main() {
     await call('uploader','POST',otherLab+'/orders/'+orderId+'/clinical/results/preview',403,matching);
     await call('reviewer','POST',otherLab+'/orders/'+orderId+'/clinical/results/preview',404,matching);
     const resultPreview=async file=>(await call('uploader','POST',resultsPreview,200,file)).json();
-    assert.deepEqual(await resultPreview(matching),{
-      state:'text_ready',method:'pdf',requiresReview:true,
-      items:[{examCode:'glicemia',analyte:'Glucosa',unit:'mg/dL',suggestedValue:91.2}],
-    });
+    const readResult=await resultPreview(matching);
+    assert.equal(readResult.state,'text_ready');
+    assert.equal(readResult.method,'pdf');
+    assert.equal(readResult.requiresReview,true);
+    assert.equal(readResult.items[0].suggestedValue,91.2);
+    assert.equal(readResult.items[0].documentValue,'91,2');
+    const ranged=await resultPreview(resultsPdf(barcode,'Glucosa 90 mg/dL 70-110'));
+    assert.equal(ranged.items[0].suggestedValue,90);
+    assert.equal(ranged.items[0].referenceInterval,'70-110');
     for(const file of [
       resultsPdf(wrongBarcode,'Glucosa 91,2 mg/dL'),
       resultsPdf(barcode,'Muestra: '+wrongBarcode,'Glucosa 91,2 mg/dL'),
@@ -1218,7 +1230,6 @@ async function main() {
       ['Glucosa 5 mmol/L'],
       ['Glucosa 90 mg/dL','Glucosa 91 mg/dL'],
       ['Glucosa 1.234 mg/dL'],
-      ['Glucosa 90 mg/dL 70-110'],
     ]){
       assert.equal((await resultPreview(resultsPdf(barcode,...lines))).items[0].suggestedValue,null);
     }
@@ -1239,6 +1250,13 @@ async function main() {
     assert.equal(recorded.results.values[0].numericValue,93.1);
     console.log('API: muestras, resultados por analito, devolución, corrección y aprobación verificados.');
     const path=base+'/orders/'+orderId+'/report';
+    const externalPDF={bytes:syntheticPdf(['Profesional autorizante: Persona Ficticia',
+      'Fecha de autorización: 2024-01-01','Folio: INF-SINT-101']),headers:{'Content-Type':'application/pdf'}};
+    await call('patient','POST',path+'/preview',403,externalPDF);
+    await call('uploader','POST',otherLab+'/orders/'+orderId+'/report/preview',403,externalPDF);
+    const extracted=(await (await call('uploader','POST',path+'/preview',200,externalPDF)).json()).metadata;
+    assert.equal(extracted.authorizedBy,'Persona Ficticia');
+    assert.equal(extracted.reportFolio,'INF-SINT-101');
     const attached=await call('uploader','POST',path,201,{bytes:pdf,headers:{
       'Content-Type':'application/pdf','X-Report-Filename':'informe-sintetico.pdf',
       'X-Report-Authorized-Professional':'Profesional Ficticio',
@@ -1705,6 +1723,40 @@ async function main() {
       assert.ok(north.sites.find(site=>site.id===northSite.id).published>=1);
       console.log('API: sedes segregadas, selección obligatoria y conservación histórica aprobadas.');
       console.log('API: suspensión y reactivación por laboratorio auditadas.');
+    }
+    if(!manual){
+      await admin(base+'/staff/review-permission',200,{accountId:ids.uploader,enabled:true});
+      const identityPath=base+'/patients/'+ids.patient+'/profile';
+      const {profile}=await (await call('uploader','GET',identityPath,200)).json();
+      if(!profile)await call('uploader','POST',identityPath,200,{json:{
+        profile:{firstName:'Paciente',additionalNames:null,firstSurname:'Ensayo',secondSurname:null,
+          birthDate:'1990-01-15',phone:null,rut:null,revision:null},
+        reason:'initial_admission',identityConfirmed:true,
+      }});
+      const generatedOrder=(await (await call('uploader','POST',base+'/orders',201,{json:{
+        patientId:ids.patient,examCodes:['glicemia'],siteId:northSite.id,
+      }})).json()).order;
+      const generatedPath=base+'/orders/'+generatedOrder.id;
+      await call('uploader','POST',generatedPath+'/clinical/samples',201,sample('fluoride'));
+      await call('uploader','POST',generatedPath+'/clinical/results',201,values);
+      await call('uploader','POST',generatedPath+'/clinical/review',200,{json:{decision:'approved'}});
+      const existingIssuer=(await db.query('SELECT 1 FROM public.vitalia_people WHERE account_id=$1',[ids.uploader])).rows.length;
+      const createdReport=(await (await call('uploader','POST',generatedPath+'/clinical/report',201,{json:{
+        authorizedProfessionalName:'Profesional Sintético',authorizationReference:'AUT-EVAL-123',
+        externallyAuthorizedAt:'2024-01-01T12:00:00Z',patientMatchConfirmed:true,resultsAuthorized:true,
+        ...(!existingIssuer?{issuerIdentity:{firstName:'Operador',firstSurname:'Ensayo',confirmed:true}}:{}),
+      }})).json()).report;
+      const overviewOptions={token:(await issueSession(db,ids.patient,'paciente',passwordHash)).token,
+        json:{reportIds:[createdReport.id]}};
+      const readingsPath='/api/sil/main/patient/reports/overview';
+      await api('POST',readingsPath,404,overviewOptions);
+      await call('uploader','GET',generatedPath+'/report/file',200);
+      await call('uploader','POST',generatedPath+'/report/publish',201,{json:{operatorReviewConfirmed:true}});
+      await call('other','POST','/patient/reports/overview',404,{json:overviewOptions.json});
+      const {reports:[data]}=await (await api('POST',readingsPath,200,overviewOptions)).json();
+      assert.equal(data.measurementSource,'approved_results');
+      assert.deepEqual(data.measurements.map(item=>item.value),[91.2]);
+      console.log('API: informe interno vinculado a cifras aprobadas y PDF publicado, sin extracción repetida.');
     }
     if(!manual)await verifySyntheticInventory(db,ids.admin,base.slice(6));
   } finally {

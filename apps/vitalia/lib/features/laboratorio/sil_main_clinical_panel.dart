@@ -41,6 +41,8 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
   String? _error;
   String? _previewMessage;
   final _suggestions = <String, num>{};
+  final _documentRows = <String, String>{};
+  Map? _documentMetadata;
   bool _busy = false;
   int _revision = 0;
 
@@ -73,6 +75,8 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
       _values.clear();
       _previewMessage = null;
       _suggestions.clear();
+      _documentRows.clear();
+      _documentMetadata = null;
       for (final row in (result?['values'] as List? ?? []).cast<Map>()) {
         _values[_key(row)] = row['numericValue'].toString();
       }
@@ -176,6 +180,8 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
     setState(() {
       _previewMessage = null;
       _suggestions.clear();
+      _documentRows.clear();
+      _documentMetadata = null;
     });
     if (await file.length() > 2 * 1024 * 1024) {
       throw const AuthFailure('El PDF supera los 2 MiB.');
@@ -191,7 +197,15 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
       for (final row in (preview['items'] as List).cast<Map>()) {
         final value = row['suggestedValue'];
         if (value is num) _suggestions[_key(row)] = value;
+        final sourceValue = row['documentValue'] ?? row['qualitativeValue'];
+        if (sourceValue is String) {
+          _documentRows[_key(row)] = [
+            'PDF: $sourceValue',
+            if (row['referenceInterval'] is String) "Referencia: ${row['referenceInterval']}",
+          ].join(' · ');
+        }
       }
+      _documentMetadata = preview['metadata'] as Map?;
       _previewMessage = switch (preview['state']) {
         'sample_mismatch' =>
           'Los códigos de muestra del PDF no coinciden con los de la orden.',
@@ -218,6 +232,8 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
         }
       }
       _suggestions.clear();
+      _documentRows.clear();
+      _documentMetadata = null;
       _previewMessage = 'Revisa los campos antes de guardar los resultados.';
       _revision++;
     });
@@ -383,6 +399,8 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
                 _details = null;
                 _previewMessage = null;
                 _suggestions.clear();
+      _documentRows.clear();
+      _documentMetadata = null;
               });
               _run(_load);
             },
@@ -537,6 +555,13 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
               if (_previewMessage != null)
                 Semantics(liveRegion: true, child: Text(_previewMessage!)),
             ],
+            if (_documentMetadata case final Map metadata)
+              for (final (key, label) in const [
+                ('reportFolio', 'Folio en PDF'), ('examDate', 'Fecha del examen'),
+                ('issuingLaboratory', 'Laboratorio emisor'), ('authorizedBy', 'Profesional autorizante'),
+                ('method', 'Método'),
+              ])
+                if (metadata[key] case final String value) Text('$label · $value'),
             for (final row in analytes)
               TextFormField(
                 key: ValueKey('$_revision-${_key(row)}'),
@@ -548,9 +573,8 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
                 ),
                 decoration: InputDecoration(
                   labelText: '${row['analyte']} (${row['unit']})',
-                  helperText: _suggestions.containsKey(_key(row))
-                      ? 'Sugerencia del PDF: ${_suggestions[_key(row)]}'
-                      : null,
+                  helperText: _documentRows[_key(row)],
+                  helperMaxLines: 3,
                 ),
                 onChanged: (value) => _values[_key(row)] = value,
               ),

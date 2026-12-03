@@ -198,7 +198,7 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
       final groups = _items(overview, 'statistics');
       return [
         const Text(
-            'Comparación descriptiva del mismo examen, unidad y laboratorio. Verifica en los PDF si las condiciones y el método coinciden.'),
+            'Comparación descriptiva por examen, unidad, laboratorio, método informado y procedencia. Si falta el método, confírmalo en los PDF.'),
         if (widget.allowEducation)
           Wrap(spacing: 8, runSpacing: 4, children: [
             for (final report in reports)
@@ -212,13 +212,15 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
         if (groups.isEmpty)
           _panel('Aún no hay mediciones para comparar', [
             const Text(
-                'Se necesitan al menos dos mediciones del mismo examen, unidad y laboratorio, leídas del texto del PDF. Las sugerencias de OCR no se comparan automáticamente.'),
+                'Se requieren dos mediciones equivalentes de resultados aprobados o de PDF con texto. Excluye las sugerencias de OCR.'),
             for (final report in reports)
               Text('${report['orderNumber']}: ${_items(report, 'measurements').length} cifras ${report['measurementSource'] == 'ocr' ? 'sugeridas por OCR' : 'detectadas'}.'),
           ]),
         for (final group in groups) ...[
           _panel('${group['analyte']} · ${group['unit']}', [
             Text('${group['laboratory']} · ${group['count']} mediciones'),
+            Text(group['method'] is String ? "Método: ${group['method']}" : 'Método sin informar'),
+            if (group['source'] == 'approved_results') const Text('Resultados aprobados de Vitalia'),
             const SizedBox(height: 8),
             Wrap(spacing: 8, runSpacing: 6, children: [
               for (final (key, label) in [

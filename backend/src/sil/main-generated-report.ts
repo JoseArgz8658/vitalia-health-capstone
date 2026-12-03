@@ -1,5 +1,12 @@
 // PDF textual generado exclusivamente desde un conjunto de resultados aprobado.
 export type ReportValue={examCode:string;examName:string;analyte:string;unit:string;numericValue:number};
+import {createHash} from 'node:crypto';
+
+export function approvedResultDigest(values:Pick<ReportValue,'examCode'|'analyte'|'unit'|'numericValue'>[]){
+  const entries=values.map(value=>JSON.stringify([value.examCode,value.analyte,value.unit,value.numericValue])).sort();
+  return createHash('sha256').update(JSON.stringify(entries)).digest('hex');
+}
+
 export type GeneratedReport={
   laboratory:string;site:string|null;address:string|null;folio:string;reportId:string;
   patientName:string;birthDate:string;rut:string|null;

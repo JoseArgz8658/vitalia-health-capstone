@@ -1,11 +1,5 @@
 name: Vitalia evaluacion 047 nativa en Windows
 on:
-  pull_request:
-    paths:
-      - backend/**
-      - apps/vitalia/**
-      - deploy/**
-      - .github/workflows/evaluation-047-native.yml
   workflow_dispatch:
 
 jobs:

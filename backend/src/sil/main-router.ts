@@ -823,6 +823,18 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
       res.send(file.bytes);
     });
 
+  router.post('/labs/:labId/orders/:orderId/report/preview',staff,labPath,
+    express.raw({type:'application/pdf',limit:'2mb'}),async(req,res)=>{
+      if(res.locals.account.role!=='operador_laboratorio'){
+        res.status(403).json({error:{code:'FORBIDDEN'}});return;
+      }
+      if(!uuid.safeParse(req.params.orderId).success||!Buffer.isBuffer(req.body)){
+        res.status(400).json({error:{code:'INVALID_REPORT'}});return;
+      }
+      res.json(await main.previewExternalReport(req.params.labId as string,
+        req.params.orderId as string,res.locals.account.id,req.body));
+    });
+
   router.post('/labs/:labId/orders/:orderId/report',staff,labPath,
     express.raw({type:'application/pdf',limit:'2mb'}),async(req,res)=>{
       if(res.locals.account.role!=='operador_laboratorio'){

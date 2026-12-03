@@ -1,8 +1,6 @@
-/**
- * Lectura determinista de campos ROTULADOS de una derivación PDF.
- * Devuelve sugerencias (nunca confirma identidad, no es OCR ni diagnóstico).
- * Un campo ausente o contradictorio es null: no deducimos datos del paciente.
- */
+import {normalizeRut} from '../profiles/validation';
+import {documentDate,documentFields,documentFolio,documentLabel,documentPerson,uniqueField} from './document-fields';
+
 export type ReferralIdentitySuggestions = {
   fullName:string|null;
   identifier:string|null;
@@ -12,62 +10,67 @@ export type ReferralIdentitySuggestions = {
   sex:string|null;
 };
 
-const blank=():ReferralIdentitySuggestions=>({
-  fullName:null,identifier:null,birthDate:null,email:null,phone:null,sex:null,
-});
-const compact=(text:string)=>text.replace(/\s+/g,' ').trim();
-const unique=(items:string[])=>{
-  const values=[...new Set(items.map(compact).filter(Boolean))];
-  return values.length===1?values[0]:null;
-};
-function labeled(text:string,labels:string,max=120):string[]{
-  // ^ y | marcan la frontera de un campo; nunca recoger texto sin rótulo.
-  const rx=new RegExp('(?:^|\\|)\\s*(?:'+labels+')\\s*:\\s*([^|]{1,'+max+'})','gimu');
-  return [...text.matchAll(rx)].map(hit=>compact(hit[1]));
-}
-function dateValue(value:string):string|null{
-  const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(value) ||
-    /^(\d{2})[\/-](\d{2})[\/-](\d{4})$/.exec(value);
-  if(!m)return null;
-  const iso=m[1].length===4?value:
-    m[3]+'-'+m[2]+'-'+m[1];
-  const parsed=new Date(iso+'T00:00:00Z');
-  if(!Number.isFinite(parsed.getTime())||
-      parsed.toISOString().slice(0,10)!==iso||
-      iso<'1900-01-01'||iso>new Date().toISOString().slice(0,10))
-    return null;
-  return iso;
-}
-export function suggestReferralIdentity(text:string):ReferralIdentitySuggestions{
-  if(!text.trim())return blank();
-  const fields=text.replace(/\r?\n/g,'|').replace(/\s*\|\s*/g,'|');
-  const fullNames=labeled(fields,
-    'nombre(?:\\s+completo)?(?:\\s+del?\\s+paciente)?|paciente(?:\\s+nombre)?',100)
-    .filter(value=>/^[\p{L}\p{M}.'’\- ]{5,100}$/u.test(value)&&value.trim().split(/\s+/).length>=2);
-  const names=unique(labeled(fields,'nombres?',90)
-    .filter(value=>/^[\p{L}\p{M}.'’\- ]+$/u.test(value)));
-  const lastNames=unique(labeled(fields,'apellidos?',90)
-    .filter(value=>/^[\p{L}\p{M}.'’\- ]+$/u.test(value)));
-  const fullName=unique(fullNames.length?fullNames:
-    names&&lastNames?[names+' '+lastNames]:[]);
+const rutLabels=['RUT','RUN','R.U.T.','RUT paciente','RUT del paciente','RUN paciente','Documento de identidad'];
+const emailLabels=['Correo','Correo electrónico','Correo del paciente','Correo electrónico del paciente','Email','E-mail','Email paciente'];
+const birthLabels=['Fecha de nacimiento','Nacimiento','F. nac.','Fecha nacimiento','F. nacimiento','Fec. nac.'];
+const personPart=(value:string)=>/^[\p{L}\p{M}.'’\- ]+$/u.test(value)?value:null;
+const emailValue=(value:string)=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)?value.toLowerCase():null;
+const phoneValue=(value:string)=>/^\+?[0-9][0-9 ()-]*$/.test(value)&&
+  /^\d{7,15}$/.test(value.replace(/\D/g,''))?value:null;
 
-  const identifier=unique(labeled(fields,
-    '(?:rut|run|r\\.u\\.t\\.|documento(?:\\s+de\\s+identidad)?|identificador\\s+paciente)',32)
-    .filter(v=>/^[0-9]{6,9}-?[0-9kK]$|^[0-9]{1,3}(?:\.[0-9]{3}){2}-[0-9kK]$/u.test(v)));
-  const dates=labeled(fields,'fecha\\s+de\\s+nacimiento|nacimiento|f\\.\\s*nac\\.?',25)
-    .map(dateValue).filter((v):v is string=>v!==null);
-  const birthDate=unique(dates);
-  const emails=labeled(fields,
-    '(?:correo(?:\\s+electr[oó]nico)?|e-?mail)(?:\\s+del?\\s+paciente)?',100)
-    .map(v=>v.toLowerCase())
-    .filter(v=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)&&v.length<=100);
-  const phones=labeled(fields,'tel[eé]fono(?:\\s+del?\\s+paciente)?|celular',35)
-    .filter(v=>/^\+?[0-9 ()-]{7,35}$/.test(v));
-  const sex=unique(labeled(fields,'sexo(?:\\s+del?\\s+paciente)?',20)
-    .map(v=>v.toLowerCase())
-    .filter(v=>['f','m','femenino','masculino','mujer','hombre'].includes(v)));
-  return {
-    fullName,identifier,birthDate,email:unique(emails),
-    phone:unique(phones),sex,
+function documentRut(values:string[]){
+  const parsed=values.map(normalizeRut);
+  return parsed[0]&&parsed.every(rut=>rut===parsed[0])?values[0]:null;
+}
+
+export function readReferral(text:string,catalog:{code:string;name:string}[]){
+  const get=documentFields(text);
+  const rutValues=get(rutLabels,32),emailValues=get(emailLabels,100),birthValues=get(birthLabels,25);
+  const names=uniqueField(get(['Nombre','Nombres','Nombres del paciente'],90),personPart);
+  const surnames=uniqueField(get(['Apellido','Apellidos','Apellidos del paciente'],90),personPart);
+  const fullNames=get(['Nombre completo','Nombre del paciente','Nombre paciente','Paciente','Paciente nombre'],100);
+  const fullName=uniqueField(fullNames.length?fullNames:[
+    ...(names&&surnames?[names+' '+surnames]:names?[names]:[]),
+  ],documentPerson);
+  const patient:ReferralIdentitySuggestions={
+    fullName,identifier:documentRut(rutValues),
+    birthDate:uniqueField(birthValues,documentDate),
+    email:uniqueField(emailValues,emailValue),
+    phone:uniqueField(get(['Teléfono','Teléfono del paciente','Tel paciente','Tel','Celular','Móvil'],35),phoneValue),
+    sex:uniqueField(get(['Sexo','Sexo del paciente'],20),v=>{
+      const value=v.toLowerCase();
+      return ['f','m','femenino','masculino','mujer','hombre'].includes(value)?value:null;
+    }),
   };
+  const examSections=get(['Examen','Exámenes','Exámenes solicitados','Prestaciones','Prestaciones solicitadas','Pruebas solicitadas'],500);
+  // Aceptar filas de catálogo solas o dentro de una sección de prestaciones. No
+  // buscar palabras en el motivo, observaciones o historia de la persona.
+  const examRows=text.split(/\r?\n|[|│]/).map(row=>documentLabel(row.replace(/^\s*[-•*]\s*/,'').trim()));
+  const aliases:Record<string,string[]>={
+    glicemia:['Glicemia','Glucemia','Glucosa','Glucosa basal','Glucosa en ayunas'],
+    hba1c:['HbA1c','Hb A1c','Hemoglobina glicosilada','Hemoglobina glucosilada'],
+  };
+  const selected=catalog.filter(item=>[item.name,...(aliases[item.code]??[])].some(alias=>{
+    const normalized=documentLabel(alias);
+    return normalized&&(examRows.includes(normalized)||
+      examSections.some(section=>(' '+documentLabel(section)+' ').includes(' '+normalized+' ')));
+  }));
+  return {
+    suggestedPatient:patient,
+    suggestedOtherIdentifier:uniqueField(get(['Pasaporte','Número de pasaporte','N° pasaporte','Identificador externo'],32),
+      v=>/^[a-z0-9][a-z0-9/-]{3,31}$/i.test(v)?v:null),
+    identityNeedsReview:!!((rutValues.length&&!patient.identifier)||(emailValues.length&&!patient.email)||
+      (birthValues.length&&!patient.birthDate)||(fullNames.length&&!fullName)),
+    suggestedExams:selected.map(({code,name})=>({code,name})),
+    suggestedDocumentReference:uniqueField(get(['Folio','Folio documental','Folio solicitud','Folio de solicitud','Nº solicitud','N° solicitud','Nro solicitud','Número de solicitud','Número de la solicitud','Referencia','Referencia de solicitud','Referencia de la solicitud'],100),documentFolio),
+    suggestedPrescriberName:uniqueField(get(['Profesional solicitante','Médico solicitante','Médica solicitante','Derivado por','Solicitado por','Profesional tratante'],120),documentPerson),
+    suggestedRequestDate:uniqueField(get(['Fecha de solicitud','Fecha de la solicitud','Fecha solicitud','Fecha de derivación','Fecha de la derivación','Fecha de emisión','Fecha emisión','Emitido el'],25),v=>documentDate(v,'2000-01-01')),
+    suggestedOrigin:uniqueField(get(['Institución de origen','Centro de origen','Establecimiento','Establecimiento de origen','Procedencia','Centro derivador'],150)),
+    suggestedReason:uniqueField(get(['Motivo','Motivo de derivación','Motivo de la derivación','Motivo de solicitud'],500)),
+    suggestedObservations:uniqueField(get(['Observación','Observaciones','Observaciones de la solicitud','Observaciones médicas'],500)),
+  };
+}
+
+export function suggestReferralIdentity(text:string){
+  return readReferral(text,[]).suggestedPatient;
 }

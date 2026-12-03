@@ -115,9 +115,11 @@ class SilPatientReportValues extends StatelessWidget {
                 ),
               const SizedBox(height: 10),
               Text(
-                report?['measurementSource'] == 'ocr'
-                    ? 'Sugerencias de OCR: coteja cada cifra con el PDF original. No se incluyen en comparaciones automáticas.'
-                    : 'Datos extraídos del PDF. Confírmalos en el original. Esta vista no entrega diagnósticos ni clasifica resultados.',
+                switch (report?['measurementSource']) {
+                  'approved_results' => 'Resultados aprobados de Vitalia, verificados con el PDF publicado.',
+                  'ocr' => 'Sugerencias de OCR: coteja cada cifra con el PDF original. No se incluyen en comparaciones automáticas.',
+                  _ => 'Datos extraídos del PDF. Confírmalos en el documento original.',
+                },
                 style: theme.textTheme.bodySmall,
               ),
             ],

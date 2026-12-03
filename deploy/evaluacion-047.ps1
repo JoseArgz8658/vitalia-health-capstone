@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Preflight','Preparar','ActualizarAplicacion','Iniciar','PrepararIA','Verificar','Credenciales','PersonalizarCredenciales','Documentos','Detener','ReemplazarEscenario','Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048','ActualizarWeb048')]
+    [ValidateSet('Preflight','Preparar','ActualizarAplicacion','Iniciar','PrepararIA','Verificar','Credenciales','PersonalizarCredenciales','Documentos','Detener','ReemplazarEscenario','Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048','ActualizarWeb048','ActualizarAplicacion048')]
     [string]$Accion = 'Preflight',
     [string]$FlutterCommand = 'flutter',
     [string]$CorreoAdministrador,
@@ -155,7 +155,7 @@ try {
     $listening = @(Get-NetTCPConnection -State Listen -LocalPort 5173 -ErrorAction SilentlyContinue).Count -gt 0
     Assert-VitaliaEvaluationPort $listening $ownedWeb
 
-    if ($Accion -in @('Preflight','Preparar','ActualizarAplicacion','ReemplazarEscenario','ActualizarWeb048')) {
+    if ($Accion -in @('Preflight','Preparar','ActualizarAplicacion','ReemplazarEscenario','ActualizarWeb048','ActualizarAplicacion048')) {
         # En Windows, Get-Command flutter puede devolver flutter.bat y flutter
         # (script Unix). Seleccionar un único ejecutable, preferentemente .bat.
         $flutterCandidates = @(Get-Command $FlutterCommand -CommandType Application -ErrorAction SilentlyContinue)
@@ -209,7 +209,7 @@ try {
         Write-Host "PDF ficticios disponibles en: $directory"
     }
 
-    if ($Accion -in @('Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048','ActualizarWeb048')) {
+    if ($Accion -in @('Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048','ActualizarWeb048','ActualizarAplicacion048')) {
         if (!$hasVolume -or !$hasKey) { throw 'No existe una instalación identificada de Vitalia.' }
         if ($Accion -eq 'Iniciar048') {
             Assert-VitaliaEvaluationResume $hasVolume $web
@@ -239,43 +239,6 @@ try {
         }
         if ($status048.schema -ne 48 -or !$status048.verified -or $status048.changed) {
             throw 'Esta acción requiere una migración 048 ya aplicada y verificada. No se migró la base.'
-        }
-        if ($Accion -eq 'ActualizarWeb048') {
-            Assert-VitaliaEvaluationResume $hasVolume $web
-            $webContainers = @($existing | Where-Object {
-                $_.Config.Labels.'com.docker.compose.service' -ceq 'web'
-            })
-            if ($webContainers.Count -ne 1) { throw 'Expected one verified web container.' }
-            $webContainer = $webContainers[0]
-            $built = Join-Path $root 'apps/vitalia/build/web'
-            Push-Location (Join-Path $root 'apps/vitalia')
-            try {
-                & $flutterPath pub get
-                if ($LASTEXITCODE -ne 0) { throw 'Flutter dependency installation failed.' }
-                & $flutterPath build web --release --no-web-resources-cdn `
-                    --dart-define=VITALIA_SIL_MAIN_MODE=true --dart-define=VITALIA_API_SAME_ORIGIN=true `
-                    --dart-define=VITALIA_EVALUATION_047=true
-                if ($LASTEXITCODE -ne 0) { throw 'Flutter web build failed.' }
-                & (Join-Path $PSScriptRoot 'versionar-web.ps1') -WebPath $built
-            } finally { Pop-Location }
-            if ($webContainer.State.Running) {
-                Invoke-VitaliaDocker @('stop', $webContainer.Id)
-            }
-            # No rebuild of API, no Compose recreation, no changes to DB or SMTP.
-            # If copying fails, leave web stopped; rerun this action after fixing it.
-            Copy-Item -Path (Join-Path $built '*') -Destination $web -Recurse -Force
-            Invoke-VitaliaDocker @('start', $webContainer.Id)
-            Invoke-VitaliaDocker @('exec', $webContainer.Id, 'nginx', '-t')
-            foreach ($resource in @('index.html','flutter_bootstrap.js','main.dart.js')) {
-                $localHash = (Get-FileHash -LiteralPath (Join-Path $web $resource) -Algorithm SHA256).Hash.ToLowerInvariant()
-                $servedHash = ((Invoke-VitaliaDocker @('exec', $webContainer.Id, 'sha256sum',
-                    "/usr/share/nginx/html/$resource")) | Out-String).Trim().Split(' ')[0]
-                if ($localHash -cne $servedHash) {
-                    throw "Web container does not serve the expected resource: $resource"
-                }
-            }
-            Write-Host 'Vitalia 048 web updated with versioned resources.'
-            return
         }
         if ($Accion -eq 'Documentos048') {
             $oldKey = $env:VITALIA_047_KEY
@@ -348,6 +311,48 @@ try {
             $config048.services.api.environment.VITALIA_SIL_PREADMISSION -cne 'YES' -or
             $config048.services.api.environment.VITALIA_SIL_PUBLICATION_OUTBOX -cne 'YES') {
             throw 'Configuración restringida 048 incorrecta.'
+        }
+        if ($Accion -in @('ActualizarWeb048','ActualizarAplicacion048')) {
+            Assert-VitaliaEvaluationResume $hasVolume $web
+            $webContainers = @($existing | Where-Object {
+                $_.Config.Labels.'com.docker.compose.service' -ceq 'web'
+            })
+            if ($webContainers.Count -ne 1) { throw 'Expected one verified web container.' }
+            $webContainer = $webContainers[0]
+            $built = Join-Path $root 'apps/vitalia/build/web'
+            Push-Location (Join-Path $root 'apps/vitalia')
+            try {
+                & $flutterPath pub get
+                if ($LASTEXITCODE -ne 0) { throw 'Flutter dependency installation failed.' }
+                & $flutterPath build web --release --no-web-resources-cdn `
+                    --dart-define=VITALIA_SIL_MAIN_MODE=true --dart-define=VITALIA_API_SAME_ORIGIN=true `
+                    --dart-define=VITALIA_EVALUATION_047=true
+                if ($LASTEXITCODE -ne 0) { throw 'Flutter web build failed.' }
+                & (Join-Path $PSScriptRoot 'versionar-web.ps1') -WebPath $built
+            } finally { Pop-Location }
+            if ($Accion -eq 'ActualizarAplicacion048') {
+                Invoke-VitaliaDocker ($runtime048 + @('build','api'))
+                Invoke-VitaliaDocker ($runtime048 + @('up','-d','--no-deps','--no-build','--pull','never',
+                    '--wait','--wait-timeout','120','api','publication-worker'))
+            }
+            if ($webContainer.State.Running) {
+                Invoke-VitaliaDocker @('stop', $webContainer.Id)
+            }
+            # Copiar los recursos al contenedor verificado. PostgreSQL queda fuera de la acción.
+            # If copying fails, leave web stopped; rerun this action after fixing it.
+            Copy-Item -Path (Join-Path $built '*') -Destination $web -Recurse -Force
+            Invoke-VitaliaDocker @('start', $webContainer.Id)
+            Invoke-VitaliaDocker @('exec', $webContainer.Id, 'nginx', '-t')
+            foreach ($resource in @('index.html','flutter_bootstrap.js','main.dart.js')) {
+                $localHash = (Get-FileHash -LiteralPath (Join-Path $web $resource) -Algorithm SHA256).Hash.ToLowerInvariant()
+                $servedHash = ((Invoke-VitaliaDocker @('exec', $webContainer.Id, 'sha256sum',
+                    "/usr/share/nginx/html/$resource")) | Out-String).Trim().Split(' ')[0]
+                if ($localHash -cne $servedHash) {
+                    throw "Web container does not serve the expected resource: $resource"
+                }
+            }
+            Write-Host 'Vitalia 048 actualizada. Ejecuta Verificar048 para comprobar los accesos.'
+            return
         }
         if ($Accion -eq 'PrepararIA048') {
             Assert-VitaliaEvaluationResume $hasVolume $web

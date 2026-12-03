@@ -349,6 +349,19 @@ class AuthApi {
     );
   }
 
+  Future<Map<String, dynamic>> silMainPreviewExternalReport({
+    required String labId,
+    required String orderId,
+    required String fileName,
+    required Uint8List bytes,
+  }) => _silMainPdfRequest(
+    labId: labId,
+    path: 'orders/$orderId/report/preview',
+    fileName: fileName,
+    bytes: bytes,
+    resultsPreview: true,
+  );
+
   Future<Map<String,dynamic>> silMainAttachMedicalRequest({
     required String labId,
     String? orderId,

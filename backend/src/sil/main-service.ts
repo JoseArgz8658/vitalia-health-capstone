@@ -11,10 +11,10 @@ type AdmissionProfile=z.infer<typeof admissionProfileInput>;
 export const preadmissionInput=admissionProfileInput.omit({revision:true});
 type Preadmission=z.infer<typeof preadmissionInput>;
 type AdmissionReason='initial_admission'|'document_review'|'identity_rectification';
-import {suggestMainResults} from './main-results-preview';
-import {renderGeneratedReport,type ReportValue} from './main-generated-report';
-import {suggestMedicalRequestFields} from './medical-request-intake';
-import {suggestReferralIdentity} from './main-referral-identity';
+import {readResultsMetadata,suggestMainResults} from './main-results-preview';
+import {approvedResultDigest,renderGeneratedReport,type ReportValue} from './main-generated-report';
+import {readReferral} from './main-referral-identity';
+import {documentLabel} from './document-fields';
 import {identifyDocument} from '../documents/file-validation';
 import {createSilPatientReportOverview} from './patient-report-overview';
 import {createExamAssistant} from '../exam-assistant/local-model';
@@ -80,12 +80,65 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
     if(!closed.rows.length)throw new SilMainConflict();
     await preadmissionAudit(tx,labId,id,actorId,state,state==='expired'?'expiration':'operator_cancelled');
   }
-  async function readRequest(bytes:Buffer){
-    const direct=await readPdfText(bytes);
-    if(direct.status!=='needs_ocr'||!allowRequestOcr)return direct;
-    const recognized=await readOcr(bytes,'pdf',20000);
-    if(recognized.status!=='requires_review'||!recognized.text?.trim())return direct;
-    return {...direct,status:'text_ready' as const,text:recognized.text,method:'ocr' as const};
+  type RequestPreview=ReturnType<typeof readReferral>&{
+    state:'text_ready'|'needs_ocr'|'rejected';method:'direct'|'ocr';
+  };
+  const requestCache=new Map<string,{expires:number;preview:RequestPreview}>();
+  async function readRequest(labId:string,bytes:Buffer):Promise<RequestPreview>{
+    const now=Date.now();
+    for(const [key,entry] of requestCache)if(entry.expires<=now)requestCache.delete(key);
+    const key=labId+':'+createHash('sha256').update(bytes).digest('hex');
+    const existing=requestCache.get(key);
+    if(existing)return existing.preview;
+    if(readingPdf)throw new SilMainConflict();
+    readingPdf=true;
+    try {
+      const catalog=(await db.query<{code:string;name:string}>(
+        'SELECT code,name FROM public.vitalia_sil_exam_catalog WHERE active ORDER BY name')).rows;
+      const direct=await readPdfText(bytes);
+      let preview:RequestPreview={...readReferral(direct.text??'',catalog),state:direct.status,method:'direct'};
+      const sparse=direct.status==='text_ready'&&(direct.text?.trim().length??0)<90&&
+        !preview.suggestedExams.length&&!preview.suggestedPatient.identifier&&!preview.suggestedPatient.email;
+      if(allowRequestOcr&&(direct.status==='needs_ocr'||sparse)){
+        const scanned=await readOcr(bytes,'pdf',20000);
+        if(scanned.status==='requires_review'&&scanned.text?.trim()&&scanned.pages.length&&
+          !scanned.incidents.length&&scanned.pages.every(page=>Number.isFinite(page.confidence)&&page.confidence>=65)){
+          preview={...readReferral(scanned.text,catalog),state:'text_ready',method:'ocr'};
+        }
+      }
+      if(requestCache.size>=32)requestCache.delete(requestCache.keys().next().value!);
+      requestCache.set(key,{expires:Date.now()+(preview.state==='text_ready'?120000:15000),preview});
+      return preview;
+    }finally{readingPdf=false;}
+  }
+  async function referralMatch(labId:string,preview:RequestPreview){
+    if(preview.identityNeedsReview)return {status:'conflict'};
+    const {identifier,email,birthDate,fullName}=preview.suggestedPatient;
+    const rut=identifier?normalizeRut(identifier):null;
+    if(!rut&&!email)return {status:'insufficient'};
+    const matches=await db.query<{id:string;name:string;email:string;rut:string|null;birthDate:string|null;emailVerified:boolean}>(`
+      SELECT a.id,a.email,concat_ws(' ',p.first_name,p.additional_names,p.first_surname,p.second_surname) AS name,
+        i.normalized_value AS rut,p.birth_date::text AS "birthDate",
+        ${allowPublicationOutbox?`EXISTS(SELECT 1 FROM public.vitalia_sil_main_email_evidence e
+          WHERE e.account_id=a.id AND e.email=a.email AND e.revoked_at IS NULL)`:'false'} AS "emailVerified"
+      FROM public.vitalia_sil_main_patients lp
+      JOIN public.vitalia_accounts a ON a.id=lp.patient_id AND a.role_code='paciente'
+      JOIN public.vitalia_account_roles ar ON ar.account_id=a.id AND ar.role_code='paciente' AND ar.active
+      LEFT JOIN public.vitalia_people p ON p.account_id=a.id
+      LEFT JOIN public.vitalia_person_identifiers i ON i.person_id=p.id AND i.country_code='CL'
+        AND i.identifier_type='RUT' AND i.verification_status='verified'
+      WHERE lp.lab_id=$1 AND lp.active AND (i.normalized_value=$2 OR a.email=$3)
+      LIMIT 3`,[labId,rut,email]);
+    if(!matches.rows.length)return {status:'not_found'};
+    const [candidate]=matches.rows;
+    if(matches.rows.length!==1||(rut&&candidate.rut&&rut!==candidate.rut)||
+       (email&&email!==candidate.email)||(birthDate&&candidate.birthDate&&birthDate!==candidate.birthDate)||
+       (fullName&&candidate.name&&documentLabel(fullName)!==documentLabel(candidate.name)))
+      return {status:'conflict'};
+    const via=rut&&candidate.rut===rut?'verified_rut':
+      email&&candidate.email===email?(candidate.emailVerified?'verified_email':'account_email'):null;
+    if(!via)return {status:'not_found'};
+    return {status:'candidate',via,patient:{id:candidate.id,name:candidate.name||candidate.email,email:candidate.email}};
   }
   // Reutilizar la lógica educativa validada, pero con consultas SQL propias
   // del SIL principal. No se lee ninguna tabla *_demo.
@@ -1430,21 +1483,8 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
       await operator(labId,operatorId);
       identifyDocument(bytes,'application/pdf',fileName);
       if(bytes.length<8||bytes.length>2*1024*1024)throw new SilMainConflict();
-      if(readingPdf)throw new SilMainConflict();
-      readingPdf=true;
-      try {
-        const reading=await readRequest(bytes);
-        const catalog=await db.query<{code:string;name:string}>(
-          'SELECT code,name FROM public.vitalia_sil_exam_catalog WHERE active ORDER BY name');
-        return {
-          state:reading.status,
-          method: 'method' in reading ? reading.method : 'direct',
-          ...suggestMedicalRequestFields(reading.text??'',catalog.rows),
-          suggestedPatient:suggestReferralIdentity(reading.text??''),
-        };
-      } finally {
-        readingPdf=false;
-      }
+      const preview=await readRequest(labId,bytes);
+      return {...preview,patientMatch:await referralMatch(labId,preview)};
     },
 
     // La derivación se conserva antes de que el paciente active la cuenta.
@@ -1453,25 +1493,9 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
       fileName:string,bytes:Buffer,patientEmail:string|null,siteId?:string){
       await operator(labId,operatorId);
       identifyDocument(bytes,'application/pdf',fileName);
-      if(bytes.length<8||bytes.length>2*1024*1024||readingPdf)
-        throw new SilMainConflict();
-      readingPdf=true;
-      let suggestions:Record<string,unknown>;
-      let extractionStatus:'text_ready'|'needs_ocr'|'rejected';
-      try {
-        const reading=await readRequest(bytes);
-        extractionStatus=reading.status;
-        const catalog=await db.query<{code:string;name:string}>(
-          'SELECT code,name FROM public.vitalia_sil_exam_catalog WHERE active ORDER BY name');
-        suggestions={
-          ...suggestMedicalRequestFields(reading.text??'',catalog.rows),
-          suggestedPatient:suggestReferralIdentity(reading.text??''),
-        };
-      } finally {
-        readingPdf=false;
-      }
-      const suggestedEmail=(suggestions.suggestedPatient as {email:string|null}).email;
-      const email=patientEmail??suggestedEmail;
+      if(bytes.length<8||bytes.length>2*1024*1024)throw new SilMainConflict();
+      const {state:extractionStatus,...suggestions}=await readRequest(labId,bytes);
+      const email=patientEmail;
       return transaction(async tx=>{
         await operator(labId,operatorId,tx);
         const site=await chooseSite(tx,labId,operatorId,siteId);
@@ -1657,6 +1681,32 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
       });
     },
 
+    async previewExternalReport(labId:string,orderId:string,operatorId:string,bytes:Buffer){
+      await transaction(async tx=>{
+        await operator(labId,operatorId,tx);
+        await requireOrderSite(tx,labId,orderId,operatorId);
+        if(await clinicalOrder(tx,labId,orderId)!=='registered')throw new SilMainConflict();
+      });
+      identifyDocument(bytes,'application/pdf','informe.pdf');
+      if(bytes.length<8||bytes.length>2*1024*1024||readingPdf)throw new SilMainConflict();
+      readingPdf=true;
+      try {
+        const direct=await readPdfText(bytes);
+        if(direct.status==='text_ready'&&direct.text){
+          const metadata=readResultsMetadata(direct.text);
+          if(!allowRequestOcr||Object.values(metadata).some(value=>typeof value==='string')||direct.text.length>=90)
+            return {state:'text_ready',method:'pdf',metadata};
+        }
+        if(allowRequestOcr&&direct.status!=='rejected'){
+          const scan=await readOcr(bytes,'pdf',20000);
+          if(scan.status==='requires_review'&&scan.text?.trim()&&scan.pages.length&&!scan.incidents.length&&
+            scan.pages.every(page=>Number.isFinite(page.confidence)&&page.confidence>=70))
+            return {state:'text_ready',method:'ocr',metadata:readResultsMetadata(scan.text)};
+        }
+        return {state:direct.status==='rejected'?'unreadable':'needs_review'};
+      }finally{readingPdf=false;}
+    },
+
     async attachReport(labId:string,orderId:string,operatorId:string,
       input:{fileName:string;authorizedProfessionalName:string;
         authorizationReference:string;externallyAuthorizedAt:string;
@@ -1808,6 +1858,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
           identifyDocument(bytes,'application/pdf','informe-'+folio+'.pdf');
         }catch{throw new SilMainConflict();}
         if(bytes.length<8||bytes.length>2*1024*1024)throw new SilMainConflict();
+        const reportSha=createHash('sha256').update(bytes).digest('hex');
         await tx.query(`
           INSERT INTO public.vitalia_sil_main_reports
            (id,order_id,lab_id,patient_id,file_name,pdf_data,pdf_sha256,
@@ -1815,13 +1866,13 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
             externally_authorized_at,patient_match_confirmed,attached_by)
            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true,$12)`,
           [id,orderId,labId,row.patientId,'informe-'+folio+'.pdf',
-           bytes,createHash('sha256').update(bytes).digest('hex'),row.displayName,
+           bytes,reportSha,row.displayName,
            input.authorizationReference.trim(),input.authorizedProfessionalName.trim(),date,operatorId]);
         await tx.query(`UPDATE public.vitalia_sil_main_orders
           SET status='report_attached' WHERE id=$1 AND lab_id=$2`,[orderId,labId]);
         await audit(tx,labId,operatorId,'report_attached',orderId,
           {reportId:id,reportFolio,source:'generated_from_approved_results',
-            resultCount:values.length,issuerIdentityRegistered});
+            reportSha,approvedResultSha:approvedResultDigest(values),resultCount:values.length,issuerIdentityRegistered});
         return {report:{id,orderId,folio:reportFolio,status:'report_attached'}};
       });
     },
