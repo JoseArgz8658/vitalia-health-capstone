@@ -120,8 +120,7 @@ export function createSilPatientEducation(
       }
       const referral=rows.rows[0];
       const wantsObservation=/\b(?:observaci[oó]n(?:es)?|motivo de (?:la )?derivacion)\b/.test(normalized);
-      // Una lectura de cifras pedida por el paciente se obtiene únicamente del
-      // PDF publicado que ya fue autorizado; nunca del modelo generativo.
+      // La lectura de resultados usa el informe publicado y su evidencia autorizada.
       const clinicalInterpretation=/\b(?:normal|anormal|alt[oa]s?|baj[oa]s?|grave|diabetes|riesgo|diagnos|enfermedad|interpret)\b/.test(normalized);
       const wantsReportData=/^[¿¡\s]*(?:(?:que|cuales) (?:datos|informacion)(?:\s+(?:tengo|hay|aparecen|puedo ver|tiene (?:este|el) informe))?|que (?:dice|trae) (?:el|mi|este) informe|datos de (?:mi|este) (?:examen|informe))[?.!\s]*$/.test(normalized);
       const wantsMeasurements=!clinicalInterpretation && (
@@ -142,18 +141,22 @@ export function createSilPatientEducation(
             '• Exámenes solicitados: '+labels.join(', ')+'.',
             ...(referral.prescriberName?['• Profesional de la solicitud: '+referral.prescriberName+'.']:[]),
             ...(referral.documentReference?['• Referencia: '+referral.documentReference+'.']:[]),
-          ]:[(document.measurementSource==='ocr'?'Posibles valores detectados mediante OCR en el informe ':'Valores detectados en el PDF del informe ')+document.orderNumber+':']),
+          ]:[(document.measurementSource==='ocr'?'Posibles valores detectados mediante OCR en el informe ':document.measurementSource==='approved_results'?'Resultados aprobados del informe ':'Valores detectados en el PDF del informe ')+document.orderNumber+':']),
         ];
-        if(!document.measurements.length){
+        const qualitative=document.qualitativeMeasurements??[];
+        if(!document.measurements.length&&!qualitative.length){
           lines.push('No pude identificar valores numéricos con su unidad de manera confiable en este PDF. Abre el informe original para revisar las cifras.');
         }else{
           lines.push(...document.measurements.map(item=>
             '• '+item.analyte+': '+String(item.value).replace('.',',')+' '+item.unit+
             (item.explanation?'. '+item.explanation:'.')));
+          lines.push(...qualitative.map(item=>'• '+item.analyte+': '+item.value+'.'));
         }
         lines.push(document.measurementSource==='ocr'
           ? 'Son sugerencias de OCR que pueden contener errores de lectura. Confirma cada cifra en el PDF original. No se utilizan para comparaciones automáticas.'
-          : 'Son datos extraídos del PDF publicado, no una interpretación clínica. Comprueba las cifras en el documento original.');
+          : document.measurementSource==='approved_results'
+            ? 'Son resultados aprobados de Vitalia vinculados al PDF publicado.'
+            : 'Son datos extraídos del PDF publicado, no una interpretación clínica. Comprueba las cifras en el documento original.');
         return result(lines.join('\n'),'informe');
       }
       if(/\bquien\b.{0,42}\b(?:pidio|solicito|derivo|indico|ordeno|mando)\b|\b(?:medico|profesional) (?:solicitante|derivador)\b/.test(normalized)){

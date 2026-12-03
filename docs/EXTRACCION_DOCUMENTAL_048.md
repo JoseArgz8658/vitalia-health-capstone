@@ -22,7 +22,8 @@ generada por Vitalia se volvía a leer como si proviniera de un tercero.
    La lectura de un informe externo también permite revisar datos rotulados del
    encabezado. El folio documental se muestra separado de la referencia de
    autorización y no la sustituye. Los resultados cualitativos se muestran como
-   texto del original en la vista previa, sin ingresarlos al campo numérico.
+   texto del original en la vista previa y el portal, sin ingresarlos al campo
+   numérico ni incorporarlos a estadísticas.
 5. Los informes internos nuevos registran en la auditoría inmutable la huella
    del PDF y la huella canónica del conjunto aprobado. El portal comprueba la
    pertenencia, la publicación y ambas huellas antes de usar las cifras
@@ -43,7 +44,8 @@ del PDF se trata como evidencia y no se ejecuta como una instrucción.
 
 `backend/test/sil-document-extraction.test.cjs` cubre campos rotulados,
 tablas, contradicciones, unidades, cifras, cualitativos y comparación.
-`backend/test/sil-request-ocr.test.cjs` ejecuta OCR sobre un escaneo sintético.
+`backend/test/sil-request-ocr.test.cjs` ejecuta OCR sobre una derivación escaneada sintética. El conjunto incluye
+también un informe rasterizado con glucosa y HbA1c, procesado con OCR real.
 `backend/test/sil-main-results-ocr.test.cjs` simula resultados OCR para
 comprobar rechazo de baja confianza, unidad y muestra.
 `backend/test/sil-main-journey.cjs` verifica con PostgreSQL el recorrido desde

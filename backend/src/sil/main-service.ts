@@ -1174,7 +1174,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
            scanned.pages.some(page=>!Number.isFinite(page.confidence)||page.confidence<70)){
           return {state:'ocr_low_confidence',items:[],method:'ocr',requiresReview:true};
         }
-        return {...suggestMainResults(scanned.text,barcodes,analytes),method:'ocr',requiresReview:true};
+        return {...suggestMainResults(scanned.text,barcodes,analytes,true),method:'ocr',requiresReview:true};
       } finally {
         readingPdf=false;
       }

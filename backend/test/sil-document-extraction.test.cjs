@@ -120,3 +120,17 @@ test('comparación separa métodos y laboratorios aunque tengan el mismo nombre'
   expect(result.reports.every(row=>row.measurements.length===1)).toBe(true);
   expect(result.statistics).toEqual([]);
 });
+
+test('OCR real de un informe escaneado conserva las cifras y admite el alias HbAlc solo en la lectura OCR',async()=>{
+  const {pdf}=require('./sil-document-scan-fixture.json');
+  const barcode='LAB-11111111-1111-4111-8111-111111111111';
+  const start=performance.now();
+  const service=createSilMainService({}, {allowRequestOcr:true});
+  service.clinicalDetails=async()=>({status:'registered',containers:[{barcode}],analytes:analytes.slice(0,2)});
+  const response=await service.previewAnalytes('lab','order','operator',Buffer.from(pdf,'base64'));
+  expect(response).toMatchObject({state:'text_ready',method:'ocr',requiresReview:true});
+  expect(response.items.map(item=>item.suggestedValue)).toEqual([91.25,5.4]);
+  expect(readDocumentMeasurements('HbAlc 5,4 %',analytes)[1].suggestedValue).toBeNull();
+  expect(readDocumentMeasurements('HbAlc S,4 %',analytes,true)[1].suggestedValue).toBeNull();
+  console.log('OCR rasterizado: 2/2 cifras sugeridas, ambas pendientes de cotejo; '+(performance.now()-start).toFixed(1)+' ms');
+},30000);

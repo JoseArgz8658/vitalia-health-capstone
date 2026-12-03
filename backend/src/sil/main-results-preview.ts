@@ -14,10 +14,14 @@ const interval=`(?:${decimal}\\s*(?:-|–|a)\\s*${decimal}|[<>≤≥]=?\\s*${dec
 const separator='[ \\t:|;]';
 const boundary='(?=$|[ \\t|;])';
 
-export function readDocumentMeasurements(text:string,analytes:DocumentAnalyte[]){
+export function readDocumentMeasurements(text:string,analytes:DocumentAnalyte[],ocr=false){
   const lines=text.split(/\r?\n/).map(line=>withoutAccents(line).replace(/[^\S\t]/g,' ').replace(/−/g,'-').trim());
   const items=analytes.map(row=>{
-    const labels=[row.analyte,...(aliases[documentLabel(row.analyte)]??[])].filter(Boolean)
+    const name=documentLabel(row.analyte);
+    // Errores conocidos en el rótulo HbA1c. No aplicar correcciones a cifras,
+    // barras, identificadores ni unidades, incluso con OCR de alta confianza.
+    const ocrLabels=ocr&&name==='hba1c'?['HbAlc','HbAıc','HbA l c']:[];
+    const labels=[row.analyte,...(aliases[name]??[]),...ocrLabels].filter(Boolean)
       .sort((a,b)=>b.length-a.length).map(value=>escape(withoutAccents(value)));
     const label='^(?:'+labels.join('|')+')';
     const sameName=new RegExp(label+'(?=$|[ \\t:|;(])','i');
@@ -68,7 +72,7 @@ export function readResultsMetadata(text:string){
 }
 
 /** La vista previa de operador mantiene el cotejo de todas las muestras. */
-export function suggestMainResults(text:string,barcodes:string[],analytes:DocumentAnalyte[]){
+export function suggestMainResults(text:string,barcodes:string[],analytes:DocumentAnalyte[],ocr=false){
   const documentCodes=new Set(Array.from(text.matchAll(
     /(?<![\p{L}\p{N}_-])LAB-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?![\p{L}\p{N}_-])/giu,
   ),match=>match[0].toUpperCase()));
@@ -76,5 +80,5 @@ export function suggestMainResults(text:string,barcodes:string[],analytes:Docume
     barcodes.some(code=>!documentCodes.has(code.toUpperCase()))){
     return {state:'sample_mismatch' as const,items:[]};
   }
-  return {state:'text_ready' as const,items:readDocumentMeasurements(text,analytes),metadata:readResultsMetadata(text)};
+  return {state:'text_ready' as const,items:readDocumentMeasurements(text,analytes,ocr),metadata:readResultsMetadata(text)};
 }

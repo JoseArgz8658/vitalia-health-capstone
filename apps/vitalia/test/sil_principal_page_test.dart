@@ -308,6 +308,7 @@ void main() {
     expect(submit, findsNothing);
     await _selectSavedReferral(tester);
     expect(find.text('Documento procesado'), findsOneWidget);
+    expect(find.text('Documento procesado parcialmente'), findsOneWidget);
     expect(find.text('1 examen identificado.'), findsOneWidget);
     expect(find.text('3 de 6 datos identificatorios encontrados.'), findsOneWidget);
     expect(find.text('Datos identificatorios sugeridos por el PDF'), findsOneWidget);

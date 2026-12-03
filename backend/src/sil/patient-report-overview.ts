@@ -24,8 +24,9 @@ function explanation(item:Analyte){
   })[0]?.purpose??null;
 }
 type Measurement=Analyte&{value:number;explanation:string|null;documentValue?:string|null;referenceInterval?:string|null};
-function readMeasurements(text:string,analytes:Analyte[]):Measurement[]{
-  return readDocumentMeasurements(text,analytes).flatMap(item=>item.suggestedValue===null?[]:[{
+type QualitativeMeasurement=Analyte&{value:string};
+function readMeasurements(items:ReturnType<typeof readDocumentMeasurements>):Measurement[]{
+  return items.flatMap(item=>item.suggestedValue===null?[]:[{
     examCode:item.examCode,analyte:item.analyte,unit:item.unit,value:item.suggestedValue,
     documentValue:item.documentValue,referenceInterval:item.referenceInterval,explanation:explanation(item),
   }]);
@@ -68,7 +69,8 @@ function explainReferralObservation(observation:string|null):string|null{
 }
 
 type ReadReport = {
-  measurements:ReturnType<typeof readMeasurements>;
+  measurements:Measurement[];
+  qualitativeMeasurements:QualitativeMeasurement[];
   measurementSource:'pdf'|'ocr'|'approved_results'|'unavailable';
   metadata:ReturnType<typeof readResultsMetadata>;
   observation:string|null;
@@ -116,7 +118,11 @@ export function createSilPatientReportOverview(db:Pick<Pool,'query'>,read=readPd
         }
       }catch{ /* no entregar cifras no comprobables */ }
     }
-    return {measurements:structured??readMeasurements(text,row.analytes),measurementSource,metadata:readResultsMetadata(text),
+    const parsed=structured?[]:readDocumentMeasurements(text,row.analytes,measurementSource==='ocr');
+    const qualitativeMeasurements=parsed.flatMap(item=>item.qualitativeValue===null?[]:[{
+      examCode:item.examCode,analyte:item.analyte,unit:item.unit,value:item.qualitativeValue,
+    }]);
+    return {measurements:structured??readMeasurements(parsed),qualitativeMeasurements,measurementSource,metadata:readResultsMetadata(text),
       observation:readSilReferralObservation(await textFrom(row.requestPdf,row.requestSha))};
   }
   return async(patientId:string,reportIds:string[])=>{
@@ -213,9 +219,9 @@ export function createSilPatientReportOverview(db:Pick<Pool,'query'>,read=readPd
       const seen=new Set<string>();
       for(let i=0;i<found.rows.length;i++){
         const row=found.rows[i];
-        const {measurements,observation,measurementSource,metadata}=documents[i];
+        const {measurements,qualitativeMeasurements,observation,measurementSource,metadata}=documents[i];
         reports.push({id:row.id,orderNumber:row.orderNumber,laboratory:row.laboratory,
-          authorizedAt:row.authorizedAt,measurements,measurementSource,metadata,observation,
+          authorizedAt:row.authorizedAt,measurements,qualitativeMeasurements,measurementSource,metadata,observation,
           observationExplanation:explainReferralObservation(observation),reference:row.reference});
         // Las sugerencias OCR no son cifras verificadas; no entran al cálculo.
         if(!['pdf','approved_results'].includes(measurementSource)||metadata.methodAmbiguous)continue;

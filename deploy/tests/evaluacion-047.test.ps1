@@ -101,7 +101,7 @@ Expect-Rejected { Assert-VitaliaEvaluationConfiguration $modelConfig $instance }
 Write-Host 'Ollama: rechaza publicación de puertos y montaje del volumen PostgreSQL.'
 
 # Las acciones candidatas nunca aplican la migración ni reconstruyen la base.
-$start048 = $installer.IndexOf("if (" + '$Accion' + " -in @('Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048','ActualizarWeb048'))")
+$start048 = $installer.IndexOf("if (" + '$Accion' + " -in @('Estado048','Iniciar048','Verificar048','Credenciales048','Documentos048','PrepararIA048','ActualizarWeb048','ActualizarAplicacion048'))")
 if ($start048 -lt 0 -or $updateStart -le $start048) { throw 'Faltan acciones de estado y arranque 048.' }
 $block048 = $installer.Substring($start048,$updateStart-$start048)
 if ($block048 -match '--(?:apply|prepare|replace-scenario)\b') {
@@ -125,22 +125,33 @@ Write-Host '048: consulta, accesos, documentos, IA y arranque condicionados al h
 
 # La actualización web 048 debe conservar la identidad y el estado de la
 # instalación. No puede reconstruir imágenes ni iniciar otros servicios.
-$webUpdateStart = $block048.IndexOf("if (" + '$Accion' + " -eq 'ActualizarWeb048')")
+$webUpdateStart = $block048.IndexOf('$updateWeb048 = {')
+$webOnlyStart = $block048.IndexOf("if (" + '$Accion' + " -eq 'ActualizarWeb048')")
 $webUpdateEnd = $block048.IndexOf("if (" + '$Accion' + " -eq 'Documentos048')")
-if ($webUpdateStart -lt 0 -or $webUpdateEnd -le $webUpdateStart) {
+if ($webUpdateStart -lt 0 -or $webOnlyStart -le $webUpdateStart -or $webUpdateEnd -le $webOnlyStart) {
     throw 'Falta la actualización exclusiva de la web 048.'
 }
-$webUpdate = $block048.Substring($webUpdateStart,$webUpdateEnd-$webUpdateStart)
+$webUpdate = $block048.Substring($webUpdateStart,$webOnlyStart-$webUpdateStart)
+$webOnly = $block048.Substring($webOnlyStart,$webUpdateEnd-$webOnlyStart)
 if ($webUpdate -match "('--apply'|'--prepare'|'--replace-scenario'|'up'|'build','api'|'down'|'--remove-orphans')" -or
     $webUpdate -notmatch 'Assert-VitaliaEvaluationResume' -or
     $webUpdate -notmatch 'versionar-web\.ps1' -or
     $webUpdate -notmatch 'sha256sum' -or
     !$webUpdate.Contains('Invoke-VitaliaDocker @(''stop'', $webContainer.Id)') -or
-    !$webUpdate.Contains('Invoke-VitaliaDocker @(''start'', $webContainer.Id)')) {
+    !$webUpdate.Contains('Invoke-VitaliaDocker @(''start'', $webContainer.Id)') -or
+    $webOnly -notmatch '& \$updateWeb048\s+return') {
     throw 'La actualización web 048 debe limitarse al contenedor web verificado.'
 }
-Write-Host '048: actualización web con versionado, sin reconstrucción del volumen.'
-
+$appUpdateStart = $block048.IndexOf("if (" + '$Accion' + " -eq 'ActualizarAplicacion048')")
+$appUpdateEnd = $block048.IndexOf("if (" + '$Accion' + " -eq 'PrepararIA048')")
+if ($appUpdateStart -lt 0 -or $appUpdateEnd -le $appUpdateStart) { throw 'Falta actualización de aplicación 048.' }
+$appUpdate = $block048.Substring($appUpdateStart,$appUpdateEnd-$appUpdateStart)
+if ($appUpdate -notmatch "'build','api'" -or $appUpdate -notmatch "'--no-deps'" -or
+    $appUpdate -notmatch "'api','publication-worker'" -or
+    $appUpdate -match "'postgres'|'prepare'|'down'|'--remove-orphans'") {
+    throw 'ActualizarAplicacion048 debe conservar el servicio y el volumen PostgreSQL.'
+}
+Write-Host '048: actualización web y reinicio de API/worker sin reconstrucción de PostgreSQL.'
 
 # La configuración candidata separa el proceso SMTP y las credenciales.
 $modelConfig.services.ollama.volumes[0].source='ollama_evaluacion_047'

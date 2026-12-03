@@ -3151,13 +3151,15 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                 color: readable ? scheme.primary : scheme.onSurfaceVariant),
               const SizedBox(width: 8),
               Expanded(child: Text(
-                readable ? (missing.isEmpty && exams.isNotEmpty ? 'Datos identificados' : 'Documento procesado parcialmente') :
+                readable ? 'Documento procesado' :
                   preview == null ? 'No se pudo leer el PDF' : 'Lectura sin texto utilizable',
                 style: Theme.of(context).textTheme.titleMedium,
               )),
             ]),
             const SizedBox(height: 6),
             if (readable) ...[
+              Text(missing.isEmpty && exams.isNotEmpty
+                  ? 'Datos identificados' : 'Documento procesado parcialmente'),
               Text(exams.length == 1 ? '1 examen identificado.' :
                 '${exams.length} exámenes identificados.'),
               if (exams.isNotEmpty) Text(exams.join(' · ')),
