@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {type Pool} from 'pg';
 import {createLoginAttemptLimiter} from '../auth/login-limit';
 import {readPdfText} from '../pdf/reader';
+import {readOcr} from '../ocr/reader';
 import {SilEducationBusy,SilEducationNotFound} from './patient-education';
 import {normalize} from '../exam-assistant/contract';
 import {educationalEvidence} from '../exam-assistant/knowledge';
@@ -21,18 +22,24 @@ const synonyms:Record<string,string[]>={
 };
 
 function readMeasurements(text:string,analytes:Analyte[]){
-  const lines=text.split(/\r?\n/).map(line=>normalize(line).trim());
+  const lines=text.split(/\r?\n/).map(line=>normalize(line).replace(/[^\S\r\n]/g,' ').replace(/−/g,'-').trim());
   return analytes.flatMap(item=>{
     const analyte=normalize(item.analyte);
     const labels=[analyte,...(synonyms[analyte]??[])].map(escape).join('|');
     const unit=escape(normalize(item.unit)).replace(/\//g,'\\s*/\\s*');
     // Requiere que analito, valor y unidad sean columnas contiguas de la misma fila.
-    const pattern=new RegExp(
-      '^(?:'+labels+')[ \\t:|]+([+-]?\\d{1,9}(?:[.,]\\d{1,4})?)[ \\t|]+'
-      +unit+'(?=$|[ \\t|])');
+    const number='([+-]?\\d{1,9}(?:[.,]\\d{1,4})?)';
+    const boundary='(?=$|[ \\t|;])';
+    const patterns=[
+      new RegExp('^(?:'+labels+')[ \\t:|;]+'+number+'[ \\t|;]*'+unit+boundary),
+      // Algunas tablas imprimen la unidad junto al nombre del analito.
+      new RegExp('^(?:'+labels+')[ \\t]*\\('+unit+'\\)[ \\t:|;]+'+number+boundary),
+    ];
     const values=new Set(lines.flatMap(line=>{
-      const match=pattern.exec(line);
-      return match?[Number(match[1].replace(',','.'))]:[];
+      const match=patterns.map(pattern=>pattern.exec(line)).find(Boolean);
+      // No inferir si un separador de miles puede confundirse con decimales.
+      return match&&!/^[+-]?[1-9]\d{0,2}[.,]\d{3}$/.test(match[1])
+        ?[Number(match[1].replace(',','.'))]:[];
     }));
     if(values.size!==1)return [];
     const evidence=educationalEvidence({
@@ -62,21 +69,54 @@ function explainReferralObservation(observation:string|null):string|null{
   return null;
 }
 
-export function createSilPatientReportOverview(db:Pick<Pool,'query'>,read=readPdfText,source:'demo'|'main'='demo'){
+type ReadReport = {
+  measurements:ReturnType<typeof readMeasurements>;
+  measurementSource:'pdf'|'ocr'|'unavailable';
+  observation:string|null;
+};
+export function createSilPatientReportOverview(db:Pick<Pool,'query'>,read=readPdfText,
+  source:'demo'|'main'='demo',allowOcr=false){
+  // Caché acotada de datos derivados, nunca de archivos ni texto clínico íntegro.
+  // Siempre se comprueba propiedad y publicación en PostgreSQL antes de usarla.
+  const cache=new Map<string,{until:number;data:ReadReport}>();
+  const inFlight=new Map<string,Promise<ReadReport[]>>();
   const busy=new Set<string>();
-  const allow=createLoginAttemptLimiter();
+  const allow=createLoginAttemptLimiter(Date.now,20);
+  const valid=(pdf:Buffer|null,sha:string|null):pdf is Buffer=>
+    !!pdf&&!!sha&&pdf.length<=2*1024*1024&&createHash('sha256').update(pdf).digest('hex')===sha;
   async function textFrom(pdf:Buffer|null,sha:string|null){
-    if(!pdf||!sha||pdf.length>2*1024*1024||
-      createHash('sha256').update(pdf).digest('hex')!==sha)return '';
+    if(!valid(pdf,sha))return '';
     try{
       const result=await read(pdf);
       return result.status==='text_ready'?(result.text??''):'';
     }catch{return '';}
   }
+  const cacheKey=(patientId:string,row:PublishedRow)=>JSON.stringify([
+    patientId,row.id,row.sha,row.requestSha,row.analytes,
+    // No reutilizar resultados si el documento actual no coincide con la huella.
+    valid(row.pdf,row.sha),valid(row.requestPdf,row.requestSha),
+  ]);
+  async function readOne(row:PublishedRow):Promise<ReadReport>{
+    let text='',measurementSource:ReadReport['measurementSource']='unavailable';
+    if(valid(row.pdf,row.sha)){
+      try{
+        const result=await read(row.pdf);
+        if(result.status==='text_ready'&&result.text){
+          text=result.text;measurementSource='pdf';
+        }else if(result.status==='needs_ocr'&&allowOcr){
+          const scanned=await readOcr(row.pdf,'pdf',15000);
+          if(scanned.status==='requires_review'&&scanned.text?.trim()&&
+            scanned.pages.length>0&&scanned.incidents.length===0&&
+            scanned.pages.every(page=>Number.isFinite(page.confidence)&&page.confidence>=90)){
+            text=scanned.text;measurementSource='ocr';
+          }
+        }
+      }catch{ /* no entregar cifras no comprobables */ }
+    }
+    return {measurements:readMeasurements(text,row.analytes),measurementSource,
+      observation:readSilReferralObservation(await textFrom(row.requestPdf,row.requestSha))};
+  }
   return async(patientId:string,reportIds:string[])=>{
-    if(busy.has(patientId)||busy.size>=2||!allow(patientId))throw new SilEducationBusy();
-    busy.add(patientId);
-    try{
       const sql=source==='main'
         ? `SELECT r.id,'VH-' || lpad(o.order_number::text,6,'0') AS "orderNumber",
              r.issuing_laboratory AS laboratory,r.externally_authorized_at AS "authorizedAt",
@@ -120,18 +160,51 @@ export function createSilPatientReportOverview(db:Pick<Pool,'query'>,read=readPd
       const found=await db.query<PublishedRow>(sql,[patientId,reportIds]);
       if(found.rows.length!==reportIds.length)throw new SilEducationNotFound();
 
+      const now=Date.now();
+      for(const [key,entry] of cache)if(entry.until<=now)cache.delete(key);
+      const keys=found.rows.map(row=>cacheKey(patientId,row));
+      const batchKey=JSON.stringify(keys);
+      let documents:ReadReport[];
+      if(keys.every(key=>cache.has(key))){
+        documents=keys.map(key=>cache.get(key)!.data);
+      }else{
+        const existing=inFlight.get(batchKey);
+        if(existing)documents=await existing;
+        else{
+          if(busy.has(patientId)||busy.size>=2||!allow(patientId))throw new SilEducationBusy();
+          busy.add(patientId);
+          const work=(async()=>{
+            const results:ReadReport[]=[];
+            for(let i=0;i<found.rows.length;i++){
+              const key=keys[i];
+              const data=cache.get(key)?.data??await readOne(found.rows[i]);
+              results.push(data);
+              if(cache.size>=256&&!cache.has(key))cache.delete(cache.keys().next().value!);
+              // Reintentar lecturas fallidas tras un intervalo breve, no saturar.
+              cache.set(key,{data,until:Date.now()+(data.measurementSource==='unavailable'?15000:5*60_000)});
+            }
+            return results;
+          })();
+          inFlight.set(batchKey,work);
+          try{documents=await work;}finally{
+            inFlight.delete(batchKey);busy.delete(patientId);
+          }
+        }
+      }
       const reports=[];
       const groups=new Map<string,{
         analyte:string;unit:string;laboratory:string;
         measurements:{orderNumber:string;authorizedAt:Date;value:number}[];
       }>();
       const seen=new Set<string>();
-      for(const row of found.rows){
-        const measurements=readMeasurements(await textFrom(row.pdf,row.sha),row.analytes);
-        const observation=readSilReferralObservation(await textFrom(row.requestPdf,row.requestSha));
+      for(let i=0;i<found.rows.length;i++){
+        const row=found.rows[i];
+        const {measurements,observation,measurementSource}=documents[i];
         reports.push({id:row.id,orderNumber:row.orderNumber,laboratory:row.laboratory,
-          authorizedAt:row.authorizedAt,measurements,observation,
+          authorizedAt:row.authorizedAt,measurements,measurementSource,observation,
           observationExplanation:explainReferralObservation(observation),reference:row.reference});
+        // Las sugerencias OCR no son cifras verificadas; no entran al cálculo.
+        if(measurementSource!=='pdf')continue;
         for(const item of measurements){
           const key=JSON.stringify([row.laboratory,item.examCode,item.analyte,item.unit]);
           const dedup=JSON.stringify([key,row.sha]);
@@ -149,8 +222,5 @@ export function createSilPatientReportOverview(db:Pick<Pool,'query'>,read=readPd
           maximum:Math.max(...values),mean:values.reduce((sum,value)=>sum+value,0)/values.length};
       });
       return {reports,statistics};
-    }finally{
-      busy.delete(patientId);
-    }
   };
 }
