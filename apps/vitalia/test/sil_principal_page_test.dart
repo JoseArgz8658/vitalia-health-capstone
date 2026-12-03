@@ -417,6 +417,7 @@ void main() {
         expect(find.text('Documento procesado'), findsNothing);
       } else {
         expect(find.text('Documento procesado'), findsOneWidget);
+        expect(find.text('2 exámenes identificados.'), findsOneWidget);
         expect(find.text('No se encontraron datos identificatorios del paciente.'), findsOneWidget);
         expect(find.textContaining('No detectados: Nombre completo, RUT/RUN'), findsOneWidget);
         expect(find.text('La fecha de hoy es una sugerencia, no un dato del PDF.'), findsOneWidget);
