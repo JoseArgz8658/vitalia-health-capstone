@@ -661,6 +661,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('104'),findsNothing,
       reason:'Nunca mostrar cifras del laboratorio anterior.');
+    expect(find.text('0'),findsWidgets);
     final reports = find.widgetWithText(TextButton, 'Informes');
     expect(reports, findsOneWidget);
     await tester.ensureVisible(reports);
@@ -669,7 +670,6 @@ void main() {
     expect(find.text('Cargar informe para revisión'), findsOneWidget);
     expect(find.text('Informes pendientes'), findsNothing);
     expect(find.text('Publicar informe'), findsNothing);
-    expect(find.text('0'),findsWidgets);
     expect(tester.takeException(),isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
