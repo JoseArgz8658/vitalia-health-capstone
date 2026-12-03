@@ -107,6 +107,24 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
   Future<void> _write(String action, Map<String, dynamic> body) async {
     await widget.api.silMainRequest('$_path/$action', body: body);
     await _load();
+    if (!mounted) return;
+    final containers = (_details?['containers'] as List? ?? []).whereType<Map>();
+    final remaining = containers.where((row) => row['barcode'] == null).length;
+    final message = switch (action) {
+      'samples' => remaining > 0
+        ? 'Muestra recibida. Quedan $remaining contenedores por registrar.'
+        : 'Muestras recibidas. Ahora ingresa los resultados o lee el PDF de resultados.',
+      'results' => 'Resultados guardados. Quedaron pendientes de revisión.',
+      'review' => body['decision'] == 'approved'
+        ? 'Resultados aprobados. Ya puedes generar el informe PDF.'
+        : 'Resultados devueltos. Corrige los valores y vuelve a guardarlos.',
+      _ => null,
+    };
+    if (message != null) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   Future<void> _generateReport() async {
@@ -382,8 +400,12 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
                     Text(
                       readOnlyWithoutRecords ? 'Consulta histórica de la orden'
                         : open && status == 'approved' ? 'Resultados aprobados · Informe por generar'
-                        : open && sampled ? 'Orden activa · Resultados'
+                        : open && status == 'pending' ? 'Resultados pendientes de revisión'
+                        : open && status == 'returned' ? 'Resultados devueltos · Corrección pendiente'
+                        : open && sampled ? 'Muestras recibidas · Resultados por ingresar'
                         : open ? 'Orden activa · Muestras por registrar'
+                        : _details?['status'] == 'report_attached' ? 'Informe pendiente de revisión'
+                        : _details?['status'] == 'report_published' ? 'Informe publicado'
                         : 'Seguimiento de la orden',
                       style: const TextStyle(
                         color: ColoresVitalia.azulActivo,
@@ -395,13 +417,22 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
                         'Vitalia. Puedes consultar el PDF y el historial.'
                       : open && status == 'approved'
                         ? 'Genera el informe a partir de los resultados aprobados o adjunta un PDF autorizado externo desde Órdenes.'
+                      : open && status == 'pending'
+                        ? widget.canReview
+                          ? 'Coteja los valores y aprueba los resultados o devuélvelos para corregir.'
+                          : 'Un operador con permiso de revisión debe aprobar o devolver los resultados.'
+                      : open && status == 'returned'
+                        ? 'Corrige los valores y selecciona Guardar resultados para revisión.'
                       : open && sampled
-                        ? 'Registra y revisa los resultados de la orden.'
+                        ? 'Ingresa los valores por analito o lee el PDF de resultados. Luego guárdalos para revisión.'
                       : open
                         ? 'Revisa los contenedores requeridos, registra su '
                           'recepción y continúa con los resultados.'
-                        : 'Consulta los registros disponibles y las '
-                          'acciones habilitadas para su estado.'),
+                        : _details?['status'] == 'report_attached'
+                          ? 'El PDF está pendiente de revisión documental. Continúa desde Revisión interna si tienes permiso.'
+                          : _details?['status'] == 'report_published'
+                            ? 'El informe ya está disponible en el portal del paciente. Consulta el historial para conocer el estado del aviso.'
+                            : 'Consulta los registros disponibles y las acciones habilitadas para su estado.'),
                   ],
                 )),
               ],

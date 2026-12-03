@@ -21,10 +21,16 @@ class _ClinicalApi extends AuthApi {
 }
 
 class _ApprovedClinicalApi extends AuthApi {
+  _ApprovedClinicalApi({this.resultStatus = 'approved'});
+  String resultStatus;
   final List<Map<String, dynamic>> sent = [];
   @override
   Future<Map<String, dynamic>> silMainRequest(String path,
       {Map<String, dynamic>? body}) async {
+    if (path.endsWith('/review')) {
+      resultStatus = body!['decision'] as String;
+      return {'status': resultStatus};
+    }
     if (path.endsWith('/report')) {
       sent.add(body!);
       return {'report': {'status': 'report_attached'}};
@@ -33,7 +39,7 @@ class _ApprovedClinicalApi extends AuthApi {
       'status': 'registered',
       'containers': [{'code': 'edta', 'label': 'Tubo EDTA', 'barcode': 'LAB-1'}],
       'analytes': [{'examCode':'hba1c','analyte':'HbA1c','unit':'%'}],
-      'results': {'status':'approved','values': [
+      'results': {'status':resultStatus,'values': [
         {'examCode':'hba1c','analyte':'HbA1c','numericValue':5.4},
       ]},
     };
@@ -41,6 +47,31 @@ class _ApprovedClinicalApi extends AuthApi {
 }
 
 void main() {
+  testWidgets('aprobación comunica la próxima acción en la misma orden', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _ApprovedClinicalApi(resultStatus: 'pending');
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: SingleChildScrollView(child: SilMainClinicalPanel(
+        api: api, labId: 'lab', initialOrderId: 'order',
+        orders: const [{'id':'order','orderNumber':104}],
+        canReview: true, onExpired: () {}, onOrderChanged: (_) {},
+      )),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('Generar informe PDF'), findsNothing);
+    final approve=find.text('Aprobar resultados');
+    await tester.ensureVisible(approve);
+    await tester.tap(approve);
+    await tester.pumpAndSettle();
+    expect(api.resultStatus,'approved');
+    expect(find.text('Resultados aprobados · Informe por generar'), findsOneWidget);
+    expect(find.text('Generar informe PDF'), findsOneWidget);
+    expect(find.text('Resultados aprobados. Ya puedes generar el informe PDF.'), findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('informe de resultados aprobados requiere confirmaciones y envía a revisión',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(1280, 1000));

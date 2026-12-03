@@ -14,6 +14,8 @@ class _StationApi extends AuthApi {
   final operatorSiteActions=<Map<String,dynamic>>[];
   final operatorInvitations=<Map<String,dynamic>>[];
   final pendingCompletions=<Map<String,dynamic>>[];
+  bool manualOrderCreated=false;
+  static const newOrder='99999999-9999-4999-8999-999999999999';
   final savedProfiles=<Map<String,dynamic>>[];
   final pendingClosures=<Map<String,dynamic>>[];
   final requestPaths=<String>[];
@@ -44,6 +46,13 @@ class _StationApi extends AuthApi {
     final requestPath=requestUri.path;
     requestPaths.add(requestPath);
     if (requestPath.endsWith('/orders')) orderQueries.add(requestUri.queryParameters);
+    if (requestPath=='/labs/$allowedLab/orders' && body!=null){
+      manualOrderCreated=true;
+      return {'order':{'id':newOrder,'orderNumber':104,'status':'registered'}};
+    }
+    if (requestPath=='/labs/$allowedLab/orders/$newOrder/clinical'){
+      return {'status':'registered','containers':[{'code':'edta','label':'Tubo EDTA'}]};
+    }
     if (requestPath=='/labs/$allowedLab/summary') {
       if (unavailableSummary) throw StateError('Sin resumen de prueba');
       return {'summary': expandedSummary
@@ -526,6 +535,18 @@ void main() {
     expect(find.text('Cambiar paciente'), findsOneWidget);
     expect(find.text('Ana Prueba'),findsOneWidget);
     expect(find.text('prueba@example.invalid'),findsOneWidget);
+    final register=find.text('Registrar orden');
+    await tester.ensureVisible(register);
+    await tester.tap(register);
+    await tester.pumpAndSettle();
+    expect(api.manualOrderCreated,true);
+    final next=find.text('Continuar con muestras y resultados');
+    expect(next,findsOneWidget);
+    await tester.ensureVisible(next);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(api.requestPaths,contains('/labs/${_StationApi.allowedLab}/orders/${_StationApi.newOrder}/clinical'));
+    expect(find.text('Orden activa · Muestras por registrar'),findsOneWidget);
     expect(tester.takeException(),isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
