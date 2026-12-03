@@ -14,6 +14,7 @@ class _StationApi extends AuthApi {
   final operatorSiteActions=<Map<String,dynamic>>[];
   final operatorInvitations=<Map<String,dynamic>>[];
   final pendingCompletions=<Map<String,dynamic>>[];
+  final savedProfiles=<Map<String,dynamic>>[];
   final pendingClosures=<Map<String,dynamic>>[];
   final requestPaths=<String>[];
   final orderQueries=<Map<String,String>>[];
@@ -103,6 +104,10 @@ class _StationApi extends AuthApi {
     }
     if(requestPath=='/labs/$restrictedLab/medical-requests/pending'){
       return {'pending':[]};
+    }
+    if(requestPath=='/labs/$allowedLab/patients/$ownOrder/profile'){
+      if(body!=null) savedProfiles.add(body);
+      return {'email':'prueba@example.invalid','profile':null,'history':[]};
     }
     if(requestPath=='/labs/$allowedLab/patients'){
       patientQueries.add(requestUri.queryParameters);
@@ -309,6 +314,34 @@ void main() {
     expect(tester.widget<TextField>(date).controller!.text, '2024-01-01');
     expect(tester.widget<FilledButton>(submit).onPressed, isNull,
       reason: 'La cuenta está activa, pero aún falta cotejar el PDF.');
+    expect(api.pendingCompletions, isEmpty);
+    final profileButton = find.text('Completar ficha del paciente');
+    await tester.ensureVisible(profileButton);
+    await tester.tap(profileButton);
+    // The station remains busy while the admission dialog is open.
+    // Its indeterminate progress indicator schedules frames until save/cancel.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Ficha e identidad'), findsOneWidget);
+    expect(find.text('Nombre en el PDF: Ana Prueba'), findsOneWidget);
+    expect(find.widgetWithText(TextFormField, 'Ana'), findsOneWidget);
+    expect(find.widgetWithText(TextFormField, 'Prueba'), findsOneWidget);
+    expect(find.widgetWithText(TextFormField, '1990-01-01'), findsOneWidget);
+    final save = find.widgetWithText(FilledButton, 'Guardar y verificar');
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    final confirm = find.text('Confirmo el cotejo presencial del documento y los datos de esta persona.');
+    await tester.ensureVisible(confirm);
+    await tester.tap(confirm);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(api.savedProfiles.single['identityConfirmed'], true);
+    expect(api.savedProfiles.single['reason'], 'initial_admission');
+    expect(api.savedProfiles.single['profile']['firstName'], 'Ana');
+    expect(api.savedProfiles.single['profile']['firstSurname'], 'Prueba');
+    expect(api.savedProfiles.single['profile']['birthDate'], '1990-01-01');
     expect(api.pendingCompletions, isEmpty);
     expect(tester.takeException(),isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));

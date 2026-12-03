@@ -1556,6 +1556,27 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
     ],
   );
 
+  Widget _accountSetupNotice() => FutureBuilder<Map<String, dynamic>>(
+    future: _profileRequest,
+    builder: (context, snapshot) {
+      final profile = snapshot.data?['profile'] as Map?;
+      final associations = profile?['associations'];
+      if (associations is! List || associations.isNotEmpty) {
+        return const SizedBox.shrink();
+      }
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: _portalAction(
+          title: 'Vincula tu cuenta con el laboratorio',
+          description: 'Tu cuenta ya está creada. Para recibir informes, genera un código y entrégalo al operador que verifica tu identidad. No compartas tu contraseña.',
+          icon: Icons.link,
+          action: 'Vincular mi cuenta',
+          onPressed: _openPatientLink,
+        ),
+      );
+    },
+  );
+
   Widget _patientGreeting() => FutureBuilder<Map<String, dynamic>>(
     future: _profileRequest,
     builder: (context, snapshot) {
@@ -1652,6 +1673,9 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
           IconButton(
             tooltip: 'Actualizar informes',
             onPressed: _loading || _historyLoading ? null : () async {
+              if (_mainSil) {
+                setState(() => _profileRequest = widget.api.silRequest('/patient/profile'));
+              }
               await _refresh();
               if (mounted && _mainSil && _historyPage != null) {
                 await _loadHistory(_historyOffset);
@@ -1686,6 +1710,7 @@ class _PacienteInformesSilPageState extends State<PacienteInformesSilPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (_mainSil) _accountSetupNotice(),
                   if (_reportsTabSelected) ...[
                     _reportList(theme, query, visibleReports),
                   ] else ...[

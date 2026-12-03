@@ -17,7 +17,7 @@ class _UnlinkedPatientApi extends AuthApi {
     String path, {Map<String, dynamic>? body}
   ) async {
     if (path == '/patient/profile') {
-      return {'profile': {'hasProfile': false}};
+      return {'profile': {'hasProfile': false, 'associations': []}};
     }
     if (path == '/patient/reports') {
       return {'reports': []};
@@ -56,10 +56,11 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(find.byTooltip('Mi cuenta'), findsOneWidget);
-      // La ausencia de informes no impide vincular una cuenta nueva.
-      await tester.tap(find.byTooltip('Mi cuenta'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Vincular mi cuenta').last);
+      // El acceso directo explica el propósito antes de emitir un código.
+      expect(find.text('Vincula tu cuenta con el laboratorio'), findsOneWidget);
+      final link = find.text('Vincular mi cuenta');
+      await tester.ensureVisible(link);
+      await tester.tap(link);
       await tester.pumpAndSettle();
       expect(find.text('Generar código'), findsOneWidget);
       await tester.tap(find.text('Cancelar'));
