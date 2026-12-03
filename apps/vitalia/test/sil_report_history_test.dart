@@ -15,6 +15,45 @@ const _lab = 'Laboratorio de Evaluación ' 'con un nombre largo';
 const _otherLab = 'Laboratorio de Historial';
 
 void main() {
+  test('cliente real envía generación de informe por POST y rechaza rutas ajenas', () async {
+    const lab = '11111111-1111-4111-8111-111111111111';
+    const order = '22222222-2222-4222-8222-222222222222';
+    final calls = <http.Request>[];
+    http.Response ok(Object data) => http.Response(jsonEncode(data), 200,
+      headers: {'content-type':'application/json'});
+    final api = AuthApi(client: MockClient((request) async {
+      if(request.url.path == '/api/auth/login') return ok({
+        'token':'a' * 64, 'expiresAt':DateTime.now().add(const Duration(hours:1)).toIso8601String(),
+      });
+      if(request.url.path == '/api/auth/me') return ok({'user':{
+        'id':lab,'role':'operador_laboratorio','email':_email,
+      }});
+      calls.add(request);
+      return ok({'report':{'status':'report_attached'}});
+    }));
+    addTearDown(api.close);
+    await api.login(_email,'clave-ficticia',mode:'operador_laboratorio');
+    const path = '/labs/$lab/orders/$order/clinical/report';
+    final body = <String,dynamic>{
+      'authorizedProfessionalName':'Profesional de Prueba',
+      'authorizationReference':'AUT-12345',
+      'externallyAuthorizedAt':'2026-12-01T13:00:00Z',
+      'patientMatchConfirmed':true,'resultsAuthorized':true,
+    };
+    final result = await api.silMainRequest(path,body:body);
+    expect(result['report']['status'],'report_attached');
+    expect(calls.single.method,'POST');
+    expect(calls.single.url.path,'/api/sil/main$path');
+    expect(calls.single.headers['authorization'],'Bearer ${'a' * 64}');
+    expect(jsonDecode(calls.single.body),body);
+    await expectLater(api.silMainRequest(path),throwsA(isA<AuthFailure>()));
+    for(final invalid in ['$path?limit=1','$path/unknown',
+      'https://externo.invalid$path','/labs/$lab/orders/invalid/clinical/report']){
+      await expectLater(api.silMainRequest(invalid,body:body),throwsA(isA<AuthFailure>()));
+    }
+    expect(calls,hasLength(1));
+  }, skip: !_mainSil);
+
   test('el cliente autoriza exclusivamente las rutas y filtros administrativos previstos', () async {
     const lab = '11111111-1111-4111-8111-111111111111';
     final requests = <http.Request>[];
