@@ -5,6 +5,7 @@ import 'package:vitalia_health/features/laboratorio/sil_main_clinical_panel.dart
 
 class _ClinicalApi extends AuthApi {
   Map<String, dynamic>? generated;
+  bool withEvidence = false;
 
   @override
   Future<Map<String, dynamic>> silMainRequest(String path, {Map<String, dynamic>? body}) async {
@@ -28,6 +29,10 @@ class _ClinicalApi extends AuthApi {
       },
       'reportIssuer': {'name': 'Laura Soto'},
       'reportPatient': {'name': 'Ana Prueba', 'complete': true},
+      if (withEvidence) 'reportAuthorization': {
+        'source': 'pdf', 'authorizedBy': 'Luis Pérez',
+        'authorizationReference': 'AUT-SINT-2024', 'authorizationDate': '2024-01-10',
+      },
     };
   }
 }
@@ -78,4 +83,35 @@ void main() {
     expect(next, 'order');
     expect(tester.takeException(), isNull);
   });
+  testWidgets('precarga autorización cotejada y exige confirmaciones explícitas', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 850));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _ClinicalApi()..withEvidence = true;
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: SilMainClinicalPanel(
+        api: api, labId: 'lab', initialOrderId: 'order', canReview: true,
+        orders: const [{'id': 'order', 'orderNumber': 7, 'patientName': 'Ana Prueba'}],
+        onExpired: () {}, onOrderChanged: (_) {},
+      ),
+    ))));
+    await tester.pumpAndSettle();
+    final generate = find.text('Generar informe PDF');
+    await tester.ensureVisible(generate);
+    await tester.tap(generate);
+    // The focused text field may animate its cursor indefinitely. Advance
+    // the dialog entrance animation explicitly, like the existing test.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final fields = find.byType(TextFormField);
+    expect(tester.widget<TextFormField>(fields.at(0)).controller!.text, 'Luis Pérez');
+    expect(tester.widget<TextFormField>(fields.at(1)).controller!.text, 'AUT-SINT-2024');
+    expect(tester.widget<TextFormField>(fields.at(2)).controller!.text, '10/01/2024');
+    expect(find.text('Datos recuperados del PDF cotejado. Confirma la autorización.'), findsOneWidget);
+    final submit = find.widgetWithText(FilledButton, 'Generar y enviar a revisión');
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    expect(api.generated, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
 }

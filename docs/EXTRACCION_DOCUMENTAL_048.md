@@ -85,3 +85,32 @@ escaneos deficientes pueden requerir transcripción. Hay cobertura de un
 subconjunto de sinónimos y de referencias rotuladas junto al valor. El motivo y
 las observaciones de la derivación se muestran para cotejo, y su evidencia
 permanece en el PDF. Comparar métodos ausentes requiere verificar el documento.
+
+
+## Cierre de autorización documental
+
+Cuando un PDF digital de resultados contiene todas las muestras, cifras y
+unidades de la orden y los tres campos rotulados de autorización, la vista
+previa puede emitir un token aleatorio, ligado al laboratorio, orden y operador.
+No se emite si la identidad presenta discrepancias o la ficha está incompleta.
+El operador debe cotejar el PDF y aplicar las sugerencias. El servidor solo
+conserva la autorización sugerida en la auditoría del registro de resultados
+si el token está vigente y el conjunto de cifras coincide exactamente con su
+huella. El token se utiliza una vez, expira en 15 minutos y se invalida al
+procesar otro documento de la misma orden. La caché tiene 32 entradas.
+
+Al generar el informe se consulta la última escritura de resultados y se
+comprueba nuevamente la huella del conjunto aprobado. La interfaz precarga
+profesional, referencia y fecha del documento cotejado, sin omitir las
+confirmaciones de identidad y autorización. Si se editan los resultados,
+vence el token o no existe evidencia válida, se solicita el cotejo manual.
+No se reutilizan automáticamente autorizaciones provenientes de OCR ni de
+derivaciones médicas. Se conserva la huella y los metadatos mínimos, no una
+copia adicional del PDF de vista previa; la huella no equivale a firma clínica.
+
+El operador puede rectificar explícitamente su nombre de emisión al generar
+el informe. La operación se limita a su propia cuenta, exige coincidencia
+con el nombre anterior, y no modifica identidades verificadas ni cuentas con
+otros roles activos. Se registra la rectificación en el evento de emisión
+y la operación se confirma en la misma transacción que el informe. Los PDF
+anteriores no se reescriben. No hay migración adicional.

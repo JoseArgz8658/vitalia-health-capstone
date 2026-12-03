@@ -47,6 +47,8 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
   final _suggestions = <String, num>{};
   final _documentRows = <String, String>{};
   Map? _documentMetadata;
+  String? _previewEvidenceToken;
+  String? _confirmedEvidenceToken;
   bool _busy = false;
   int _revision = 0;
 
@@ -81,6 +83,8 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
       _suggestions.clear();
       _documentRows.clear();
       _documentMetadata = null;
+      _previewEvidenceToken = null;
+      _confirmedEvidenceToken = null;
       for (final row in (result?['values'] as List? ?? []).cast<Map>()) {
         _values[_key(row)] = row['numericValue'].toString();
       }
@@ -119,7 +123,7 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
         throw const AuthFailure('Indica el motivo de devolución (5 a 300 caracteres).');
       }
     }
-    await widget.api.silMainRequest('$_path/$action', body: body);
+    final response = await widget.api.silMainRequest('$_path/$action', body: body);
     await _load();
     if (!mounted) return;
     final containers = (_details?['containers'] as List? ?? []).whereType<Map>();
@@ -144,6 +148,8 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
       'samples' => remaining > 0
         ? 'Muestra recibida. Quedan $remaining contenedores por registrar.'
         : 'Muestras recibidas. Ahora ingresa los resultados o lee el PDF de resultados.',
+      'results' when response['authorizationEvidenceStored'] == false =>
+        'Resultados guardados. La autorización del PDF no se conservó: coteja los datos al generar el informe.',
       'results' => widget.canReview
         ? 'Resultados guardados. Continúa con la revisión.'
         : 'Resultados guardados. Quedaron pendientes de revisión por personal habilitado.',
@@ -174,6 +180,7 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
         orderNumber: order?['orderNumber'],
         patientName: (patient?['name'] ?? order?['patientName']) as String?,
         resultCount: (approved?['values'] as List? ?? []).length,
+        authorization: _details?['reportAuthorization'] as Map?,
       ),
     );
     if (!mounted || input == null) return;
@@ -204,6 +211,8 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
       _suggestions.clear();
       _documentRows.clear();
       _documentMetadata = null;
+      _previewEvidenceToken = null;
+      _confirmedEvidenceToken = null;
     });
     if (await file.length() > 2 * 1024 * 1024) {
       throw const AuthFailure('El PDF supera los 2 MiB.');
@@ -228,7 +237,21 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
         }
       }
       _documentMetadata = preview['metadata'] as Map?;
-      _previewMessage = switch (preview['state']) {
+      _previewEvidenceToken = preview['evidenceToken'] as String?;
+      final issues = (preview['issues'] as List? ?? []).whereType<Map>().toList();
+      _previewMessage = issues.isNotEmpty
+          ? [
+              for (final issue in issues) switch (issue['code']) {
+                'DOCUMENT_PATIENT_MISMATCH' => issue['severity'] == 'blocking'
+                  ? 'El RUT no corresponde al paciente. Selecciona el PDF correcto.'
+                  : 'El RUT leído requiere cotejo.',
+                'DOCUMENT_NAME_MISMATCH' => 'El nombre del PDF difiere de la ficha.',
+                'DOCUMENT_BIRTH_DATE_MISMATCH' => 'La fecha de nacimiento difiere de la ficha.',
+                _ => 'La identidad del PDF es ambigua.',
+              },
+              'No se reutilizará la autorización de este documento.',
+            ].join(' ')
+          : switch (preview['state']) {
         'sample_mismatch' =>
           'Los códigos de muestra del PDF no coinciden con los de la orden.',
         'needs_ocr' =>
@@ -253,10 +276,13 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
           _values[entry.key] = entry.value.toString();
         }
       }
+      _confirmedEvidenceToken = _previewEvidenceToken;
+      _previewEvidenceToken = null;
       _suggestions.clear();
       _documentRows.clear();
-      _documentMetadata = null;
-      _previewMessage = 'Revisa los campos antes de guardar los resultados.';
+      _previewMessage = _confirmedEvidenceToken != null
+          ? 'Revisa los valores. Si coinciden con el PDF, sus datos de autorización quedarán disponibles al generar el informe.'
+          : 'Revisa los campos antes de guardar los resultados.';
       _revision++;
     });
   }
@@ -366,7 +392,10 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
         'numericValue': number,
       });
     }
-    await _write('results', {'values': results});
+    await _write('results', {
+      'values': results,
+      if (_confirmedEvidenceToken != null) 'evidenceToken': _confirmedEvidenceToken,
+    });
   }
 
   @override
@@ -423,6 +452,8 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
                 _suggestions.clear();
                 _documentRows.clear();
                 _documentMetadata = null;
+                _previewEvidenceToken = null;
+                _confirmedEvidenceToken = null;
               });
               _run(_load);
             },
@@ -686,12 +717,13 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
 class _GenerateReportDialog extends StatefulWidget {
   const _GenerateReportDialog({
     required this.issuer, required this.orderNumber, required this.patientName,
-    required this.resultCount,
+    required this.resultCount, this.authorization,
   });
   final Map<String, dynamic> issuer;
   final Object? orderNumber;
   final String? patientName;
   final int resultCount;
+  final Map? authorization;
 
   @override
   State<_GenerateReportDialog> createState() => _GenerateReportDialogState();
@@ -702,14 +734,27 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
   final _issuerFirstName = TextEditingController();
   final _issuerSurname = TextEditingController();
   bool _issuerConfirmed = false;
+  bool _correctIssuer = false;
   String? get _storedIssuer => widget.issuer['name'] as String?;
-  String get _issuerName => _storedIssuer ??
+  bool get _editIssuer => _storedIssuer == null || _correctIssuer;
+  String get _issuerName => !_editIssuer ? _storedIssuer! :
       '${_issuerFirstName.text.trim()} ${_issuerSurname.text.trim()}'.trim();
   final _professional = TextEditingController();
   final _reference = TextEditingController();
   final _date = TextEditingController();
   bool _authorized = false;
   bool _matched = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final evidence = widget.authorization;
+    if (evidence?['source'] == 'pdf') {
+      _professional.text = evidence?['authorizedBy'] as String? ?? '';
+      _reference.text = evidence?['authorizationReference'] as String? ?? '';
+      _date.text = silSuggestedCivilLabel(evidence?['authorizationDate'] as String? ?? '');
+    }
+  }
 
   @override
   void dispose() {
@@ -730,7 +775,7 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
 
   void _submit() {
     if (!_authorized || !_matched ||
-        (_storedIssuer == null && !_issuerConfirmed) ||
+        (_editIssuer && !_issuerConfirmed) ||
         !_form.currentState!.validate()) return;
     Navigator.of(context).pop(<String, dynamic>{
       'authorizedProfessionalName': _professional.text.trim(),
@@ -738,10 +783,11 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
       'externallyAuthorizedAt': silPastCivilDate(_date.text)!.toIso8601String(),
       'patientMatchConfirmed': true,
       'resultsAuthorized': true,
-      if (_storedIssuer == null) 'issuerIdentity': {
+      if (_editIssuer) 'issuerIdentity': {
         'firstName': _issuerFirstName.text.trim(),
         'firstSurname': _issuerSurname.text.trim(),
         'confirmed': true,
+        if (_correctIssuer) 'previousName': _storedIssuer,
       },
     });
   }
@@ -754,6 +800,7 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
       child: SingleChildScrollView(
         child: Form(
           key: _form,
+          autovalidateMode: AutovalidateMode.onUserInteraction,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -762,22 +809,38 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
               Text('Resultados aprobados: ${widget.resultCount}'),
               if (widget.orderNumber != null)
                 Text('Folio automático: INF-VH-${widget.orderNumber.toString().padLeft(6, '0')}'),
-              if (_storedIssuer != null)
-                Text('Operador responsable de emisión: ${_storedIssuer!}')
-              else ...[
-                const Text('Registra tu nombre en esta cuenta por única vez. Se utilizará automáticamente en los próximos informes.'),
+              if (_storedIssuer != null) ...[
+                Text('Operador responsable de emisión: ${_storedIssuer!}'),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => setState(() {
+                      _correctIssuer = !_correctIssuer;
+                      _issuerConfirmed = false;
+                      _authorized = false;
+                      _issuerFirstName.clear();
+                      _issuerSurname.clear();
+                    }),
+                    child: Text(_correctIssuer ? 'Conservar nombre actual' : 'Corregir mi nombre de emisión'),
+                  ),
+                ),
+              ],
+              if (_editIssuer) ...[
+                Text(_correctIssuer
+                    ? 'Ingresa tus nombres y apellidos completos.'
+                    : 'Registra tu nombre por única vez.'),
                 TextFormField(
                   controller: _issuerFirstName,
                   maxLength: 75,
                   decoration: const InputDecoration(labelText: 'Tus nombres', counterText: ''),
-                  onChanged: (_) => setState(() => _issuerConfirmed = false),
+                  onChanged: (_) => setState(() { _issuerConfirmed = false; _authorized = false; }),
                   validator: (v) => (v?.trim().isEmpty ?? true) ? 'Indica tus nombres.' : null,
                 ),
                 TextFormField(
                   controller: _issuerSurname,
                   maxLength: 75,
                   decoration: const InputDecoration(labelText: 'Tus apellidos', counterText: ''),
-                  onChanged: (_) => setState(() => _issuerConfirmed = false),
+                  onChanged: (_) => setState(() { _issuerConfirmed = false; _authorized = false; }),
                   validator: (v) => (v?.trim().isEmpty ?? true) ? 'Indica tus apellidos.' : null,
                 ),
                 CheckboxListTile(
@@ -797,6 +860,10 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
                   child: const Text('Usar mi nombre si yo autoricé los resultados'),
                 ),
               const SizedBox(height: 12),
+              if (widget.authorization?['source'] == 'pdf') ...[
+                const Text('Datos recuperados del PDF cotejado. Confirma la autorización.'),
+                const SizedBox(height: 8),
+              ],
               TextFormField(
                 controller: _professional,
                 maxLength: 150,
@@ -804,13 +871,15 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
                 onChanged: (_) => _clearAuthorization(),
                 validator: (v) => (v?.trim().length ?? 0) < 3 ? 'Indica el nombre del profesional.' : null,
               ),
+              const SizedBox(height: 12),
               TextFormField(
                 controller: _reference,
                 maxLength: 150,
-                decoration: const InputDecoration(labelText: 'Referencia de autorización profesional', hintText: 'Folio del registro que acredita la autorización', counterText: ''),
+                decoration: const InputDecoration(labelText: 'Referencia de autorización profesional', hintText: 'Folio del registro que acredita la autorización', counterText: '', errorMaxLines: 2),
                 onChanged: (_) => _clearAuthorization(),
-                validator: (v) => (v?.trim().length ?? 0) < 6 ? 'Indica la referencia de autorización (mínimo 6 caracteres).' : null,
+                validator: (v) => (v?.trim().length ?? 0) < 6 ? 'Ingresa una referencia de al menos 6 caracteres.' : null,
               ),
+              const SizedBox(height: 12),
               TextFormField(
                 controller: _date,
                 decoration: InputDecoration(
@@ -847,7 +916,7 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
       TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancelar')),
       FilledButton(
         onPressed: _authorized && _matched &&
-            (_storedIssuer != null || _issuerConfirmed) ? _submit : null,
+            (!_editIssuer || _issuerConfirmed) ? _submit : null,
         child: const Text('Generar y enviar a revisión'),
       ),
     ],

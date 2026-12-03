@@ -12,6 +12,7 @@ export const preadmissionInput=admissionProfileInput.omit({revision:true});
 type Preadmission=z.infer<typeof preadmissionInput>;
 type AdmissionReason='initial_admission'|'document_review'|'identity_rectification';
 import {readResultsMetadata,suggestMainResults} from './main-results-preview';
+import {createAuthorizationEvidenceCache,matchingAuthorizationEvidence} from './result-authorization-evidence';
 import {approvedResultDigest,renderGeneratedReport,type ReportValue} from './main-generated-report';
 import {readReferral} from './main-referral-identity';
 import {documentLabel} from './document-fields';
@@ -107,6 +108,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
     state:'text_ready'|'needs_ocr'|'rejected';method:'direct'|'ocr';
   };
   const requestCache=new Map<string,{expires:number;preview:RequestPreview}>();
+  const authorizationEvidence=createAuthorizationEvidenceCache();
   async function readRequest(labId:string,bytes:Buffer):Promise<RequestPreview>{
     const now=Date.now();
     for(const [key,entry] of requestCache)if(entry.expires<=now)requestCache.delete(key);
@@ -1136,7 +1138,16 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
         const patient=issuer?reportPatient(await admissionProfile(tx,
           (await tx.query<{id:string}>('SELECT patient_id AS id FROM public.vitalia_sil_main_orders WHERE id=$1 AND lab_id=$2',
             [orderId,labId])).rows[0].id)):null;
+        const values=result.rows[0]?.values;
+        const recorded=issuer&&Array.isArray(values)&&values.length
+          ? (await tx.query<{evidence:unknown}>(`SELECT details->'authorizationEvidence' AS evidence
+             FROM public.vitalia_sil_main_audit
+             WHERE lab_id=$1 AND order_id=$2 AND action='results_recorded'
+             ORDER BY created_at DESC,id DESC LIMIT 1`,[labId,orderId])).rows[0]?.evidence:null;
+        const reportAuthorization=recorded&&Array.isArray(values)
+          ? matchingAuthorizationEvidence(recorded,values):null;
         return {status,containers,analytes,results:result.rows[0]??null,
+          ...(reportAuthorization?{reportAuthorization}:{}),
           ...(issuer?{reportIssuer:issuer,reportPatient:{name:patient?.name??null,complete:patient?.complete??false}}:{}),
           hasMedicalRequest:request.rows[0].present,
           ...(allowPublicationOutbox?{publicationNotice:notice}:{})};
@@ -1189,10 +1200,35 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
       identifyDocument(bytes,'application/pdf','resultados.pdf');
       if(readingPdf)throw new SilMainConflict();
       readingPdf=true;
+      const scope={labId,orderId,operatorId};
+      authorizationEvidence.discard(scope);
       try {
         const reading=await readPdfText(bytes);
         if(reading.status==='text_ready'&&reading.text){
-          return {...suggestMainResults(reading.text,barcodes,analytes),method:'pdf',requiresReview:true};
+          const preview=suggestMainResults(reading.text,barcodes,analytes);
+          let evidenceToken:string|null=null;
+          let issues:ReturnType<typeof documentIdentityIssues>=[];
+          const identity=readReferral(reading.text,[]);
+          const patient=identity.suggestedPatient;
+          const completeMetadata=!!(preview.metadata?.authorizedBy&&preview.metadata.authorizationReference&&
+            preview.metadata.authorizationDate&&preview.items.every(item=>item.suggestedValue!==null));
+          if(preview.state==='text_ready'&&(completeMetadata||patient.identifier||patient.fullName||
+            patient.birthDate||identity.identityNeedsReview)){
+            const profile=await transaction(async tx=>{
+              await operator(labId,operatorId,tx);
+              await requireOrderSite(tx,labId,orderId,operatorId);
+              const order=(await tx.query<{patientId:string}>(
+                'SELECT patient_id AS "patientId" FROM public.vitalia_sil_main_orders WHERE id=$1 AND lab_id=$2',
+                [orderId,labId])).rows[0];
+              if(!order)throw new SilMainNotFound();
+              return reportPatient(await admissionProfile(tx,order.patientId));
+            });
+            issues=documentIdentityIssues(reading.text,profile,'pdf');
+            if(profile?.complete&&!issues.length&&completeMetadata)evidenceToken=authorizationEvidence.issue(scope,preview,bytes);
+          }
+          if(issues.some(issue=>issue.severity==='blocking'))
+            return {state:'identity_mismatch',items:[],method:'pdf',requiresReview:true,issues};
+          return {...preview,method:'pdf',requiresReview:true,...(issues.length?{issues}:{}),...(evidenceToken?{evidenceToken}:{})};
         }
         if(reading.status!=='needs_ocr'||!allowRequestOcr){
           return {state:reading.status==='needs_ocr'?'needs_ocr':'unreadable',items:[],requiresReview:true};
@@ -1214,7 +1250,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
     },
 
     async recordAnalytes(labId:string,orderId:string,operatorId:string,
-      values:{examCode:string;analyte:string;numericValue:number}[]){
+      values:{examCode:string;analyte:string;numericValue:number}[],evidenceToken?:string){
       return transaction(async tx=>{
         await operator(labId,operatorId,tx);
         await requireOrderSite(tx,labId,orderId,operatorId);
@@ -1228,15 +1264,17 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
         const previous=await tx.query<{status:string;values:unknown}>(
           'SELECT status,values_json AS values FROM public.vitalia_sil_main_result_sets WHERE order_id=$1',[orderId]);
         if(previous.rows.length&&previous.rows[0].status!=='returned')throw new SilMainConflict();
-        const payload=expected.map(row=>({...row,numericValue:provided.get(row.examCode+'|'+row.analyte)}));
+        const payload=expected.map(row=>({...row,numericValue:provided.get(row.examCode+'|'+row.analyte)!}));
+        const evidence=authorizationEvidence.consume({labId,orderId,operatorId},evidenceToken,payload);
         await tx.query(
           `INSERT INTO public.vitalia_sil_main_result_sets(order_id,lab_id,status,values_json)
            VALUES($1,$2,'pending',$3::jsonb) ON CONFLICT(order_id) DO UPDATE
            SET status='pending',values_json=EXCLUDED.values_json`,[orderId,labId,JSON.stringify(payload)]);
         await audit(tx,labId,operatorId,'results_recorded',orderId,{
           count:payload.length,...(previous.rows.length?{previous:previous.rows[0].values}:{}),
+          ...(evidence?{authorizationEvidence:evidence}:{}),
         });
-        return {status:'pending'};
+        return {status:'pending',...(evidenceToken?{authorizationEvidenceStored:!!evidence}:{})};
       });
     },
 
@@ -1809,7 +1847,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
     async generateReport(labId:string,orderId:string,operatorId:string,input:{
       authorizedProfessionalName:string;authorizationReference:string;
       externallyAuthorizedAt:string;patientMatchConfirmed:true;resultsAuthorized:true;
-      issuerIdentity?:{firstName:string;firstSurname:string;confirmed:true};
+      issuerIdentity?:{firstName:string;firstSurname:string;confirmed:true;previousName?:string};
     }){
       const date=new Date(input.externallyAuthorizedAt);
       if(!input.patientMatchConfirmed||!input.resultsAuthorized||
@@ -1870,9 +1908,10 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
           .filter(Boolean).join(' ');
         let issuer=await reportIssuer(tx,operatorId);
         let issuerIdentityRegistered=false;
+        let issuerIdentityCorrected=false;
         if(!issuer.name){
           const identity=input.issuerIdentity;
-          if(!identity?.confirmed||
+          if(!identity?.confirmed||identity.previousName!==undefined||
             !identity.firstName.trim()||identity.firstName.trim().length>75||
             !identity.firstSurname.trim()||identity.firstSurname.trim().length>75)
             throw new SilMainConflict();
@@ -1886,7 +1925,28 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
           if(!issuerIdentityRegistered)throw new SilMainConflict();
           issuer=await reportIssuer(tx,operatorId);
         }else if(input.issuerIdentity){
-          throw new SilMainConflict();
+          const identity=input.issuerIdentity;
+          if(!identity.confirmed||identity.previousName!==issuer.name||
+            !identity.firstName.trim()||identity.firstName.trim().length>75||
+            !identity.firstSurname.trim()||identity.firstSurname.trim().length>75)
+            throw new SilMainConflict('ISSUER_NAME_CONFLICT');
+          // Rectificación explícita de la propia cuenta operadora, no de una
+          // identidad verificada ni de una cuenta con otros roles activos.
+          await tx.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',
+            ['vitalia-profile',operatorId]);
+          const changed=await tx.query(`UPDATE public.vitalia_people p
+            SET first_name=$3,first_surname=$4,additional_names=NULL,second_surname=NULL,
+                updated_at=clock_timestamp()
+            WHERE p.account_id=$1
+              AND NULLIF(concat_ws(' ',p.first_name,p.additional_names,p.first_surname,p.second_surname),'')=$2
+              AND NOT EXISTS(SELECT 1 FROM public.vitalia_person_identifiers i
+                WHERE i.person_id=p.id AND i.verification_status='verified')
+              AND NOT EXISTS(SELECT 1 FROM public.vitalia_account_roles r
+                WHERE r.account_id=$1 AND r.active AND r.role_code<>'operador_laboratorio')
+            RETURNING p.id`,[operatorId,identity.previousName,identity.firstName.trim(),identity.firstSurname.trim()]);
+          if(changed.rowCount!==1)throw new SilMainConflict('ISSUER_NAME_CONFLICT');
+          issuerIdentityCorrected=true;
+          issuer=await reportIssuer(tx,operatorId);
         }
         if(!issuer.name)throw new SilMainConflict();
         const id=randomUUID(),folio='VH-'+row.orderNumber.padStart(6,'0');
@@ -1918,7 +1978,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
           SET status='report_attached' WHERE id=$1 AND lab_id=$2`,[orderId,labId]);
         await audit(tx,labId,operatorId,'report_attached',orderId,
           {reportId:id,reportFolio,source:'generated_from_approved_results',
-            reportSha,approvedResultSha:approvedResultDigest(values),resultCount:values.length,issuerIdentityRegistered});
+            reportSha,approvedResultSha:approvedResultDigest(values),resultCount:values.length,issuerIdentityRegistered,issuerIdentityCorrected});
         return {report:{id,orderId,folio:reportFolio,status:'report_attached'}};
       });
     },
