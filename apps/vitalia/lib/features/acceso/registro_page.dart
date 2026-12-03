@@ -55,7 +55,8 @@ class _RegistroPageState extends State<RegistroPage> {
               'Solicitud recibida. Si este correo es nuevo, inicia sesión con la '
               'contraseña que acabas de ingresar. Si ya tenías una cuenta, usa la '
               'contraseña anterior o la opción «Olvidé mi contraseña», si está disponible. '
-              'Para ver tus informes, el laboratorio debe verificar y vincular tu cuenta.';
+              'Para recibir informes, inicia sesión y selecciona «Vincular mi cuenta». '
+              'Entrega el código al operador del laboratorio que verifica tu identidad.';
         });
     } on RegistrationVerificationRequired catch (e) {
       if (mounted) setState(() { _awaitingCode = true; _message = e.message; });
