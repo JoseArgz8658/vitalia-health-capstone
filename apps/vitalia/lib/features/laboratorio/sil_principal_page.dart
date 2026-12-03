@@ -3326,7 +3326,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           ],
           const SizedBox(height: 12),
           if (_readingRequestPdf)
-            const Semantics(liveRegion: true, child: Text(
+            Semantics(liveRegion: true, child: const Text(
               'Extrayendo texto y buscando datos del paciente y exámenes…',
             ))
           else if (_requestPreviewNotice != null)
