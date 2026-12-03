@@ -727,6 +727,7 @@ export function createSilMainRouter(auth:Pick<AuthServices,'find'>,
         firstName:z.string().trim().min(1).max(75),
         firstSurname:z.string().trim().min(1).max(75),
         confirmed:z.literal(true),
+        previousName:z.string().min(1).max(303).optional(),
       }).strict().optional(),
     }).strict().safeParse(req.body);
     if(!data.success){res.status(400).json({error:{code:'INVALID_REPORT'}});return;}
