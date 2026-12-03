@@ -41,6 +41,7 @@ function demo(role='operador_laboratorio',authenticated=true){
       ordersTotal:104,registered:20,inReview:14,published:70,pendingRequests:8,
     }}),
     attachReport:jest.fn().mockResolvedValue({report:{id:report}}),
+    generateReport:jest.fn().mockResolvedValue({report:{id:report,status:'report_attached'}}),
     publishReport:jest.fn().mockResolvedValue({publication:{orderId:order}}),
     patientProfile:jest.fn().mockResolvedValue({profile:{hasProfile:false}}),
     patientReports:jest.fn().mockResolvedValue({reports:[]}),
@@ -624,4 +625,24 @@ test('la invitación distingue aceptación SMTP y rechazo sin perder el código 
   }finally{
     config.mockRestore();send.mockRestore();
   }
+});
+
+test('generación de informe exige rol de operador y ambas confirmaciones',async()=>{
+  const path='/api/sil/main/labs/'+lab+'/orders/'+order+'/clinical/report';
+  const body={authorizedProfessionalName:'Profesional de Prueba',authorizationReference:'AUT-12345',
+    externallyAuthorizedAt:'2026-12-01T13:00:00Z',patientMatchConfirmed:true,resultsAuthorized:true};
+  for(const role of ['paciente','administrador']){
+    const {application,service}=demo(role);
+    expect((await request(application).post(path).set(bearer).send(body)).status).toBe(403);
+    expect(service.generateReport).not.toHaveBeenCalled();
+  }
+  const {application,service}=demo();
+  expect((await request(application).post(path).set(bearer).send({...body,resultsAuthorized:false})).status).toBe(400);
+  expect((await request(application).post(path).set(bearer).send({...body,values:[123]})).status).toBe(400);
+  expect(service.generateReport).not.toHaveBeenCalled();
+  const response=await request(application).post(path).set(bearer).send(body);
+  expect(response.status).toBe(201);
+  expect(response.body.report.status).toBe('report_attached');
+  expect(service.generateReport).toHaveBeenCalledWith(lab,order,operator,body);
+  expect(service.publishReport).not.toHaveBeenCalled();
 });
