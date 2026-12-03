@@ -360,6 +360,36 @@ void main() {
     expect(api.savedProfiles.single['profile']['firstSurname'], 'Prueba');
     expect(api.savedProfiles.single['profile']['birthDate'], '1990-01-01');
     expect(api.pendingCompletions, isEmpty);
+    // Fechas inexistentes no deben llegar a PostgreSQL aunque el operador
+    // haya confirmado las dos casillas.
+    await tester.ensureVisible(date);
+    await tester.enterText(date, '2026-02-30');
+    await tester.pumpAndSettle();
+    for (final label in [
+      'Identidad del paciente contrastada',
+      'Revisé el contenido del PDF original',
+    ]) {
+      final check = find.text(label);
+      await tester.ensureVisible(check);
+      await tester.tap(check);
+      await tester.pumpAndSettle();
+    }
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    expect(find.textContaining('Indica una fecha real de solicitud'), findsOneWidget);
+    expect(api.pendingCompletions, isEmpty);
+    await tester.ensureVisible(date);
+    await tester.enterText(date, '2024-01-01');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    final review = find.text('Revisé el contenido del PDF original');
+    await tester.ensureVisible(review);
+    await tester.tap(review);
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(api.pendingCompletions.single['requestDate'], '2024-01-01');
     expect(tester.takeException(),isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 

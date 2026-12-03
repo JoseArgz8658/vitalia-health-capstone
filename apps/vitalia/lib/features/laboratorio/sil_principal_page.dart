@@ -1485,7 +1485,49 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     }
   }
 
+  bool _validPastDate(String raw) {
+    final value = raw.trim();
+    final date = DateTime.tryParse(value);
+    return date != null &&
+        RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value) &&
+        date.toIso8601String().substring(0, 10) == value &&
+        !date.isAfter(DateTime.now());
+  }
+
+  List<String> get _requestMissingFields => [
+    if (!_hasRequestDocument) 'Selecciona la derivación PDF.',
+    if (!_hasRequestPatient) 'Selecciona al paciente o la orden correspondiente.',
+    if (!_attachToExistingOrder && _requestExams.isEmpty) 'Selecciona al menos un examen.',
+    if (_requestPrescriber.text.trim().length < 3 ||
+        _requestPrescriber.text.trim().length > 150) 'Indica el nombre del profesional solicitante (3 a 150 caracteres).',
+    if (!_validPastDate(_requestDate.text)) 'Indica una fecha real de solicitud, no futura (AAAA-MM-DD).',
+    if (!_requestIdentityChecked) 'Confirma la identidad del paciente.',
+    if (!_requestHumanChecked) 'Confirma el cotejo del PDF original.',
+  ];
+
+  List<String> get _reportMissingFields => [
+    if (_reportProfessional.text.trim().length < 3 ||
+        _reportProfessional.text.trim().length > 150) 'Indica el profesional que autorizó el informe.',
+    if (_reportReference.text.trim().length < 6 ||
+        _reportReference.text.trim().length > 150) 'Indica el folio de autorización (6 a 150 caracteres).',
+    if (!_validPastDate(_reportDate.text)) 'Indica una fecha de autorización válida y no futura.',
+    if (!_externallyAuthorized) 'Confirma la autorización profesional.',
+    if (!_confirmedMatch) 'Confirma que el PDF corresponde al paciente.',
+  ];
+
+  Widget _missingFields(List<String> fields) => Semantics(
+    liveRegion: true,
+    child: Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(fields.join('\n'),
+        style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+    ),
+  );
+
   Future<void> _completePendingRequest() async {
+    if (_requestMissingFields.isNotEmpty) {
+      throw AuthFailure(_requestMissingFields.join(' '));
+    }
     final lab=_labId,id=_pendingRequestId;
     final patientId=_requireUuid(_requestPatient.text);
     final email=_requestInviteEmail.text.trim().toLowerCase();
@@ -1534,6 +1576,9 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   }
 
   Future<void> _attachMedicalRequest() async {
+    if (_requestMissingFields.isNotEmpty) {
+      throw AuthFailure(_requestMissingFields.join(' '));
+    }
     final lab = _labId;
     final file = _medicalRequestFile;
     final orderId = _attachToExistingOrder ? _requestOrderId : null;
@@ -1556,9 +1601,15 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     if (!mounted) return;
     final reference=(attached['request'] as Map?)?['documentReference'] as String?;
     setState(() {
-      _notice=reference==null
+      final order=attached['order'];
+      final message=reference==null
         ? 'Solicitud registrada correctamente.'
-        : 'Solicitud registrada. Identificador: $reference';
+        : 'Solicitud registrada. Identificador: $reference.';
+      if (orderId == null) {
+        _orderNextStep(order is Map ? Map<String,dynamic>.from(order) : null, message);
+      } else {
+        _notice = message;
+      }
       _medicalRequestFile = null;
       _requestOrderId = null;
       _requestPatient.clear();
@@ -1596,6 +1647,9 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   }
 
   Future<void> _attachReport() async {
+    if (_reportMissingFields.isNotEmpty) {
+      throw AuthFailure(_reportMissingFields.join(' '));
+    }
     final lab=_labId,orderId=_uploadOrderId,file=_pdf;
     if(lab==null||orderId==null||file==null||
        !_externallyAuthorized||!_confirmedMatch){
@@ -3577,8 +3631,11 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                 'Identificador administrativo: Vitalia lo asigna automáticamente al registrar la solicitud.',
               ),
               const SizedBox(height: 8),
-              _field(_requestPrescriber, 'Profesional solicitante'),
-              _field(_requestDate, 'Fecha de solicitud médica (AAAA-MM-DD)'),
+              _field(_requestPrescriber, 'Profesional solicitante',
+                hint: 'Nombre indicado en la derivación',
+                onChanged: (_) => setState(() => _requestHumanChecked = false)),
+              _field(_requestDate, 'Fecha de solicitud médica (AAAA-MM-DD)',
+                onChanged: (_) => setState(() => _requestHumanChecked = false)),
               const Text(
                 'Fecha sugerida desde el PDF o, si falta, la de hoy. Coteja siempre con la orden médica.',
                 style: TextStyle(
@@ -3615,42 +3672,23 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                     ? null
                     : (v) => setState(() => _requestHumanChecked = v ?? false),
               ),
-              if (_attachToExistingOrder)
-                FilledButton.icon(
-                  onPressed:
-                      _busy || !_requestIdentityChecked || !_requestHumanChecked
-                      ? null
-                      : () =>
-                            _execute(_attachMedicalRequest, showNotice: false),
+              if (_requestMissingFields.isNotEmpty)
+                _missingFields(_requestMissingFields),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _busy || _requestMissingFields.isNotEmpty
+                    ? null
+                    : () => _execute(
+                        _pendingRequestId != null && !_attachToExistingOrder
+                          ? _completePendingRequest : _attachMedicalRequest,
+                        showNotice: false,
+                      ),
                   icon: const Icon(Icons.post_add_outlined),
-                  label: const Text('Registrar solicitud'),
-                )
-              else ...[
-                if (_pendingRequestId == null)
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 8),
-                    child: Text('Antes de crear la orden, guarda la derivación pendiente en el paso 1. Luego confirma nuevamente el cotejo.'),
-                  ),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed:
-                        _busy ||
-                            _pendingRequestId == null ||
-                            _requestPatient.text.isEmpty ||
-                            _requestExams.isEmpty ||
-                            !_requestIdentityChecked ||
-                            !_requestHumanChecked
-                        ? null
-                        : () => _execute(
-                            _completePendingRequest,
-                            showNotice: false,
-                          ),
-                    icon: const Icon(Icons.post_add_outlined),
-                    label: const Text('Crear orden con solicitud'),
-                  ),
+                  label: Text(_attachToExistingOrder
+                    ? 'Registrar solicitud' : 'Crear orden con solicitud'),
                 ),
-              ],
+              ),
             ],
           ),
         ),
@@ -3790,14 +3828,19 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         _field(
           _reportProfessional,
           'Profesional que autorizó el PDF',
+          hint: 'Nombre que consta en la autorización del informe',
+          onChanged: (_) => setState(() => _externallyAuthorized = false),
           identifier: 'sil-report-professional',
         ),
         _field(
           _reportReference,
           'Referencia de autorización externa',
+          hint: 'Folio o identificador del registro de autorización',
+          onChanged: (_) => setState(() => _externallyAuthorized = false),
           identifier: 'sil-report-reference',
         ),
-        _field(_reportDate, 'Fecha de autorización (AAAA-MM-DD)'),
+        _field(_reportDate, 'Fecha de autorización (AAAA-MM-DD)',
+          onChanged: (_) => setState(() => _externallyAuthorized = false)),
         OutlinedButton.icon(
           onPressed: _busy ? null : _selectReportDate,
           icon: const Icon(Icons.calendar_today_outlined),
@@ -3823,8 +3866,10 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
               ? null
               : (v) => setState(() => _confirmedMatch = v ?? false),
         ),
+        if (_reportMissingFields.isNotEmpty)
+          _missingFields(_reportMissingFields),
         FilledButton.icon(
-          onPressed: _busy || !_externallyAuthorized || !_confirmedMatch
+          onPressed: _busy || _reportMissingFields.isNotEmpty
               ? null
               : () => _execute(_attachReport, showNotice: false),
           icon: const Icon(Icons.upload_file_outlined),

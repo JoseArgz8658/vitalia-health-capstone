@@ -105,6 +105,12 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
   }
 
   Future<void> _write(String action, Map<String, dynamic> body) async {
+    if (action == 'review' && body['decision'] == 'returned') {
+      final reason = (body['reason'] as String?)?.trim() ?? '';
+      if (reason.length < 5 || reason.length > 300) {
+        throw const AuthFailure('Indica el motivo de devolución (5 a 300 caracteres).');
+      }
+    }
     await widget.api.silMainRequest('$_path/$action', body: body);
     await _load();
     if (!mounted) return;
@@ -134,7 +140,15 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
       builder: (_) => const _GenerateReportDialog(),
     );
     if (!mounted || input == null) return;
-    await widget.api.silMainRequest('$_path/report', body: input);
+    try {
+      await widget.api.silMainRequest('$_path/report', body: input);
+    } on AuthFailure catch (failure) {
+      if (failure.status == 409) {
+        throw const AuthFailure(
+          'No se pudo generar el informe. Comprueba que la ficha del paciente tenga nombre, apellido y fecha de nacimiento, que los resultados estén aprobados y que la orden no tenga ya un informe. Consulta el historial antes de reintentar.', 409);
+      }
+      rethrow;
+    }
     if (!mounted) return;
     final next = widget.onReportGenerated;
     if (next != null) {
@@ -302,8 +316,8 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
       final number = double.tryParse(
         (_values[_key(row)] ?? '').trim().replaceAll(',', '.'),
       );
-      if (number == null || !number.isFinite) {
-        throw const AuthFailure('Ingresa un valor numérico para cada analito.');
+      if (number == null || !number.isFinite || number.abs() > 1e9) {
+        throw AuthFailure('Revisa el valor de ${row['analyte']} (${row['unit']}). Ingresa un número válido, sin separadores de miles.');
       }
       results.add({
         'examCode': row['examCode'],
@@ -665,13 +679,13 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
               TextFormField(
                 controller: _professional,
                 maxLength: 150,
-                decoration: const InputDecoration(labelText: 'Profesional que autorizó los resultados'),
+                decoration: const InputDecoration(labelText: 'Profesional que autorizó los resultados', hintText: 'Nombre que consta en la autorización'),
                 validator: (v) => (v?.trim().length ?? 0) < 3 ? 'Indica el nombre del profesional.' : null,
               ),
               TextFormField(
                 controller: _reference,
                 maxLength: 150,
-                decoration: const InputDecoration(labelText: 'Referencia de autorización profesional'),
+                decoration: const InputDecoration(labelText: 'Referencia de autorización profesional', hintText: 'Folio del registro que acredita la autorización'),
                 validator: (v) => (v?.trim().length ?? 0) < 6 ? 'Indica la referencia de autorización (mínimo 6 caracteres).' : null,
               ),
               TextFormField(
@@ -692,6 +706,11 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
                 onChanged: (v) => setState(() => _matched = v ?? false),
               ),
               const Text('Si falta la ficha o autorización, completa esos datos antes de generar. La publicación exige revisar el PDF generado.'),
+              if (!_authorized || !_matched)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text('Para continuar, confirma la autorización y el cotejo de identidad.'),
+                ),
             ],
           ),
         ),
