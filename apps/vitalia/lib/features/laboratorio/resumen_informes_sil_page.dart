@@ -467,11 +467,11 @@ class _ResumenInformesSilPageState extends State<ResumenInformesSilPage> {
                 semanticsLabel: 'Cargando resultados de los informes'),
             ],
             const SizedBox(height: 14),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: ColoresVitalia.blanco,
+            Material(
+              color: ColoresVitalia.blanco,
+              shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: ColoresVitalia.borde),
+                side: const BorderSide(color: ColoresVitalia.borde),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
