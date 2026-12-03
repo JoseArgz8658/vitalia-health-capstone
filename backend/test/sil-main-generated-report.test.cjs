@@ -63,6 +63,12 @@ function mockDb({approved=true,permission=true,site=true,profile=true,status='re
       expect(args).toEqual(['operator']);
       return {rows:[{email:'operator@example.invalid',name:storedIssuer}]};
     }
+    if(sql.includes('UPDATE public.vitalia_people p')) {
+      expect(args[0]).toBe('operator');
+      if(args[1]!==storedIssuer)return {rows:[],rowCount:0};
+      storedIssuer=args[2]+' '+args[3];
+      return {rows:[{id:'issuer'}],rowCount:1};
+    }
     if(sql.includes('INSERT INTO public.vitalia_people')) {
       expect(args[1]).toBe('operator');
       storedIssuer=args[2]+' '+args[3];
@@ -134,4 +140,27 @@ test('no genera si falta identidad del emisor ni sobrescribe un nombre existente
     expect(tx.query.mock.calls.some(([sql])=>sql.includes('INSERT INTO public.vitalia_sil_main_reports'))).toBe(false);
     expect(tx.query.mock.calls.some(([sql])=>sql.includes('INSERT INTO public.vitalia_people'))).toBe(false);
   }
+});
+
+test('corrige explícitamente el nombre propio y conserva la autorización profesional separada',async()=>{
+  const {sil,tx}=mockDb();
+  await sil.generateReport('lab','order','operator',{...input,issuerIdentity:{
+    firstName:'Laura',firstSurname:'Soto',confirmed:true,previousName:metadata.generatedBy,
+  }});
+  const change=tx.query.mock.calls.find(([sql])=>sql.includes('UPDATE public.vitalia_people p'));
+  expect(change[0]).toContain("verification_status='verified'");
+  expect(change[0]).toContain("role_code<>'operador_laboratorio'");
+  const inserted=tx.query.mock.calls.find(([sql])=>sql.includes('INSERT INTO public.vitalia_sil_main_reports'));
+  const pdf=await readPdfText(inserted[1][5]);
+  expect(pdf.text).toContain('Operador responsable de emisión: Laura Soto');
+  expect(pdf.text).toContain('Profesional que autorizó los resultados: Profesional de Prueba');
+  const audit=tx.query.mock.calls.find(([sql])=>sql.includes('INSERT INTO public.vitalia_sil_main_audit'));
+  expect(JSON.parse(audit[1][5])).toMatchObject({issuerIdentityCorrected:true});
+},25000);
+test('rechaza corrección obsoleta del nombre',async()=>{
+  const {sil,tx}=mockDb();
+  await expect(sil.generateReport('lab','order','operator',{...input,issuerIdentity:{
+    firstName:'Laura',firstSurname:'Soto',confirmed:true,previousName:'Nombre anterior',
+  }})).rejects.toMatchObject({code:'ISSUER_NAME_CONFLICT'});
+  expect(tx.query.mock.calls.some(([sql])=>sql.includes('UPDATE public.vitalia_people p'))).toBe(false);
 });
