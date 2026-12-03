@@ -4,6 +4,17 @@ Esta guia corresponde a la rama integrada `develop`. El SIL principal gestiona
 solicitudes, ordenes, revision y publicacion de informes ya autorizados, con datos
 **sinteticos**. No usar esta guia para operar con datos clinicos reales.
 
+### Navegación de la estación del operador
+
+El menú sigue la secuencia **Resumen → Pacientes → Recibir solicitud → Órdenes →
+Muestras y resultados → Revisión y publicación**. Pacientes reúne el directorio,
+la ficha, el registro de acceso y la vinculación de cuentas. Órdenes conserva
+la creación manual y el seguimiento de órdenes. En Revisión y publicación se
+agrupan la carga de informes PDF autorizados externamente y la bandeja de
+revisión. Los operadores sin permiso de revisión ven el módulo como Informes
+y pueden adjuntar documentos, pero no revisar ni publicar. Los informes
+generados desde resultados aprobados también se envían a esta bandeja.
+
 ## 1. Condiciones antes de compilar o desplegar
 
 El backend usa la base principal `vitalia`, esquema postanalitico **047**. La instalación 041 se actualiza mediante el procedimiento controlado. El código distingue:

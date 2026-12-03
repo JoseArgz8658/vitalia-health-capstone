@@ -718,7 +718,7 @@ class SilWorkspaceProcessPath extends StatelessWidget {
       'Selecciona el laboratorio y la sede que corresponde. Crea una orden con los exámenes cotejados o vincula la solicitud con una orden existente del mismo paciente.',
       'Busca el folio en Órdenes antes de repetir una operación. Un folio registrado, un PDF pendiente de revisión y un informe publicado son estados distintos.'),
     (Icons.picture_as_pdf_outlined, 'Revisión',
-      'En Revisión interna, selecciona el informe por folio y sede. Descarga el PDF original, coteja al paciente y verifica la autorización externa de la emisión.',
+      'En Revisión y publicación, adjunta el PDF autorizado si corresponde o selecciona el informe pendiente por folio y sede. Descarga el PDF original, coteja al paciente y verifica la autorización externa de la emisión.',
       'Si falta permiso, el PDF no corresponde o hay un error de autorización, mantén el informe sin publicar y solicita la corrección por el canal del laboratorio.'),
     (Icons.verified_outlined, 'Publicación',
       'Con el permiso de revisión vigente, confirma el cotejo del PDF y de su autorización y pulsa Publicar informe. La publicación queda registrada en la auditoría.',

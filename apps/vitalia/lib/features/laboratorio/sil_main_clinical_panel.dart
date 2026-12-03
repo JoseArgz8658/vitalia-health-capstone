@@ -433,7 +433,7 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
                         'recepción de muestras ni resultados por analito en '
                         'Vitalia. Puedes consultar el PDF y el historial.'
                       : open && status == 'approved'
-                        ? 'Genera el informe a partir de los resultados aprobados o adjunta un PDF autorizado externo desde Órdenes.'
+                        ? 'Genera el informe a partir de los resultados aprobados o adjunta un PDF autorizado externo desde el módulo de informes.'
                       : open && status == 'pending'
                         ? widget.canReview
                           ? 'Coteja los valores y aprueba los resultados o devuélvelos para corregir.'
@@ -446,7 +446,7 @@ class _SilMainClinicalPanelState extends State<SilMainClinicalPanel> {
                         ? 'Revisa los contenedores requeridos, registra su '
                           'recepción y continúa con los resultados.'
                         : _details?['status'] == 'report_attached'
-                          ? 'El PDF está pendiente de revisión documental. Continúa desde Revisión interna si tienes permiso.'
+                          ? 'El PDF está pendiente de revisión documental. Continúa desde Revisión y publicación si tienes permiso.'
                           : _details?['status'] == 'report_published'
                             ? 'El informe ya está disponible en el portal del paciente. Consulta el historial para conocer el estado del aviso.'
                             : 'Consulta los registros disponibles y las acciones habilitadas para su estado.'),

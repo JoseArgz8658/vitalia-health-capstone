@@ -38,7 +38,7 @@ class SilPrincipalPage extends StatefulWidget {
   State<SilPrincipalPage> createState() => _SilPrincipalPageState();
 }
 
-enum _StationSection { dashboard, orders, requests, patients, clinical, review }
+enum _StationSection { dashboard, patients, requests, orders, clinical, review }
 enum _AdminSection { laboratories, sites, operators, activity }
 
 class _SilPrincipalPageState extends State<SilPrincipalPage> {
@@ -224,9 +224,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         if (lab == null && selected != null) _resetLab(null);
         if (lab == null || lab['canReviewReports'] != true) {
           _setReviewSelection(null);
-          if (_activeSection == _StationSection.review) {
-            _activeSection = _StationSection.dashboard;
-          }
+          // La carga de informes sigue disponible sin permiso de publicación.
         }
       });
     }
@@ -354,9 +352,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       if (selected != _labId) _resetLab(selected);
       if (_operator && !_canReview) {
         _setReviewSelection(null);
-        if (_activeSection == _StationSection.review) {
-          _activeSection = _StationSection.dashboard;
-        }
+        // La bandeja se oculta, pero se conserva el acceso a carga de PDF.
       }
     });
     // Administración carga el personal del laboratorio de forma independiente.
@@ -1182,7 +1178,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   }
 
   void _orderNextStep(Map<String, dynamic>? order, String message) {
-    _notice = '$message Continúa con muestras y resultados, o adjunta un informe autorizado.';
+    _notice = '$message Continúa con muestras y resultados, o adjunta un informe autorizado en el módulo de informes.';
     final id = order?['id'];
     final lab = _labId;
     if (order == null || id is! String || order['orderNumber'] == null) return;
@@ -1676,7 +1672,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _uploadOrderResults.removeWhere((order) => order['id'] == orderId);
       _notice = 'Informe adjuntado correctamente. Quedó pendiente de revisión; aún no está publicado.';
       if (_canReview && folio != null) {
-        _noticeAction = (label: 'Continuar a revisión interna', run: () {
+        _noticeAction = (label: 'Continuar a revisión y publicación', run: () {
           if (mounted && _labId == lab) _openReportReview(folio);
         });
       } else if (!_canReview) {
@@ -1686,6 +1682,9 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     await _loadOrders();
     if (mounted && lab == _labId && _uploadSearchLoaded) {
       await _searchUploadOrders(offset: _uploadOffset);
+    }
+    if (mounted && lab == _labId && _activeSection == _StationSection.review && _canReview) {
+      await _loadReviewPage(offset: 0);
     }
   }
 
@@ -3697,7 +3696,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   );
 
   Widget _reportUpload() => _section(
-    'Cargar informe para revisión',
+    'Informe autorizado externo',
     'Solo se reciben PDF ya validados externamente. '
         'El informe queda pendiente de revisión antes de publicarlo.',
     Icons.upload_file_outlined,
@@ -4003,7 +4002,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       ],
     );
     final detail = _section(
-      selected == null ? 'Revisión y publicación' : 'Revisando ${_folio(selected)}',
+      selected == null ? 'Detalle del informe' : 'Revisando ${_folio(selected)}',
       selected == null
           ? 'Selecciona un informe de la bandeja para revisar el PDF y su autorización.'
           : [_folio(selected), selected['patientName'], selected['siteName']]
@@ -4298,12 +4297,12 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       'inReview',_orders.where(_isReviewable).length);
     final destinations = [
       (_StationSection.dashboard, Icons.dashboard_outlined, 'Resumen'),
-      (_StationSection.orders, Icons.assignment_outlined, 'Órdenes'),
-      (_StationSection.requests, Icons.note_add_outlined, 'Recibir solicitud'),
       (_StationSection.patients, Icons.badge_outlined, 'Pacientes'),
+      (_StationSection.requests, Icons.note_add_outlined, 'Recibir solicitud'),
+      (_StationSection.orders, Icons.assignment_outlined, 'Órdenes'),
       (_StationSection.clinical, Icons.science_outlined, 'Muestras y resultados'),
-      if (_canReview)
-        (_StationSection.review, Icons.fact_check_outlined, 'Revisión interna ($pending)'),
+      (_StationSection.review, Icons.fact_check_outlined,
+        _canReview ? 'Revisión y publicación ($pending)' : 'Informes'),
     ];
     return [
         for (final (section, icon, label) in destinations)
@@ -4705,17 +4704,10 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _StationSection.dashboard => _dashboard(),
       _StationSection.orders => _operatorSubpage(
         title: 'Órdenes',
-        support: SilWorkspaceColumns(
-          primary: SilWorkspaceDisclosure(
-            title: 'Cargar informe para revisión',
-            icon: Icons.upload_file_outlined,
-            child: _reportUpload(),
-          ),
-          secondary: SilWorkspaceDisclosure(
-            title: 'Crear orden sin derivación PDF',
-            icon: Icons.post_add_outlined,
-            child: _newOrder(),
-          ),
+        support: SilWorkspaceDisclosure(
+          title: 'Crear orden sin derivación PDF',
+          icon: Icons.post_add_outlined,
+          child: _newOrder(),
         ),
         child: _ordersPanel(),
       ),
@@ -4782,12 +4774,18 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
           ],
         ),
       ),
-      _StationSection.review => _canReview
-          ? _operatorSubpage(
-              title: 'Bandeja de revisión',
-              child: _reviewPanel(),
-            )
-          : _dashboard(),
+      _StationSection.review => _operatorSubpage(
+        title: _canReview ? 'Revisión y publicación' : 'Informes',
+        description: _canReview
+          ? 'Adjunta un informe autorizado o revisa los documentos pendientes antes de publicarlos.'
+          : 'Adjunta informes autorizados. La revisión y publicación requieren un operador habilitado.',
+        support: SilWorkspaceDisclosure(
+          title: 'Cargar informe para revisión',
+          icon: Icons.upload_file_outlined,
+          child: _reportUpload(),
+        ),
+        child: _canReview ? _reviewPanel() : const SizedBox.shrink(),
+      ),
     };
   }
 

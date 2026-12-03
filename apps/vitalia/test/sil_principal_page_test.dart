@@ -644,7 +644,14 @@ void main() {
     expect(find.text('Total de órdenes'), findsOneWidget);
     expect(find.text('Accesos rápidos'), findsNothing);
     expect(find.byKey(const ValueKey('sil-summary-full')), findsOneWidget);
-    expect(find.text('Revisión interna (14)'),findsOneWidget);
+    expect(find.text('Revisión y publicación (14)'),findsOneWidget);
+    final tabs = [
+      'Resumen', 'Pacientes', 'Recibir solicitud', 'Órdenes',
+      'Muestras y resultados', 'Revisión y publicación (14)',
+    ];
+    final tabPositions = tabs.map((label) =>
+      tester.getTopLeft(find.widgetWithText(TextButton, label).first).dx).toList();
+    expect(tabPositions, orderedEquals([...tabPositions]..sort()));
 
     final lab=_field('Laboratorio');
     await tester.ensureVisible(lab);
@@ -655,6 +662,19 @@ void main() {
     expect(find.text('104'),findsNothing,
       reason:'Nunca mostrar cifras del laboratorio anterior.');
     expect(find.text('0'),findsWidgets);
+    final reports = find.widgetWithText(TextButton, 'Informes');
+    expect(reports, findsOneWidget);
+    await tester.ensureVisible(reports);
+    await tester.tap(reports);
+    await tester.pumpAndSettle();
+    final upload = find.text('Cargar informe para revisión');
+    expect(upload, findsOneWidget);
+    await tester.ensureVisible(upload);
+    await tester.tap(upload);
+    await tester.pumpAndSettle();
+    expect(find.text('Buscar órdenes disponibles'), findsOneWidget);
+    expect(find.text('Informes pendientes'), findsNothing);
+    expect(find.text('Publicar informe'), findsNothing);
     expect(tester.takeException(),isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
@@ -906,11 +926,19 @@ void main() {
     )));
     await tester.pumpAndSettle();
 
-    final reviewTab=find.text('Revisión interna (2)');
+    final ordersTab=find.widgetWithText(TextButton, 'Órdenes');
+    await tester.ensureVisible(ordersTab);
+    await tester.tap(ordersTab);
+    await tester.pumpAndSettle();
+    expect(find.text('Cargar informe para revisión'), findsNothing);
+    expect(find.text('Crear orden sin derivación PDF'), findsOneWidget);
+    final reviewTab=find.text('Revisión y publicación (2)');
     await tester.ensureVisible(reviewTab);
     await tester.tap(reviewTab);
     await tester.pumpAndSettle();
 
+    expect(find.text('Cargar informe para revisión'), findsOneWidget);
+    expect(find.text('Crear orden sin derivación PDF'), findsNothing);
     Finder row(String id) => find.byKey(ValueKey('sil-review-order-$id'));
     expect(row(_StationApi.ownOrder), findsOneWidget);
     expect(row(_StationApi.otherOrder), findsOneWidget);
@@ -996,7 +1024,7 @@ void main() {
     expect(find.text('Mi perfil y permisos'), findsOneWidget,
       reason: 'En escritorio los permisos deben tener un acceso visible.');
     expect(find.widgetWithText(TextButton, 'Mi perfil y permisos'), findsOneWidget);
-    for (final (tab, limit) in [('Órdenes', '10'), ('Revisión interna (2)', '8')]) {
+    for (final (tab, limit) in [('Órdenes', '10'), ('Revisión y publicación (2)', '8')]) {
       final destination = find.widgetWithText(TextButton, tab);
       await tester.ensureVisible(destination);
       await tester.tap(destination);
@@ -1036,7 +1064,7 @@ void main() {
       expect(tester.takeException(), isNull);
 
       expect(find.text('Panel del laboratorio'), findsOneWidget);
-      final reviewTab = find.text('Revisión interna (2)');
+      final reviewTab = find.text('Revisión y publicación (2)');
       await tester.ensureVisible(reviewTab);
       await tester.tap(reviewTab);
       await tester.pumpAndSettle();
