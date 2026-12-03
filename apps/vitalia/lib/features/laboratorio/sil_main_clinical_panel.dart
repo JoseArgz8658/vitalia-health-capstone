@@ -724,8 +724,10 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
   final _issuerFirstName = TextEditingController();
   final _issuerSurname = TextEditingController();
   bool _issuerConfirmed = false;
+  bool _correctIssuer = false;
   String? get _storedIssuer => widget.issuer['name'] as String?;
-  String get _issuerName => _storedIssuer ??
+  bool get _editIssuer => _storedIssuer == null || _correctIssuer;
+  String get _issuerName => !_editIssuer ? _storedIssuer! :
       '${_issuerFirstName.text.trim()} ${_issuerSurname.text.trim()}'.trim();
   final _professional = TextEditingController();
   final _reference = TextEditingController();
@@ -763,7 +765,7 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
 
   void _submit() {
     if (!_authorized || !_matched ||
-        (_storedIssuer == null && !_issuerConfirmed) ||
+        (_editIssuer && !_issuerConfirmed) ||
         !_form.currentState!.validate()) return;
     Navigator.of(context).pop(<String, dynamic>{
       'authorizedProfessionalName': _professional.text.trim(),
@@ -771,10 +773,11 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
       'externallyAuthorizedAt': silPastCivilDate(_date.text)!.toIso8601String(),
       'patientMatchConfirmed': true,
       'resultsAuthorized': true,
-      if (_storedIssuer == null) 'issuerIdentity': {
+      if (_editIssuer) 'issuerIdentity': {
         'firstName': _issuerFirstName.text.trim(),
         'firstSurname': _issuerSurname.text.trim(),
         'confirmed': true,
+        if (_correctIssuer) 'previousName': _storedIssuer,
       },
     });
   }
@@ -795,22 +798,38 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
               Text('Resultados aprobados: ${widget.resultCount}'),
               if (widget.orderNumber != null)
                 Text('Folio automático: INF-VH-${widget.orderNumber.toString().padLeft(6, '0')}'),
-              if (_storedIssuer != null)
-                Text('Operador responsable de emisión: ${_storedIssuer!}')
-              else ...[
-                const Text('Registra tu nombre en esta cuenta por única vez. Se utilizará automáticamente en los próximos informes.'),
+              if (_storedIssuer != null) ...[
+                Text('Operador responsable de emisión: ${_storedIssuer!}'),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => setState(() {
+                      _correctIssuer = !_correctIssuer;
+                      _issuerConfirmed = false;
+                      _authorized = false;
+                      _issuerFirstName.clear();
+                      _issuerSurname.clear();
+                    }),
+                    child: Text(_correctIssuer ? 'Conservar nombre actual' : 'Corregir mi nombre de emisión'),
+                  ),
+                ),
+              ],
+              if (_editIssuer) ...[
+                Text(_correctIssuer
+                    ? 'Ingresa tus nombres y apellidos completos.'
+                    : 'Registra tu nombre por única vez.'),
                 TextFormField(
                   controller: _issuerFirstName,
                   maxLength: 75,
                   decoration: const InputDecoration(labelText: 'Tus nombres', counterText: ''),
-                  onChanged: (_) => setState(() => _issuerConfirmed = false),
+                  onChanged: (_) => setState(() { _issuerConfirmed = false; _authorized = false; }),
                   validator: (v) => (v?.trim().isEmpty ?? true) ? 'Indica tus nombres.' : null,
                 ),
                 TextFormField(
                   controller: _issuerSurname,
                   maxLength: 75,
                   decoration: const InputDecoration(labelText: 'Tus apellidos', counterText: ''),
-                  onChanged: (_) => setState(() => _issuerConfirmed = false),
+                  onChanged: (_) => setState(() { _issuerConfirmed = false; _authorized = false; }),
                   validator: (v) => (v?.trim().isEmpty ?? true) ? 'Indica tus apellidos.' : null,
                 ),
                 CheckboxListTile(
@@ -886,7 +905,7 @@ class _GenerateReportDialogState extends State<_GenerateReportDialog> {
       TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancelar')),
       FilledButton(
         onPressed: _authorized && _matched &&
-            (_storedIssuer != null || _issuerConfirmed) ? _submit : null,
+            (!_editIssuer || _issuerConfirmed) ? _submit : null,
         child: const Text('Generar y enviar a revisión'),
       ),
     ],
