@@ -22,6 +22,8 @@ class _StationApi extends AuthApi {
   bool manyPatients=false;
   bool showPending=false;
   bool pendingWithoutDate=false;
+  bool pendingWithoutIdentity=false;
+  bool pendingUnreadable=false;
   bool expandedSummary=false;
   bool unavailableSummary=false;
   bool reviewPages=false;
@@ -78,14 +80,17 @@ class _StationApi extends AuthApi {
         'id':'66666666-6666-4666-8666-666666666666',
         'fileName':'derivacion-ejemplo.pdf',
         'status':'pending',
-        'extractionStatus':'text_ready',
+        'extractionStatus':pendingUnreadable?'needs_ocr':'text_ready',
         'patientEmail':'prueba@example.invalid',
         'suggestions':{
           'suggestedDocumentReference':'SOL-2001',
-          'suggestedPrescriberName':'Persona Solicitante',
-          'suggestedRequestDate':pendingWithoutDate?null:'2024-01-01',
-          'suggestedExams':[{'code':'glicemia','name':'Glicemia'}],
-          'suggestedPatient':{
+          'suggestedPrescriberName':pendingWithoutIdentity||pendingUnreadable?null:'Persona Solicitante',
+          'suggestedRequestDate':pendingWithoutDate||pendingWithoutIdentity||pendingUnreadable?null:'2024-01-01',
+          'suggestedExams':pendingUnreadable?[]:[
+            {'code':'glicemia','name':'Glicemia'},
+            if(pendingWithoutIdentity) {'code':'hba1c','name':'Hemoglobina glicosilada (HbA1c)'},
+          ],
+          'suggestedPatient':pendingWithoutIdentity||pendingUnreadable?{}:{
             'fullName':'Ana Prueba','identifier':null,
             'birthDate':'1990-01-01','email':'prueba@example.invalid',
             'phone':null,'sex':null,
@@ -293,6 +298,9 @@ void main() {
     final submit = find.widgetWithText(FilledButton, 'Crear orden con solicitud');
     expect(submit, findsNothing);
     await _selectSavedReferral(tester);
+    expect(find.text('Documento procesado'), findsOneWidget);
+    expect(find.text('1 examen identificado.'), findsOneWidget);
+    expect(find.text('3 de 6 datos identificatorios encontrados.'), findsOneWidget);
     expect(find.text('Datos identificatorios sugeridos por el PDF'), findsOneWidget);
     expect(find.text('Ana Prueba'), findsNothing);
     await tester.ensureVisible(find.text('Datos identificatorios sugeridos por el PDF'));
@@ -384,6 +392,40 @@ void main() {
     expect(find.textContaining('No se creó ninguna orden'),findsOneWidget);
     expect(find.text('Cerrar derivación pendiente'),findsNothing);
     expect(tester.takeException(),isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('resumen diferencia PDF sin identidad y PDF sin texto', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 1000));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    for (final unreadable in [false, true]) {
+      final api=_StationApi()..showPending=true..pendingWithoutIdentity=true
+        ..pendingUnreadable=unreadable;
+      addTearDown(api.close);
+      await tester.pumpWidget(MaterialApp(
+        key: ValueKey(unreadable),
+        home: SilPrincipalPage(
+          api:api,role:'operador_laboratorio',
+          onExpired:(){},onLogout:(){},
+        ),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton,'Recibir solicitud'));
+      await tester.pumpAndSettle();
+      await _selectSavedReferral(tester);
+      if (unreadable) {
+        expect(find.text('Lectura sin texto utilizable'), findsOneWidget);
+        expect(find.text('Documento procesado'), findsNothing);
+      } else {
+        expect(find.text('Documento procesado'), findsOneWidget);
+        expect(find.text('2 exámenes identificados.'), findsOneWidget);
+        expect(find.text('No se encontraron datos identificatorios del paciente.'), findsOneWidget);
+        expect(find.textContaining('No detectados: Nombre completo, RUT/RUN'), findsOneWidget);
+        expect(find.text('La fecha de hoy es una sugerencia, no un dato del PDF.'), findsOneWidget);
+      }
+      expect(find.text('Datos identificatorios sugeridos por el PDF'), findsNothing);
+      expect(api.pendingCompletions, isEmpty);
+      expect(tester.takeException(), isNull);
+    }
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('fecha médica propone hoy cuando el PDF pendiente carece de fecha legible', (tester) async {
@@ -980,7 +1022,7 @@ void main() {
       await tester.ensureVisible(requests);
       await tester.tap(requests);
       await tester.pumpAndSettle();
-      expect(find.text('Leer PDF y sugerir datos'), findsNothing);
+      expect(find.text('Extraer datos del PDF'), findsNothing);
       expect(find.text('Crear orden con solicitud'), findsNothing);
       final linkOrder = find.widgetWithText(SwitchListTile, 'Vincular a una orden existente');
       await tester.ensureVisible(linkOrder);

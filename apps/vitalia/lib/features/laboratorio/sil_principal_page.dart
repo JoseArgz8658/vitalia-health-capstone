@@ -67,6 +67,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   final _requestExams = <String>{};
   bool _attachToExistingOrder = false;
   String? _requestPreviewNotice;
+  Map<String, dynamic>? _requestPreview;
+  bool _readingRequestPdf = false;
   final _requestPrescriber = TextEditingController();
   final _requestDate = TextEditingController();
   final _reportProfessional = TextEditingController();
@@ -675,6 +677,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     _attachToExistingOrder = false;
     _requestExams.clear();
     _requestPreviewNotice = null;
+    _requestPreview = null;
     _medicalRequestFile = null;
     _requestIdentityChecked = false;
     _requestHumanChecked = false;
@@ -1225,6 +1228,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _requestDate.clear();
       _requestExams.clear();
       _requestPreviewNotice = null;
+      _requestPreview = null;
       _requestIdentityChecked = false;
       _requestHumanChecked = false;
     });
@@ -1252,6 +1256,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     if(_requestInviteEmail.text.trim().isEmpty&&suggestedEmail is String){
       _requestInviteEmail.text=suggestedEmail;
     }
+    _requestPreview = Map<String, dynamic>.from(preview);
     _requestPreviewNotice=preview['state']=='text_ready'
       ? (preview['method']=='ocr'
           ? 'Sugerencias de OCR. Coteja cada campo con el PDF antes de aceptar.'
@@ -1264,10 +1269,28 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   Future<void> _previewMedicalRequest() async {
     final lab=_labId,file=_medicalRequestFile;
     if(lab==null||file==null)throw const AuthFailure('Selecciona el PDF de la solicitud.');
-    final preview=await widget.api.silMainPreviewMedicalRequest(
-      labId:lab,fileName:file.name,bytes:await file.readAsBytes());
-    if(!mounted)return;
-    setState(()=>_useMedicalSuggestions(preview));
+    setState(() {
+      _readingRequestPdf = true;
+      _requestPreviewNotice = null;
+      _requestPreview = null;
+      _requestIdentitySuggestions = {};
+      _requestIdentityChecked = false;
+      _requestHumanChecked = false;
+    });
+    try {
+      final preview=await widget.api.silMainPreviewMedicalRequest(
+        labId:lab,fileName:file.name,bytes:await file.readAsBytes());
+      if(!mounted || lab != _labId || file != _medicalRequestFile)return;
+      setState(()=>_useMedicalSuggestions(preview));
+    } catch (_) {
+      if (mounted && lab == _labId && file == _medicalRequestFile) {
+        setState(() => _requestPreviewNotice =
+          'No se pudo completar la lectura. Reintenta o revisa el PDF original.');
+      }
+      rethrow;
+    } finally {
+      if (mounted) setState(() => _readingRequestPdf = false);
+    }
   }
 
   Future<void> _savePendingRequest() async {
@@ -1408,7 +1431,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _requestPatientVerified=false;
       _requestPatientStatus=null;
       _requestExams.clear();
-      _requestPreviewNotice=null;
+      _requestPreviewNotice = null;
+      _requestPreview = null;
       _requestIdentityChecked=false;
       _requestHumanChecked=false;
       _requestPrescriber.clear();
@@ -1457,7 +1481,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _requestPatientVerified=false;
       _requestPatientStatus=null;
       _requestExams.clear();
-      _requestPreviewNotice=null;
+      _requestPreviewNotice = null;
+      _requestPreview = null;
       _requestIdentityChecked=false;
       _requestHumanChecked=false;
       _requestPrescriber.clear();
@@ -1502,6 +1527,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _requestPatientStatus = null;
       _requestExams.clear();
       _requestPreviewNotice = null;
+      _requestPreview = null;
       _requestIdentityChecked = false;
       _requestHumanChecked = false;
       _requestPrescriber.clear();
@@ -2938,6 +2964,79 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     ],
   );
 
+  Widget _requestExtractionSummary() {
+    final preview = _requestPreview;
+    final readable = preview?['state'] == 'text_ready';
+    final fields = <(String, Object?)>[
+      ('Nombre completo', _requestIdentitySuggestions['fullName']),
+      ('RUT/RUN', _requestIdentitySuggestions['identifier']),
+      ('Fecha de nacimiento', _requestIdentitySuggestions['birthDate']),
+      ('Correo', _requestIdentitySuggestions['email']),
+      ('Teléfono (opcional)', _requestIdentitySuggestions['phone']),
+      ('Sexo (opcional)', _requestIdentitySuggestions['sex']),
+      ('Profesional solicitante', preview?['suggestedPrescriberName']),
+      ('Fecha de solicitud', preview?['suggestedRequestDate']),
+    ];
+    bool present(Object? value) => value is String && value.trim().isNotEmpty;
+    final missing = fields.where((field) => !present(field.$2))
+        .map((field) => field.$1).toList();
+    final identityCount = fields.take(6).where((field) => present(field.$2)).length;
+    final examCodes = (preview?['suggestedExams'] as List? ?? [])
+        .whereType<Map>().map((entry) => entry['code'])
+        .whereType<String>().toSet();
+    final exams = _catalog.where((entry) => examCodes.contains(entry.$1))
+        .map((entry) => entry.$2).toList();
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: readable ? ColoresVitalia.azulSuave : scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: scheme.outlineVariant),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Icon(readable ? Icons.check_circle_outline : Icons.info_outline,
+                color: readable ? scheme.primary : scheme.onSurfaceVariant),
+              const SizedBox(width: 8),
+              Expanded(child: Text(
+                readable ? 'Documento procesado' :
+                  preview == null ? 'No se pudo leer el PDF' : 'Lectura sin texto utilizable',
+                style: Theme.of(context).textTheme.titleMedium,
+              )),
+            ]),
+            const SizedBox(height: 6),
+            if (readable) ...[
+              Text(exams.length == 1 ? '1 examen identificado.' :
+                '${exams.length} exámenes identificados.'),
+              if (exams.isNotEmpty) Text(exams.join(' · ')),
+              const SizedBox(height: 6),
+              Text(identityCount == 0
+                ? 'No se encontraron datos identificatorios del paciente.'
+                : '$identityCount de 6 datos identificatorios encontrados.'),
+              if (missing.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text('No detectados: ${missing.join(', ')}.'),
+                if (!present(preview?['suggestedRequestDate']))
+                  const Text('La fecha de hoy es una sugerencia, no un dato del PDF.'),
+              ],
+              if (exams.isEmpty)
+                const Text('Selecciona las prestaciones manualmente.'),
+              const SizedBox(height: 6),
+              const Text('Continúa identificando al paciente y coteja los datos con el PDF antes de crear la orden.'),
+            ] else
+              Text(_requestPreviewNotice!),
+          ],
+        ),
+      ),
+    );
+  }
+
   bool get _hasRequestDocument =>
       _medicalRequestFile != null || _pendingRequestId != null;
 
@@ -3180,8 +3279,15 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                       ? null
                       : () =>
                             _execute(_previewMedicalRequest, showNotice: false),
-                  icon: const Icon(Icons.document_scanner_outlined),
-                  label: const Text('Leer PDF y sugerir datos'),
+                  icon: _readingRequestPdf
+                      ? const SizedBox(width: 18, height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.document_scanner_outlined),
+                  label: Text(_readingRequestPdf
+                      ? 'Leyendo documento…'
+                      : _requestPreviewNotice == null || _requestPreview == null
+                          ? 'Extraer datos del PDF'
+                          : 'Volver a extraer datos'),
                 ),
                 if (!_attachToExistingOrder && _pendingRequestId == null)
                   FilledButton.icon(
@@ -3219,7 +3325,12 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
             ],
           ],
           const SizedBox(height: 12),
-          if (_requestPreviewNotice != null) Text(_requestPreviewNotice!),
+          if (_readingRequestPdf)
+            Semantics(liveRegion: true, child: const Text(
+              'Extrayendo texto y buscando datos del paciente y exámenes…',
+            ))
+          else if (_requestPreviewNotice != null)
+            _requestExtractionSummary(),
           if (_requestIdentitySuggestions.values.any(
             (v) => v is String && v.isNotEmpty,
           ))
