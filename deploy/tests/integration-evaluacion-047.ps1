@@ -42,6 +42,16 @@ foreach ($entry in $first.inventory) {
 }
 if (@($first.dependencies).Count -ne 0) { throw 'El escenario inicial contiene referencias externas.' }
 Invoke-CheckDocker ($compose + @('up','-d','--wait','--wait-timeout','120','api','web'))
+# Los nombres de entrada son estables aunque cambie la compilación Flutter.
+foreach ($resource in @('/', '/index.html', '/flutter_bootstrap.js', '/main.dart.js', '/favicon.png')) {
+    $headers = & curl --fail --silent --show-error --head "http://127.0.0.1:5173$resource"
+    if ($LASTEXITCODE -ne 0) { throw "No se pudo consultar $resource." }
+    $policy = if ($resource -eq '/favicon.png') { 'no-cache, must-revalidate' } else { 'no-store' }
+    if (@($headers | Where-Object { $_.Trim() -ieq "Cache-Control: $policy" }).Count -ne 1) {
+        throw "Política de actualización incorrecta para $resource."
+    }
+}
+Write-Host 'Política de actualización de Flutter verificada mediante HTTP.'
 $credentialsJson = Invoke-CheckDocker ($prepare + @('--credentials')) | Out-String
 Test-VitaliaEvaluationAccess ($credentialsJson | ConvertFrom-Json) -InitialDataset
 $fixtures = Invoke-CheckDocker ($prepare + @('--fixtures')) | Out-String | ConvertFrom-Json
