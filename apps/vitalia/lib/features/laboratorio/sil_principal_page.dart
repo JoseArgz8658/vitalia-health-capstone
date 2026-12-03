@@ -3359,6 +3359,15 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                     ),
                   ],
                 ),
+              if (_hasRequestPatient)
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _openAdmissionProfile(
+                    {'id': _requestPatient.text},
+                    referral: Map<String, dynamic>.from(_requestIdentitySuggestions),
+                  ),
+                  icon: const Icon(Icons.badge_outlined),
+                  label: const Text('Completar ficha del paciente'),
+                ),
               if (_requestPatientStatus != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
@@ -4043,7 +4052,9 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     ],
   );
 
-  Future<void> _openAdmissionProfile(Map<String,dynamic> patient) async {
+  Future<void> _openAdmissionProfile(Map<String,dynamic> patient, {
+    Map<String,dynamic>? referral,
+  }) async {
     final lab = _labId;
     final id = patient['id'];
     if (lab == null || id is! String || _busy) return;
@@ -4055,6 +4066,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         context: context, barrierDismissible: false,
         builder: (_) => _AdmissionProfileDialog(
           api: widget.api, path: path, initial: data,
+          referral: referral,
           onExpired: widget.onExpired,
         ),
       );
@@ -4718,10 +4730,11 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
 /// Edición supervisada de una ficha vinculada; no crea cuentas ni cambia correos.
 class _AdmissionProfileDialog extends StatefulWidget {
   const _AdmissionProfileDialog({required this.api, required this.path,
-    required this.initial, required this.onExpired});
+    required this.initial, required this.onExpired, this.referral});
   final AuthApi api;
   final String path;
   final Map<String,dynamic> initial;
+  final Map<String,dynamic>? referral;
   final VoidCallback onExpired;
   @override
   State<_AdmissionProfileDialog> createState() => _AdmissionProfileDialogState();
@@ -4730,6 +4743,7 @@ class _AdmissionProfileDialogState extends State<_AdmissionProfileDialog> {
   final _form = GlobalKey<FormState>();
   late final Map<String,TextEditingController> _fields;
   late final Map? _profile;
+  late final bool _referralMismatch;
   late String _reason;
   bool _confirmed = false, _saving = false;
   String? _error;
@@ -4746,6 +4760,28 @@ class _AdmissionProfileDialogState extends State<_AdmissionProfileDialog> {
     _reason = _profile == null ? 'initial_admission' : 'document_review';
     _fields = {for (final key in _labels.keys)
       key: TextEditingController(text: _profile?[key] as String? ?? '')};
+    final referral = widget.referral;
+    final suggestedEmail = (referral?['email'] as String?)?.trim().toLowerCase();
+    final accountEmail = (widget.initial['email'] as String?)?.trim().toLowerCase();
+    _referralMismatch = suggestedEmail != null && suggestedEmail.isNotEmpty &&
+        suggestedEmail != accountEmail;
+    // Sugerencias solo para una ficha nueva. Nunca sobrescribir una existente.
+    // El operador debe cotejar el documento y confirmar antes de guardar.
+    if (referral != null && _profile == null && !_referralMismatch) {
+      for (final (key, source) in [
+        ('birthDate', 'birthDate'), ('rut', 'identifier'), ('phone', 'phone'),
+      ]) {
+        final value = referral[source];
+        if (value is String) _fields[key]!.text = value;
+      }
+      final fullName = (referral['fullName'] as String?)?.trim() ?? '';
+      final parts = fullName.split(RegExp(r'\s+'));
+      // No adivinar la separación de nombres compuestos o apellidos.
+      if (parts.length == 2) {
+        _fields['firstName']!.text = parts.first;
+        _fields['firstSurname']!.text = parts.last;
+      }
+    }
   }
   @override
   void dispose() {
@@ -4755,7 +4791,7 @@ class _AdmissionProfileDialogState extends State<_AdmissionProfileDialog> {
   bool get _identityChanged => _labels.keys.where((key) => key != 'phone').any((key) =>
     (_profile?[key] as String? ?? '') != _fields[key]!.text.trim());
   Future<void> _save() async {
-    if (_saving || !_confirmed || !_form.currentState!.validate()) return;
+    if (_saving || _referralMismatch || !_confirmed || !_form.currentState!.validate()) return;
     if (_profile?['rutVerified'] == true && _identityChanged && _reason != 'identity_rectification') {
       setState(() => _error = 'Selecciona Rectificación de identidad si modificas datos verificados.');
       return;
@@ -4793,7 +4829,15 @@ class _AdmissionProfileDialogState extends State<_AdmissionProfileDialog> {
           const SizedBox(height: 8),
           Text(_profile?['rutVerified'] == true ? 'RUT verificado' :
             'Identidad pendiente de cotejo', style: Theme.of(context).textTheme.labelLarge),
-          const Text('Revisa el documento original en presencia del paciente. Los datos de identidad son compartidos por sus laboratorios vinculados. No cambies la ficha para asignarla a otra persona.'),
+          const Text('Coteja el documento original en presencia del paciente. No cambies la ficha para asignarla a otra persona.'),
+          if (_referralMismatch)
+            const Text('El correo de la derivación no coincide con la cuenta. No se copiaron sugerencias; comprueba la identidad antes de continuar.')
+          else if (widget.referral?.values.any((value) => value is String && value.isNotEmpty) == true) ...[
+            const SizedBox(height: 8),
+            const Text('Datos sugeridos por la derivación. Confirma cada campo antes de guardar. La ficha existente no se sobrescribe.'),
+            if (widget.referral?['fullName'] case final String fullName)
+              SelectableText('Nombre en el PDF: $fullName'),
+          ],
           const SizedBox(height: 12),
           for (final entry in _labels.entries)
             Padding(padding: const EdgeInsets.only(bottom: 10), child: TextFormField(
@@ -4841,7 +4885,7 @@ class _AdmissionProfileDialogState extends State<_AdmissionProfileDialog> {
       ))),
       actions: [
         TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Cancelar')),
-        FilledButton(onPressed: _saving || !_confirmed ? null : _save,
+        FilledButton(onPressed: _saving || _referralMismatch || !_confirmed ? null : _save,
           child: Text(_saving ? 'Guardando…' : 'Guardar y verificar')),
       ],
     ));
