@@ -333,7 +333,7 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
     assert.ok(pickerPosition && pickerPosition.y >= 0 &&
       pickerPosition.y + pickerPosition.height <= page.viewportSize().height,
       'El selector de PDF debe quedar visible sin desplazarse en móvil.');
-    const pdfReader=button('Leer PDF y sugerir datos');
+    const pdfReader=button('Extraer datos del PDF');
     assert.equal(await pdfReader.count(),0,'La lectura aparece al seleccionar un PDF');
     assert.equal(await button('Buscar paciente activado').count(),0);
     if(captures)await page.screenshot({path:resolve(captures,'recepcion-movil.png')});
