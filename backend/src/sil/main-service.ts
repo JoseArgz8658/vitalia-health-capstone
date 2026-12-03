@@ -1228,7 +1228,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
           }
           if(issues.some(issue=>issue.severity==='blocking'))
             return {state:'identity_mismatch',items:[],method:'pdf',requiresReview:true,issues};
-          return {...preview,method:'pdf',requiresReview:true,issues,...(evidenceToken?{evidenceToken}:{})};
+          return {...preview,method:'pdf',requiresReview:true,...(issues.length?{issues}:{}),...(evidenceToken?{evidenceToken}:{})};
         }
         if(reading.status!=='needs_ocr'||!allowRequestOcr){
           return {state:reading.status==='needs_ocr'?'needs_ocr':'unreadable',items:[],requiresReview:true};
