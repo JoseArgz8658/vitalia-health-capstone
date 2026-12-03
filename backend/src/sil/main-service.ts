@@ -1842,7 +1842,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
     async generateReport(labId:string,orderId:string,operatorId:string,input:{
       authorizedProfessionalName:string;authorizationReference:string;
       externallyAuthorizedAt:string;patientMatchConfirmed:true;resultsAuthorized:true;
-      issuerIdentity?:{firstName:string;firstSurname:string;confirmed:true};
+      issuerIdentity?:{firstName:string;firstSurname:string;confirmed:true;previousName?:string};
     }){
       const date=new Date(input.externallyAuthorizedAt);
       if(!input.patientMatchConfirmed||!input.resultsAuthorized||
@@ -1903,9 +1903,10 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
           .filter(Boolean).join(' ');
         let issuer=await reportIssuer(tx,operatorId);
         let issuerIdentityRegistered=false;
+        let issuerIdentityCorrected=false;
         if(!issuer.name){
           const identity=input.issuerIdentity;
-          if(!identity?.confirmed||
+          if(!identity?.confirmed||identity.previousName!==undefined||
             !identity.firstName.trim()||identity.firstName.trim().length>75||
             !identity.firstSurname.trim()||identity.firstSurname.trim().length>75)
             throw new SilMainConflict();
@@ -1919,7 +1920,28 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
           if(!issuerIdentityRegistered)throw new SilMainConflict();
           issuer=await reportIssuer(tx,operatorId);
         }else if(input.issuerIdentity){
-          throw new SilMainConflict();
+          const identity=input.issuerIdentity;
+          if(!identity.confirmed||identity.previousName!==issuer.name||
+            !identity.firstName.trim()||identity.firstName.trim().length>75||
+            !identity.firstSurname.trim()||identity.firstSurname.trim().length>75)
+            throw new SilMainConflict('ISSUER_NAME_CONFLICT');
+          // Rectificación explícita de la propia cuenta operadora, no de una
+          // identidad verificada ni de una cuenta con otros roles activos.
+          await tx.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',
+            ['vitalia-profile',operatorId]);
+          const changed=await tx.query(`UPDATE public.vitalia_people p
+            SET first_name=$3,first_surname=$4,additional_names=NULL,second_surname=NULL,
+                updated_at=clock_timestamp()
+            WHERE p.account_id=$1
+              AND NULLIF(concat_ws(' ',p.first_name,p.additional_names,p.first_surname,p.second_surname),'')=$2
+              AND NOT EXISTS(SELECT 1 FROM public.vitalia_person_identifiers i
+                WHERE i.person_id=p.id AND i.verification_status='verified')
+              AND NOT EXISTS(SELECT 1 FROM public.vitalia_account_roles r
+                WHERE r.account_id=$1 AND r.active AND r.role_code<>'operador_laboratorio')
+            RETURNING p.id`,[operatorId,identity.previousName,identity.firstName.trim(),identity.firstSurname.trim()]);
+          if(changed.rowCount!==1)throw new SilMainConflict('ISSUER_NAME_CONFLICT');
+          issuerIdentityCorrected=true;
+          issuer=await reportIssuer(tx,operatorId);
         }
         if(!issuer.name)throw new SilMainConflict();
         const id=randomUUID(),folio='VH-'+row.orderNumber.padStart(6,'0');
@@ -1951,7 +1973,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
           SET status='report_attached' WHERE id=$1 AND lab_id=$2`,[orderId,labId]);
         await audit(tx,labId,operatorId,'report_attached',orderId,
           {reportId:id,reportFolio,source:'generated_from_approved_results',
-            reportSha,approvedResultSha:approvedResultDigest(values),resultCount:values.length,issuerIdentityRegistered});
+            reportSha,approvedResultSha:approvedResultDigest(values),resultCount:values.length,issuerIdentityRegistered,issuerIdentityCorrected});
         return {report:{id,orderId,folio:reportFolio,status:'report_attached'}};
       });
     },
