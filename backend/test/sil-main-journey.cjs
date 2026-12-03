@@ -467,21 +467,28 @@ async function operatorJourney(browser, order, base, sampleOrder, samplePdf) {
     await confirm('Confirmé que el PDF corresponde al paciente de la orden');
     console.log('Microsoft Edge: datos de autorización y paciente comprobados.');
     const response=page.waitForResponse(r=>r.url().endsWith(endpoint) && r.request().method()==='POST');
-    const refresh=page.waitForResponse(r=>new URL(r.url()).pathname===('/api/sil/main'+base+'/orders')
-      && r.request().method()==='GET');
-    const [uploaded]=await Promise.all([
-      response,click(button('Adjuntar para revisión'),'Adjuntar para revisión'),refresh,
+    const refresh=page.waitForResponse(r=>{
+      const url=new URL(r.url());
+      return url.pathname===('/api/sil/main'+base+'/orders') &&
+        url.searchParams.get('status')==='report_attached' &&
+        url.searchParams.get('search')===name && r.request().method()==='GET';
+    });
+    const [uploaded,filtered]=await Promise.all([
+      response,refresh,click(button('Adjuntar para revisión'),'Adjuntar para revisión'),
     ]);
     assert.equal(uploaded.status(),201,'Carga del PDF desde la estación');
     const reportId=(await uploaded.json()).report.id;
     console.log('Microsoft Edge: se adjuntó el PDF desde la estación del operador.');
 
-    await page.getByText('Informe '+name+' pendiente de revisión. Descarga y revisa el PDF antes de publicarlo.',{exact:true}).waitFor();
+    assert.equal(filtered.status(),200,'Se abrió la bandeja filtrada por el folio adjuntado.');
+    assert.deepEqual((await filtered.json()).orders.map(item=>item.id),[order.id]);
+    const reviewDownload=button('Descargar PDF para revisión');
+    await reach(page,reviewDownload,'Descargar PDF de la revisión abierta automáticamente');
     const publication=button('Publicar informe');
     assert.equal(await publication.count(),0,'Se exige revisar antes de publicar');
     const download=page.waitForEvent('download');
     const reviewResponse=page.waitForResponse(r=>r.url().endsWith(endpoint+'/file') && r.request().method()==='GET');
-    await click(button('Descargar PDF para revisión'),'Descargar para revisión');
+    await click(reviewDownload,'Descargar para revisión');
     assert.equal((await reviewResponse).status(),200);
     assert.deepEqual(readFileSync(await (await download).path()),pdf);
     await publication.waitFor();

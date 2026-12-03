@@ -1227,6 +1227,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       if (review != null) _setReviewSelection(review);
       _notice = 'Informe $folio pendiente de revisión. Descarga y revisa el PDF antes de publicarlo.';
     });
+    if (review != null) _focusReviewDetail();
   }
 
   Future<void> _createOrder() async {
@@ -4026,6 +4027,10 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _error = null;
       _notice = null;
     });
+    _focusReviewDetail();
+  }
+
+  void _focusReviewDetail() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final detail = _reviewDetailKey.currentContext;
