@@ -12,6 +12,7 @@ export const preadmissionInput=admissionProfileInput.omit({revision:true});
 type Preadmission=z.infer<typeof preadmissionInput>;
 type AdmissionReason='initial_admission'|'document_review'|'identity_rectification';
 import {readResultsMetadata,suggestMainResults} from './main-results-preview';
+import {createAuthorizationEvidenceCache,matchingAuthorizationEvidence} from './result-authorization-evidence';
 import {approvedResultDigest,renderGeneratedReport,type ReportValue} from './main-generated-report';
 import {readReferral} from './main-referral-identity';
 import {documentLabel} from './document-fields';
@@ -107,6 +108,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
     state:'text_ready'|'needs_ocr'|'rejected';method:'direct'|'ocr';
   };
   const requestCache=new Map<string,{expires:number;preview:RequestPreview}>();
+  const authorizationEvidence=createAuthorizationEvidenceCache();
   async function readRequest(labId:string,bytes:Buffer):Promise<RequestPreview>{
     const now=Date.now();
     for(const [key,entry] of requestCache)if(entry.expires<=now)requestCache.delete(key);
@@ -1136,7 +1138,16 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
         const patient=issuer?reportPatient(await admissionProfile(tx,
           (await tx.query<{id:string}>('SELECT patient_id AS id FROM public.vitalia_sil_main_orders WHERE id=$1 AND lab_id=$2',
             [orderId,labId])).rows[0].id)):null;
+        const values=result.rows[0]?.values;
+        const recorded=issuer&&Array.isArray(values)&&values.length
+          ? (await tx.query<{evidence:unknown}>(`SELECT details->'authorizationEvidence' AS evidence
+             FROM public.vitalia_sil_main_audit
+             WHERE lab_id=$1 AND order_id=$2 AND action='results_recorded'
+             ORDER BY created_at DESC,id DESC LIMIT 1`,[labId,orderId])).rows[0]?.evidence:null;
+        const reportAuthorization=recorded&&Array.isArray(values)
+          ? matchingAuthorizationEvidence(recorded,values):null;
         return {status,containers,analytes,results:result.rows[0]??null,
+          ...(reportAuthorization?{reportAuthorization}:{}),
           ...(issuer?{reportIssuer:issuer,reportPatient:{name:patient?.name??null,complete:patient?.complete??false}}:{}),
           hasMedicalRequest:request.rows[0].present,
           ...(allowPublicationOutbox?{publicationNotice:notice}:{})};
@@ -1189,10 +1200,30 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
       identifyDocument(bytes,'application/pdf','resultados.pdf');
       if(readingPdf)throw new SilMainConflict();
       readingPdf=true;
+      const scope={labId,orderId,operatorId};
+      authorizationEvidence.discard(scope);
       try {
         const reading=await readPdfText(bytes);
         if(reading.status==='text_ready'&&reading.text){
-          return {...suggestMainResults(reading.text,barcodes,analytes),method:'pdf',requiresReview:true};
+          const preview=suggestMainResults(reading.text,barcodes,analytes);
+          let evidenceToken:string|null=null;
+          let issues:ReturnType<typeof documentIdentityIssues>=[];
+          if(preview.state==='text_ready'&&preview.metadata?.authorizedBy&&
+            preview.metadata.authorizationReference&&preview.metadata.authorizationDate&&
+            preview.items.every(item=>item.suggestedValue!==null)){
+            const profile=await transaction(async tx=>{
+              await operator(labId,operatorId,tx);
+              await requireOrderSite(tx,labId,orderId,operatorId);
+              const order=(await tx.query<{patientId:string}>(
+                'SELECT patient_id AS "patientId" FROM public.vitalia_sil_main_orders WHERE id=$1 AND lab_id=$2',
+                [orderId,labId])).rows[0];
+              if(!order)throw new SilMainNotFound();
+              return reportPatient(await admissionProfile(tx,order.patientId));
+            });
+            issues=documentIdentityIssues(reading.text,profile,'pdf');
+            if(profile?.complete&&!issues.length)evidenceToken=authorizationEvidence.issue(scope,preview,bytes);
+          }
+          return {...preview,method:'pdf',requiresReview:true,issues,...(evidenceToken?{evidenceToken}:{})};
         }
         if(reading.status!=='needs_ocr'||!allowRequestOcr){
           return {state:reading.status==='needs_ocr'?'needs_ocr':'unreadable',items:[],requiresReview:true};
@@ -1214,7 +1245,7 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
     },
 
     async recordAnalytes(labId:string,orderId:string,operatorId:string,
-      values:{examCode:string;analyte:string;numericValue:number}[]){
+      values:{examCode:string;analyte:string;numericValue:number}[],evidenceToken?:string){
       return transaction(async tx=>{
         await operator(labId,operatorId,tx);
         await requireOrderSite(tx,labId,orderId,operatorId);
@@ -1228,15 +1259,17 @@ export function createSilMainService(db:Pool, {allowLocalModel=true,allowRequest
         const previous=await tx.query<{status:string;values:unknown}>(
           'SELECT status,values_json AS values FROM public.vitalia_sil_main_result_sets WHERE order_id=$1',[orderId]);
         if(previous.rows.length&&previous.rows[0].status!=='returned')throw new SilMainConflict();
-        const payload=expected.map(row=>({...row,numericValue:provided.get(row.examCode+'|'+row.analyte)}));
+        const payload=expected.map(row=>({...row,numericValue:provided.get(row.examCode+'|'+row.analyte)!}));
+        const evidence=authorizationEvidence.consume({labId,orderId,operatorId},evidenceToken,payload);
         await tx.query(
           `INSERT INTO public.vitalia_sil_main_result_sets(order_id,lab_id,status,values_json)
            VALUES($1,$2,'pending',$3::jsonb) ON CONFLICT(order_id) DO UPDATE
            SET status='pending',values_json=EXCLUDED.values_json`,[orderId,labId,JSON.stringify(payload)]);
         await audit(tx,labId,operatorId,'results_recorded',orderId,{
           count:payload.length,...(previous.rows.length?{previous:previous.rows[0].values}:{}),
+          ...(evidence?{authorizationEvidence:evidence}:{}),
         });
-        return {status:'pending'};
+        return {status:'pending',...(evidenceToken?{authorizationEvidenceStored:!!evidence}:{})};
       });
     },
 
