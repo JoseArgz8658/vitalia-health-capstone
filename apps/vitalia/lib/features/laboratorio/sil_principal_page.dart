@@ -151,6 +151,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   final _codes = <String>{'glicemia'};
   bool _busy = false;
   String? _notice;
+  ({String label, VoidCallback run})? _noticeAction;
   String? _error;
   static const _catalog = [
     ('hemograma','Hemograma'),
@@ -192,7 +193,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   Future<void> _execute(Future<void> Function() task,
       {bool showNotice=true}) async {
     if(_busy)return;
-    setState((){_busy=true;_error=null;_notice=null;});
+    setState((){_busy=true;_error=null;_notice=null;_noticeAction=null;});
     try{
       await task();
       if(mounted && showNotice)setState(()=>_notice='Operación registrada correctamente.');
@@ -632,6 +633,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
   bool _preadmissionEnabled = false;
 
   void _resetLab(String? value) {
+    _noticeAction = null;
+    _notice = null;
     _labId = value;
     _preadmissionEnabled = false;
     _operatorSites = [];
@@ -1178,6 +1181,41 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     return (proceed: selected != null && mounted && _labId == lab, siteId: selected);
   }
 
+  void _orderNextStep(Map<String, dynamic>? order, String message) {
+    _notice = '$message Continúa con muestras y resultados, o adjunta un informe autorizado.';
+    final id = order?['id'];
+    final lab = _labId;
+    if (order == null || id is! String || order['orderNumber'] == null) return;
+    final selected = order;
+    _noticeAction = (label: 'Continuar con muestras y resultados', run: () {
+      if (!mounted || _busy || _labId != lab) return;
+      setState(() {
+        _clinicalOrder = _workflowOrders.where((row) => row['id'] == id).firstOrNull ?? selected;
+        _activeSection = _StationSection.clinical;
+        _notice = null;
+        _noticeAction = null;
+      });
+    });
+  }
+
+  void _openReportReview(String folio) {
+    if (_busy || !_canReview) return;
+    setState(() {
+      _activeSection = _StationSection.review;
+      _reviewSearch = folio;
+      _reviewSearchInput.text = folio;
+      _reviewSite = '';
+      _setReviewSelection(null);
+    });
+    _execute(() async {
+      await _loadOrders();
+      await _loadReviewPage(offset: 0);
+      if (mounted) setState(() {
+        _notice = 'Informe $folio pendiente de revisión. Descarga y revisa el PDF antes de publicarlo.';
+      });
+    }, showNotice: false);
+  }
+
   Future<void> _createOrder() async {
     final lab=_labId,patientId=_requireUuid((_manualPatient?['id'] as String?) ?? '');
     if(lab==null||patientId==null||_codes.isEmpty){
@@ -1185,14 +1223,16 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     }
     final site = await _chooseOrderSite(lab);
     if (!site.proceed) return;
-    await widget.api.silMainRequest('/labs/$lab/orders',body:{
+    final created=await widget.api.silMainRequest('/labs/$lab/orders',body:{
       'patientId':patientId,
       'examCodes':_codes.toList(),
       if (site.siteId != null) 'siteId': site.siteId,
     });
-    if (mounted) setState(() {
+    if (mounted && _labId == lab) setState(() {
       _manualPatient = null;
-      _notice = 'Orden registrada correctamente.';
+      final order=created['order'];
+      _orderNextStep(order is Map ? Map<String,dynamic>.from(order) : null,
+        'Orden registrada correctamente.');
     });
     await _loadOrders();
   }
@@ -1314,8 +1354,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       _pendingRequestId=saved['id'] as String;
       _useMedicalSuggestions(Map<String,dynamic>.from(saved['suggestions'] as Map)
         ..['state']=saved['extractionStatus']);
-      _requestPatientStatus='Derivación guardada en el laboratorio seleccionado. '
-        'Puedes retomarla después de activar al paciente.';
+      _requestPatientStatus='Derivación guardada. Identifica al paciente, revisa los exámenes y confirma el cotejo para crear la orden.';
+      _notice = 'Derivación guardada correctamente. Puedes continuar la recepción o retomarla más tarde.';
     });
     await _loadPendingRequests();
   }
@@ -1469,9 +1509,10 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     if(!mounted)return;
     final reference=(completion['request'] as Map?)?['documentReference'] as String?;
     setState((){
-      _notice=reference==null
-        ? 'Orden y solicitud registradas correctamente.'
-        : 'Orden creada. Identificador de solicitud: $reference';
+      final order=completion['order'];
+      _orderNextStep(order is Map ? Map<String,dynamic>.from(order) : null,
+        reference==null ? 'Orden y solicitud registradas correctamente.'
+          : 'Orden creada. Identificador de solicitud: $reference.');
       _pendingRequestId=null;
       _medicalRequestFile=null;
       _requestPatient.clear();
@@ -1560,6 +1601,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
        !_externallyAuthorized||!_confirmedMatch){
       throw const AuthFailure('Selecciona orden y PDF, y confirma autorización y paciente.');
     }
+    final order = _uploadChoices.where((row) => row['id'] == orderId).firstOrNull;
+    final folio = order == null ? null : _folio(order);
     final date=DateTime.tryParse(_reportDate.text.trim());
     if(date==null||date.isAfter(DateTime.now())){
       throw const AuthFailure('Indica una fecha válida de autorización externa.');
@@ -1577,6 +1620,14 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
     setState((){
       _selectUploadOrder(null);
       _uploadOrderResults.removeWhere((order) => order['id'] == orderId);
+      _notice = 'Informe adjuntado correctamente. Quedó pendiente de revisión; aún no está publicado.';
+      if (_canReview && folio != null) {
+        _noticeAction = (label: 'Continuar a revisión interna', run: () {
+          if (mounted && _labId == lab) _openReportReview(folio);
+        });
+      } else if (!_canReview) {
+        _notice = 'Informe adjuntado correctamente. Un operador con permiso de revisión debe continuar.';
+      }
     });
     await _loadOrders();
     if (mounted && lab == _labId && _uploadSearchLoaded) {
@@ -1620,7 +1671,8 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
       'failed' => 'Informe publicado. No se pudo confirmar el envío del aviso.',
       _ => 'Informe publicado en el portal del paciente.',
     };
-    if (mounted) {
+    if (mounted && _labId == lab) {
+      setState(() => _notice = message);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     }
     await _loadOrders();
@@ -3573,7 +3625,12 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                   icon: const Icon(Icons.post_add_outlined),
                   label: const Text('Registrar solicitud'),
                 )
-              else
+              else ...[
+                if (_pendingRequestId == null)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 8),
+                    child: Text('Antes de crear la orden, guarda la derivación pendiente en el paso 1. Luego confirma nuevamente el cotejo.'),
+                  ),
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
@@ -3593,6 +3650,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                     label: const Text('Crear orden con solicitud'),
                   ),
                 ),
+              ],
             ],
           ),
         ),
@@ -3768,7 +3826,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
         FilledButton.icon(
           onPressed: _busy || !_externallyAuthorized || !_confirmedMatch
               ? null
-              : () => _execute(_attachReport),
+              : () => _execute(_attachReport, showNotice: false),
           icon: const Icon(Icons.upload_file_outlined),
           label: const Text('Adjuntar para revisión'),
         ),
@@ -4672,21 +4730,7 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
               canReview: _canReview,
               onReportGenerated: (id) {
                 final order = _workflowOrders.firstWhere((row) => row['id'] == id);
-                final folio = _folio(order);
-                setState(() {
-                  _activeSection = _StationSection.review;
-                  _reviewSearch = folio;
-                  _reviewSearchInput.text = folio;
-                  _reviewSite = '';
-                  _setReviewSelection(null);
-                });
-                _execute(() async {
-                  await _loadOrders();
-                  await _loadReviewPage(offset: 0);
-                  if (mounted) setState(() {
-                    _notice = 'Informe $folio generado. Descarga y revisa el PDF antes de publicarlo.';
-                  });
-                }, showNotice: false);
+                _openReportReview(_folio(order));
               },
               onExpired: widget.onExpired,
             ),
@@ -4829,6 +4873,13 @@ class _SilPrincipalPageState extends State<SilPrincipalPage> {
                                       ? ColoresVitalia.error : ColoresVitalia.verde,
                                   background: _error != null
                                       ? ColoresVitalia.errorSuave : ColoresVitalia.verdeSuave,
+                                  action: _error == null && _noticeAction != null
+                                      ? FilledButton.icon(
+                                          onPressed: _busy ? null : _noticeAction!.run,
+                                          icon: const Icon(Icons.arrow_forward),
+                                          label: Text(_noticeAction!.label),
+                                        )
+                                      : null,
                                 ),
                               ),
                             ),
