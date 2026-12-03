@@ -235,6 +235,7 @@ try {
                     --dart-define=VITALIA_SIL_MAIN_MODE=true --dart-define=VITALIA_API_SAME_ORIGIN=true `
                     --dart-define=VITALIA_EVALUATION_047=true
                 if ($LASTEXITCODE -ne 0) { throw 'Falló la compilación Flutter Web.' }
+                & (Join-Path $PSScriptRoot 'versionar-web.ps1') -WebPath $webCandidate
             } finally { Pop-Location }
             Remove-Item -LiteralPath $candidateFlutter -Recurse
 
